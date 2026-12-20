@@ -1,0 +1,700 @@
+import { WeatherType } from './shipsData';
+
+/**
+ * Procedural Web Audio Synthesizer — Cinematic Realistic Naval Artillery
+ * - 2.45s Open-Sea Horizon Reverb Convolver with early water-bounce taps
+ * - Analog soft-clipping WaveShaper saturation bus for visceral gunpowder punch
+ * - Broadside Cannons: Stereo deck-ripple pan, flintlock muzzle snap, sub-bass shockwave,
+ *   multi-band black-powder roar, wooden carriage recoil creak & distant sea slap-back echo
+ * - Mortar Battery: Hollow cast-iron tube resonance + seismic propellant THOOM + realistic
+ *   wind-tearing shell whistle + twin-mortar stagger + colossal water-column geyser detonation
+ */
+export class NavalAudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private dryBus: GainNode | null = null;
+  private cannonBus: GainNode | null = null;
+  private reverbBus: GainNode | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private whiteNoiseBuffer: AudioBuffer | null = null;
+  private oceanGain: GainNode | null = null;
+  private stormGain: GainNode | null = null;
+  private oceanFilter: BiquadFilterNode | null = null;
+  private enabled = true;
+  private unlocked = false;
+
+  public setEnabled(enabled: boolean): void {
+    this.enabled = enabled;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(enabled ? 0.9 : 0, this.ctx.currentTime, 0.08);
+    }
+  }
+
+  private createSaturationCurve(drive = 2.6): Float32Array<ArrayBuffer> {
+    const samples = 256;
+    const buf = new ArrayBuffer(samples * 4);
+    const curve = new Float32Array(buf);
+    for (let i = 0; i < samples; i++) {
+      const x = (i * 2) / samples - 1;
+      curve[i] = Math.tanh(x * drive) / Math.tanh(drive);
+    }
+    return curve;
+  }
+
+  private connectPanned(node: AudioNode, pan: number, dest: AudioNode): void {
+    if (this.ctx && typeof this.ctx.createStereoPanner === 'function') {
+      const panner = this.ctx.createStereoPanner();
+      panner.pan.value = Math.max(-0.92, Math.min(0.92, pan));
+      node.connect(panner);
+      panner.connect(dest);
+    } else {
+      node.connect(dest);
+    }
+  }
+
+  public unlock(): void {
+    if (this.unlocked && this.ctx) {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+      return;
+    }
+
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    this.ctx = new AudioCtx();
+    this.masterGain = this.ctx.createGain();
+    this.masterGain.gain.value = this.enabled ? 0.9 : 0;
+
+    // Theatrical dynamics compressor so volleys hit hard without digital clipping
+    const compressor = this.ctx.createDynamicsCompressor();
+    compressor.threshold.value = -11;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 6.5;
+    compressor.attack.value = 0.0018;
+    compressor.release.value = 0.28;
+
+    this.masterGain.connect(compressor);
+    compressor.connect(this.ctx.destination);
+
+    this.dryBus = this.ctx.createGain();
+    this.dryBus.gain.value = 0.95;
+    this.dryBus.connect(this.masterGain);
+
+    // Subtle analog tape/gunpowder saturation bus specifically for cannons & mortars
+    const shaper = this.ctx.createWaveShaper();
+    shaper.curve = this.createSaturationCurve(2.5);
+    shaper.oversample = '2x';
+    this.cannonBus = this.ctx.createGain();
+    this.cannonBus.gain.value = 0.96;
+    this.cannonBus.connect(shaper);
+    shaper.connect(this.masterGain);
+
+    const sr = this.ctx.sampleRate;
+    const len = sr * 3;
+
+    // Weighted brown/pink gunpowder roar noise
+    this.noiseBuffer = this.ctx.createBuffer(1, len, sr);
+    const data = this.noiseBuffer.getChannelData(0);
+    let b0 = 0;
+    let b1 = 0;
+    let b2 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + white * 0.032;
+      b1 = 0.985 * b1 + white * 0.036;
+      b2 = 0.95 * b2 + white * 0.052;
+      data[i] = (b0 + b1 + b2 + white * 0.42) * 0.52;
+    }
+
+    // Crisp transient white noise for muzzle cracks & high-frequency splash spray
+    const wLen = sr * 2;
+    this.whiteNoiseBuffer = this.ctx.createBuffer(1, wLen, sr);
+    const wData = this.whiteNoiseBuffer.getChannelData(0);
+    for (let i = 0; i < wLen; i++) {
+      wData[i] = Math.random() * 2 - 1;
+    }
+
+    // 2.45s Open-Sea Horizon Reverb Convolver with early sea-surface slap-back reflections
+    const revLen = Math.floor(sr * 2.45);
+    const revBuf = this.ctx.createBuffer(2, revLen, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const chData = revBuf.getChannelData(ch);
+      let lp = 0;
+      for (let i = 0; i < revLen; i++) {
+        const frac = i / revLen;
+        const env = Math.pow(1 - frac, 2.15);
+        const raw = (Math.random() * 2 - 1) * env;
+        lp = lp * (0.76 + frac * 0.16) + raw * (0.24 - frac * 0.16);
+        chData[i] = lp * 0.78;
+      }
+      // Subtle stereo horizon reflection spikes around 210ms–440ms
+      const tap1 = Math.floor(sr * (0.21 + ch * 0.035));
+      const tap2 = Math.floor(sr * (0.39 + (1 - ch) * 0.045));
+      if (tap1 < revLen) chData[tap1] += 0.28;
+      if (tap2 < revLen) chData[tap2] += 0.18;
+    }
+    const convolver = this.ctx.createConvolver();
+    convolver.buffer = revBuf;
+
+    this.reverbBus = this.ctx.createGain();
+    this.reverbBus.gain.value = 0.62;
+    this.reverbBus.connect(convolver);
+    convolver.connect(this.masterGain);
+
+    this.startAmbience();
+    this.unlocked = true;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
+  }
+
+  private startAmbience(): void {
+    if (!this.ctx || !this.dryBus || !this.noiseBuffer) return;
+
+    const oceanSrc = this.ctx.createBufferSource();
+    oceanSrc.buffer = this.noiseBuffer;
+    oceanSrc.loop = true;
+
+    this.oceanFilter = this.ctx.createBiquadFilter();
+    this.oceanFilter.type = 'lowpass';
+    this.oceanFilter.frequency.value = 340;
+    this.oceanFilter.Q.value = 0.85;
+
+    this.oceanGain = this.ctx.createGain();
+    this.oceanGain.gain.value = 0.12;
+
+    oceanSrc.connect(this.oceanFilter);
+    this.oceanFilter.connect(this.oceanGain);
+    this.oceanGain.connect(this.dryBus);
+    oceanSrc.start();
+
+    const stormSrc = this.ctx.createBufferSource();
+    stormSrc.buffer = this.noiseBuffer;
+    stormSrc.loop = true;
+
+    const stormFilter = this.ctx.createBiquadFilter();
+    stormFilter.type = 'bandpass';
+    stormFilter.frequency.value = 1120;
+    stormFilter.Q.value = 0.72;
+
+    this.stormGain = this.ctx.createGain();
+    this.stormGain.gain.value = 0.0;
+
+    stormSrc.connect(stormFilter);
+    stormFilter.connect(this.stormGain);
+    this.stormGain.connect(this.dryBus);
+    stormSrc.start();
+  }
+
+  public updateAmbience(shipSpeedRatio: number, weather: WeatherType, elapsedTime: number): void {
+    if (!this.ctx || !this.oceanGain || !this.oceanFilter || !this.stormGain) return;
+    const now = this.ctx.currentTime;
+    const swellWave = 0.5 + 0.5 * Math.sin(elapsedTime * 0.72);
+    const baseOcean = weather === 'storm' ? 0.23 : weather === 'rain' ? 0.17 : 0.11;
+    this.oceanGain.gain.setTargetAtTime(baseOcean + shipSpeedRatio * 0.095 + swellWave * 0.045, now, 0.25);
+    this.oceanFilter.frequency.setTargetAtTime(
+      260 + shipSpeedRatio * 380 + (weather === 'storm' ? 300 : 0) + swellWave * 95,
+      now,
+      0.25
+    );
+    const targetStorm = weather === 'storm' ? 0.23 : weather === 'rain' ? 0.12 : 0.0;
+    this.stormGain.gain.setTargetAtTime(targetStorm, now, 0.5);
+  }
+
+  /**
+   * Realistic 18th-Century Broadside Cannon Volley:
+   * - Stereo bow-to-stern gun-deck ripple
+   * - Sharp flintlock ignition crack + supersonic muzzle transient
+   * - Deep black-powder chest-punch shockwave
+   * - Thick rolling smoke roar + timber gun-carriage recoil + distant sea echo
+   */
+  public playCannonFire(count = 5, distanceAtten = 1): void {
+    if (
+      !this.enabled ||
+      !this.ctx ||
+      !this.cannonBus ||
+      !this.dryBus ||
+      !this.reverbBus ||
+      !this.noiseBuffer ||
+      !this.whiteNoiseBuffer
+    ) {
+      return;
+    }
+
+    const vol = Math.min(1, Math.max(0.14, distanceAtten));
+    const shots = Math.min(Math.max(3, count), 7);
+    const now = this.ctx.currentTime;
+
+    for (let i = 0; i < shots; i++) {
+      const frac = shots > 1 ? i / (shots - 1) : 0.5;
+      const pan = (frac - 0.5) * 1.15;
+      const delay = i * 0.044 + Math.random() * 0.028;
+      const t = now + delay;
+
+      // 1. Crisp supersonic muzzle crack (short high-passed transient snap)
+      const crack = this.ctx.createBufferSource();
+      crack.buffer = this.whiteNoiseBuffer;
+      const crackHp = this.ctx.createBiquadFilter();
+      crackHp.type = 'bandpass';
+      crackHp.frequency.setValueAtTime(1950 + Math.random() * 650, t);
+      crackHp.Q.value = 0.75;
+      const crackGain = this.ctx.createGain();
+      crackGain.gain.setValueAtTime(0.68 * vol, t);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, t + 0.055 + Math.random() * 0.02);
+      crack.connect(crackHp);
+      crackHp.connect(crackGain);
+      this.connectPanned(crackGain, pan, this.cannonBus);
+      crack.start(t, Math.random() * 0.8, 0.09);
+
+      // 2. Deep Black-Powder Chest Shockwave (145Hz -> 27Hz)
+      const thump = this.ctx.createOscillator();
+      const thumpGain = this.ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(145 + Math.random() * 24, t);
+      thump.frequency.exponentialRampToValueAtTime(26, t + 0.34);
+      thumpGain.gain.setValueAtTime(0.66 * vol, t);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      thump.connect(thumpGain);
+      this.connectPanned(thumpGain, pan * 0.65, this.cannonBus);
+      thump.start(t);
+      thump.stop(t + 0.44);
+
+      // 3. Thick Barrel Boom Body (low-passed rolling black-powder explosion)
+      const blast = this.ctx.createBufferSource();
+      blast.buffer = this.noiseBuffer;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(3400 + Math.random() * 600, t);
+      lp.frequency.exponentialRampToValueAtTime(115, t + 0.92);
+      lp.Q.value = 1.1;
+
+      const bGain = this.ctx.createGain();
+      bGain.gain.setValueAtTime(0.68 * vol, t);
+      bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.98);
+
+      blast.connect(lp);
+      lp.connect(bGain);
+      this.connectPanned(bGain, pan, this.cannonBus);
+      bGain.connect(this.reverbBus);
+      blast.start(t, Math.random() * 0.9, 1.05);
+
+      // 4. Lead shot iron-ball air rip ("WHIZZ") + oak carriage recoil bump
+      if (i % 2 === 0) {
+        const rip = this.ctx.createBufferSource();
+        rip.buffer = this.whiteNoiseBuffer;
+        const ripFilter = this.ctx.createBiquadFilter();
+        ripFilter.type = 'bandpass';
+        ripFilter.frequency.setValueAtTime(2400, t + 0.02);
+        ripFilter.frequency.exponentialRampToValueAtTime(460, t + 0.34);
+        ripFilter.Q.value = 2.8;
+        const rGain = this.ctx.createGain();
+        rGain.gain.setValueAtTime(0.16 * vol, t + 0.02);
+        rGain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+        rip.connect(ripFilter);
+        ripFilter.connect(rGain);
+        this.connectPanned(rGain, pan, this.dryBus);
+        rip.start(t + 0.02, Math.random() * 0.6, 0.42);
+      }
+
+      // Subtle heavy oak deck carriage thud on recoil (120ms later)
+      if (i === 0 || i === shots - 1) {
+        const creak = this.ctx.createOscillator();
+        const creakG = this.ctx.createGain();
+        creak.type = 'triangle';
+        creak.frequency.setValueAtTime(92, t + 0.14);
+        creak.frequency.exponentialRampToValueAtTime(48, t + 0.25);
+        creakG.gain.setValueAtTime(0.15 * vol, t + 0.14);
+        creakG.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
+        creak.connect(creakG);
+        this.connectPanned(creakG, pan, this.dryBus);
+        creak.start(t + 0.14);
+        creak.stop(t + 0.30);
+      }
+    }
+
+    // Distant horizon ocean echo slap-back (300ms after full volley starts)
+    const echoT = now + 0.28;
+    const echoSrc = this.ctx.createBufferSource();
+    echoSrc.buffer = this.noiseBuffer;
+    const echoLp = this.ctx.createBiquadFilter();
+    echoLp.type = 'lowpass';
+    echoLp.frequency.setValueAtTime(620, echoT);
+    echoLp.frequency.exponentialRampToValueAtTime(140, echoT + 1.15);
+    const echoG = this.ctx.createGain();
+    echoG.gain.setValueAtTime(0.28 * vol, echoT);
+    echoG.gain.exponentialRampToValueAtTime(0.001, echoT + 1.25);
+    echoSrc.connect(echoLp);
+    echoLp.connect(echoG);
+    echoG.connect(this.reverbBus);
+    echoSrc.start(echoT, 0.2, 1.3);
+  }
+
+  /**
+   * Heavy Red-Hot 32-Pounder Shot Salvo
+   */
+  public playHeavyCannonFire(distanceAtten = 1): void {
+    if (
+      !this.enabled ||
+      !this.ctx ||
+      !this.cannonBus ||
+      !this.reverbBus ||
+      !this.noiseBuffer ||
+      !this.whiteNoiseBuffer
+    ) {
+      return;
+    }
+
+    const vol = Math.min(1, Math.max(0.16, distanceAtten));
+    const now = this.ctx.currentTime;
+
+    for (let i = 0; i < 3; i++) {
+      const t = now + i * 0.058;
+      const pan = (i - 1) * 0.45;
+
+      // Seismic 32-pounder sub punch
+      const sub = this.ctx.createOscillator();
+      const subGain = this.ctx.createGain();
+      sub.type = 'sine';
+      sub.frequency.setValueAtTime(132, t);
+      sub.frequency.exponentialRampToValueAtTime(21, t + 0.62);
+      subGain.gain.setValueAtTime(0.84 * vol, t);
+      subGain.gain.exponentialRampToValueAtTime(0.001, t + 0.68);
+      sub.connect(subGain);
+      this.connectPanned(subGain, pan * 0.5, this.cannonBus);
+      sub.start(t);
+      sub.stop(t + 0.72);
+
+      // Sharp crack
+      const snap = this.ctx.createBufferSource();
+      snap.buffer = this.whiteNoiseBuffer;
+      const snapBp = this.ctx.createBiquadFilter();
+      snapBp.type = 'bandpass';
+      snapBp.frequency.value = 1650;
+      snapBp.Q.value = 0.8;
+      const snapG = this.ctx.createGain();
+      snapG.gain.setValueAtTime(0.65 * vol, t);
+      snapG.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
+      snap.connect(snapBp);
+      snapBp.connect(snapG);
+      this.connectPanned(snapG, pan, this.cannonBus);
+      snap.start(t, Math.random() * 0.5, 0.1);
+
+      // Heavy iron ring + fiery sizzling air blast
+      const fire = this.ctx.createBufferSource();
+      fire.buffer = this.noiseBuffer;
+      const fireFilter = this.ctx.createBiquadFilter();
+      fireFilter.type = 'lowpass';
+      fireFilter.frequency.setValueAtTime(2900, t);
+      fireFilter.frequency.exponentialRampToValueAtTime(130, t + 1.18);
+      const fGain = this.ctx.createGain();
+      fGain.gain.setValueAtTime(0.76 * vol, t);
+      fGain.gain.exponentialRampToValueAtTime(0.001, t + 1.24);
+      fire.connect(fireFilter);
+      fireFilter.connect(fGain);
+      this.connectPanned(fGain, pan, this.cannonBus);
+      fGain.connect(this.reverbBus);
+      fire.start(t, Math.random() * 0.5, 1.3);
+    }
+  }
+
+  /**
+   * Realistic Naval Siege Mortar Launch:
+   * - Hollow thick-walled cast-iron mortar tube "THOOOM-CLANG"
+   * - Deep pressurized propellant shockwave
+   * - Staggered twin-mortar support
+   * - Authentic wind-tearing Doppler descending shell howl (noise + subtle pitch)
+   */
+  public playMortarFire(flightTimeSec = 1.65, distanceAtten = 1, mortarCount = 1): void {
+    if (
+      !this.enabled ||
+      !this.ctx ||
+      !this.cannonBus ||
+      !this.dryBus ||
+      !this.reverbBus ||
+      !this.noiseBuffer ||
+      !this.whiteNoiseBuffer
+    ) {
+      return;
+    }
+
+    const vol = Math.min(1, Math.max(0.15, distanceAtten));
+    const count = Math.min(2, Math.max(1, mortarCount));
+    const now = this.ctx.currentTime;
+
+    for (let m = 0; m < count; m++) {
+      const t = now + m * 0.088;
+      const pan = count > 1 ? (m === 0 ? -0.35 : 0.35) : 0;
+
+      // 1. Massive Hollow Iron Tube "THOOOM" (deep pressure boom)
+      const thump = this.ctx.createOscillator();
+      const thumpGain = this.ctx.createGain();
+      thump.type = 'sine';
+      thump.frequency.setValueAtTime(128 - m * 8, t);
+      thump.frequency.exponentialRampToValueAtTime(24, t + 0.58);
+      thumpGain.gain.setValueAtTime(0.90 * vol, t);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, t + 0.64);
+      thump.connect(thumpGain);
+      this.connectPanned(thumpGain, pan, this.cannonBus);
+      thump.start(t);
+      thump.stop(t + 0.66);
+
+      // 2. Dual-Mode Cast-Iron Bore Resonance Ring (gives real hollow steel mortar character)
+      [196, 318].forEach((freq, rIdx) => {
+        if (!this.ctx || !this.reverbBus) return;
+        const ring = this.ctx.createOscillator();
+        const ringGain = this.ctx.createGain();
+        ring.type = 'triangle';
+        ring.frequency.setValueAtTime(freq + m * 12, t);
+        ring.frequency.exponentialRampToValueAtTime(freq * 0.62, t + 0.36);
+        ringGain.gain.setValueAtTime((rIdx === 0 ? 0.24 : 0.14) * vol, t);
+        ringGain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+        ring.connect(ringGain);
+        this.connectPanned(ringGain, pan, this.reverbBus);
+        ring.start(t);
+        ring.stop(t + 0.40);
+      });
+
+      // 3. Heavy Vertical Propellant Burst & Smoke Column Whoosh
+      const blast = this.ctx.createBufferSource();
+      blast.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(540, t);
+      bp.frequency.exponentialRampToValueAtTime(95, t + 0.85);
+      bp.Q.value = 1.1;
+      const bGain = this.ctx.createGain();
+      bGain.gain.setValueAtTime(0.76 * vol, t);
+      bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.90);
+      blast.connect(bp);
+      bp.connect(bGain);
+      this.connectPanned(bGain, pan, this.cannonBus);
+      bGain.connect(this.reverbBus);
+      blast.start(t, 0.12 + m * 0.15, 0.95);
+
+      // 4. Crisp short breech ignition snap
+      const snap = this.ctx.createBufferSource();
+      snap.buffer = this.whiteNoiseBuffer;
+      const snapF = this.ctx.createBiquadFilter();
+      snapF.type = 'highpass';
+      snapF.frequency.value = 950;
+      const snapG = this.ctx.createGain();
+      snapG.gain.setValueAtTime(0.42 * vol, t);
+      snapG.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      snap.connect(snapF);
+      snapF.connect(snapG);
+      this.connectPanned(snapG, pan, this.cannonBus);
+      snap.start(t, Math.random() * 0.4, 0.08);
+    }
+
+    // 5. Realistic Descending Mortar Shell Howl (wind-tearing bandpass noise + subtle Doppler whistle)
+    const whistleStart = now + Math.max(0.28, flightTimeSec * 0.36);
+    const whistleDur = Math.max(0.55, flightTimeSec * 0.62);
+
+    const windHowl = this.ctx.createBufferSource();
+    windHowl.buffer = this.whiteNoiseBuffer;
+    const howlBp = this.ctx.createBiquadFilter();
+    howlBp.type = 'bandpass';
+    howlBp.frequency.setValueAtTime(1450, whistleStart);
+    howlBp.frequency.exponentialRampToValueAtTime(290, whistleStart + whistleDur);
+    howlBp.Q.value = 4.6;
+    const howlG = this.ctx.createGain();
+    howlG.gain.setValueAtTime(0.001, whistleStart);
+    howlG.gain.linearRampToValueAtTime(0.22 * vol, whistleStart + whistleDur * 0.72);
+    howlG.gain.exponentialRampToValueAtTime(0.001, whistleStart + whistleDur);
+    windHowl.connect(howlBp);
+    howlBp.connect(howlG);
+    howlG.connect(this.dryBus);
+    howlG.connect(this.reverbBus);
+    windHowl.start(whistleStart, Math.random() * 0.5, whistleDur + 0.04);
+
+    const whistle = this.ctx.createOscillator();
+    const wGain = this.ctx.createGain();
+    whistle.type = 'sine';
+    whistle.frequency.setValueAtTime(980, whistleStart);
+    whistle.frequency.exponentialRampToValueAtTime(215, whistleStart + whistleDur);
+    wGain.gain.setValueAtTime(0.001, whistleStart);
+    wGain.gain.linearRampToValueAtTime(0.075 * vol, whistleStart + whistleDur * 0.74);
+    wGain.gain.exponentialRampToValueAtTime(0.001, whistleStart + whistleDur);
+    whistle.connect(wGain);
+    wGain.connect(this.reverbBus);
+    whistle.start(whistleStart);
+    whistle.stop(whistleStart + whistleDur + 0.04);
+  }
+
+  /**
+   * Towering Mortar Detonation + Boiling Water-Column Spray Plume
+   */
+  public playMortarExplosion(distanceAtten = 1): void {
+    if (
+      !this.enabled ||
+      !this.ctx ||
+      !this.cannonBus ||
+      !this.dryBus ||
+      !this.reverbBus ||
+      !this.noiseBuffer ||
+      !this.whiteNoiseBuffer
+    ) {
+      return;
+    }
+
+    const vol = Math.min(1, Math.max(0.16, distanceAtten));
+    const t = this.ctx.currentTime;
+
+    // 1. Seismic concussive boom
+    const sub = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(102, t);
+    sub.frequency.exponentialRampToValueAtTime(18, t + 0.92);
+    subG.gain.setValueAtTime(0.95 * vol, t);
+    subG.gain.exponentialRampToValueAtTime(0.001, t + 1.0);
+    sub.connect(subG);
+    subG.connect(this.cannonBus);
+    sub.start(t);
+    sub.stop(t + 1.05);
+
+    // 2. Concussive surface blast wave
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(3200, t);
+    lp.frequency.exponentialRampToValueAtTime(80, t + 1.65);
+    const nG = this.ctx.createGain();
+    nG.gain.setValueAtTime(0.84 * vol, t);
+    nG.gain.exponentialRampToValueAtTime(0.001, t + 1.72);
+    noise.connect(lp);
+    lp.connect(nG);
+    nG.connect(this.cannonBus);
+    nG.connect(this.reverbBus);
+    noise.start(t, 0.08, 1.8);
+
+    // 3. Towering falling seawater geyser & boiling spray tail (180ms -> 1.65s)
+    const spray = this.ctx.createBufferSource();
+    spray.buffer = this.whiteNoiseBuffer;
+    const spBp = this.ctx.createBiquadFilter();
+    spBp.type = 'bandpass';
+    spBp.frequency.setValueAtTime(1850, t + 0.14);
+    spBp.frequency.exponentialRampToValueAtTime(420, t + 1.55);
+    spBp.Q.value = 0.6;
+    const spG = this.ctx.createGain();
+    spG.gain.setValueAtTime(0.001, t + 0.10);
+    spG.gain.linearRampToValueAtTime(0.42 * vol, t + 0.24);
+    spG.gain.exponentialRampToValueAtTime(0.001, t + 1.62);
+    spray.connect(spBp);
+    spBp.connect(spG);
+    spG.connect(this.dryBus);
+    spG.connect(this.reverbBus);
+    spray.start(t + 0.10, Math.random() * 0.4, 1.6);
+  }
+
+  public playWoodImpact(heavy = false, distanceAtten = 1): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !this.noiseBuffer) return;
+    const vol = Math.min(1, Math.max(0.12, distanceAtten));
+    const t = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(heavy ? 680 : 1140, t);
+    bp.Q.value = 1.5;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime((heavy ? 0.72 : 0.48) * vol, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + (heavy ? 0.52 : 0.30));
+
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.dryBus);
+    gain.connect(this.reverbBus);
+    noise.start(t, Math.random(), 0.55);
+  }
+
+  public playWaterSplash(intensity = 1, distanceAtten = 1): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.whiteNoiseBuffer) return;
+    const vol = Math.min(1, Math.max(0.08, distanceAtten)) * Math.min(1.25, intensity);
+    const t = this.ctx.currentTime;
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.whiteNoiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1850, t);
+    bp.frequency.exponentialRampToValueAtTime(260, t + 0.68);
+    bp.Q.value = 0.65;
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.36 * vol, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.74);
+
+    noise.connect(bp);
+    bp.connect(gain);
+    gain.connect(this.dryBus);
+    noise.start(t, Math.random() * 0.7, 0.78);
+  }
+
+  public playShipSink(): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
+    const t = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(118, t);
+    osc.frequency.linearRampToValueAtTime(34, t + 1.65);
+    g.gain.setValueAtTime(0.36, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 1.75);
+    osc.connect(g);
+    g.connect(this.dryBus);
+    g.connect(this.reverbBus);
+    osc.start(t);
+    osc.stop(t + 1.8);
+
+    this.playMortarExplosion(0.95);
+  }
+
+  public playThunder(): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !this.noiseBuffer) return;
+    const t = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(520, t);
+    lp.frequency.exponentialRampToValueAtTime(65, t + 2.8);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.01, t);
+    g.gain.linearRampToValueAtTime(0.66, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 2.95);
+
+    noise.connect(lp);
+    lp.connect(g);
+    g.connect(this.dryBus);
+    g.connect(this.reverbBus);
+    noise.start(t, 0, 3.0);
+  }
+
+  public playGoldChime(): void {
+    if (!this.enabled || !this.ctx || !this.dryBus) return;
+    const t = this.ctx.currentTime;
+    [880, 1174.66, 1567.98].forEach((freq, idx) => {
+      if (!this.ctx || !this.dryBus) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t + idx * 0.055);
+      g.gain.setValueAtTime(0.14, t + idx * 0.055);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.055 + 0.35);
+      osc.connect(g);
+      g.connect(this.dryBus);
+      osc.start(t + idx * 0.055);
+      osc.stop(t + idx * 0.055 + 0.38);
+    });
+  }
+}

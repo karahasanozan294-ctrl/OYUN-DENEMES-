@@ -1,0 +1,187 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build production web bundle
+        run: npm run build
+
+      - name: Install Capacitor tooling for APK packaging
+        run: npm install --no-save --legacy-peer-deps @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: Generate Android project
+        run: |
+          rm -rf android
+          npx cap add android
+
+      - name: Configure fullscreen, cutouts, landscape lock, and app icons
+        run: |
+          # 1. Copy generated high-res pirate icon into Android mipmap resources
+          if [ -f "public/pwa-512x512.png" ]; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null 2>&1 || true
+            for pair in "mdpi:48" "hdpi:72" "xhdpi:96" "xxhdpi:144" "xxxhdpi:192"; do
+              d="${pair%%:*}"
+              sz="${pair##*:}"
+              mkdir -p "android/app/src/main/res/mipmap-${d}"
+              if command -v convert >/dev/null 2>&1; then
+                convert public/pwa-512x512.png -resize "${sz}x${sz}" "android/app/src/main/res/mipmap-${d}/ic_launcher.png"
+                convert public/pwa-512x512.png -resize "${sz}x${sz}" "android/app/src/main/res/mipmap-${d}/ic_launcher_round.png"
+                convert public/pwa-maskable-512x512.png -resize "${sz}x${sz}" "android/app/src/main/res/mipmap-${d}/ic_launcher_foreground.png"
+              fi
+            done
+          fi
+
+          # 2. Patch AndroidManifest.xml for sensorLandscape + hardware acceleration + fullscreen theme
+          python3 - <<'PY'
+          import pathlib, re
+
+          manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest_path.read_text(encoding="utf-8")
+
+          if 'android:hardwareAccelerated=' not in text:
+              text = text.replace('<application', '<application android:hardwareAccelerated="true"', 1)
+
+          if 'android:screenOrientation=' not in text:
+              text = re.sub(
+                  r'(<activity\b[^>]*android:name="\.MainActivity")',
+                  r'\1 android:screenOrientation="sensorLandscape"',
+                  text,
+                  count=1,
+              )
+
+          manifest_path.write_text(text, encoding="utf-8")
+
+          # 3. Patch styles.xml so splash/window background is dark navy and spans notches
+          styles_path = pathlib.Path("android/app/src/main/res/values/styles.xml")
+          if styles_path.exists():
+              s = styles_path.read_text(encoding="utf-8")
+              items = [
+                  ("android:windowBackground", "#06101a"),
+                  ("android:windowFullscreen", "true"),
+                  ("android:windowLayoutInDisplayCutoutMode", "shortEdges"),
+                  ("android:statusBarColor", "@android:color/transparent"),
+                  ("android:navigationBarColor", "@android:color/transparent"),
+              ]
+              additions = ""
+              for name, val in items:
+                  if f'name="{name}"' not in s:
+                      additions += f'        <item name="{name}">{val}</item>\n'
+              if additions and '</style>' in s:
+                  s = s.replace('</style>', additions + '    </style>', 1)
+                  styles_path.write_text(s, encoding="utf-8")
+
+          # 4. Write immersive sticky fullscreen MainActivity.java for Android 5.0–15+
+          main_java = pathlib.Path("android/app/src/main/java/com/karayipsancaklari/game/MainActivity.java")
+          main_java.parent.mkdir(parents=True, exist_ok=True)
+          main_java.write_text("""package com.karayipsancaklari.game;
+
+          import android.graphics.Color;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.Window;
+          import android.view.WindowManager;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  Window window = getWindow();
+                  window.setBackgroundDrawableResource(android.R.color.black);
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  window.setStatusBarColor(Color.TRANSPARENT);
+                  window.setNavigationBarColor(Color.TRANSPARENT);
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams attrs = window.getAttributes();
+                      attrs.layoutInDisplayCutoutMode =
+                          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      window.setAttributes(attrs);
+                  }
+                  applyImmersiveFullscreen();
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      applyImmersiveFullscreen();
+                  }
+              }
+
+              private void applyImmersiveFullscreen() {
+                  Window window = getWindow();
+                  WindowCompat.setDecorFitsSystemWindows(window, false);
+                  WindowInsetsControllerCompat controller =
+                      WindowCompat.getInsetsController(window, window.getDecorView());
+                  if (controller != null) {
+                      controller.setSystemBarsBehavior(
+                          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                      );
+                      controller.hide(WindowInsetsCompat.Type.systemBars());
+                  }
+                  View decor = window.getDecorView();
+                  decor.setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                          | View.SYSTEM_UI_FLAG_FULLSCREEN
+                          | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                          | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                          | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                          | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                  );
+              }
+          }
+          """, encoding="utf-8")
+          PY
+
+          npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Rename APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Karayip-Sancaklari.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karayip-Sancaklari-APK
+          path: Karayip-Sancaklari.apk
+          retention-days: 30

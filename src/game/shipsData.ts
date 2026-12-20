@@ -1,0 +1,699 @@
+export type ShipClass = 'schooner' | 'brig' | 'frigate' | 'galleon' | 'legendary';
+
+export type WeatherType = 'clear' | 'rain' | 'storm' | 'fog';
+
+export type QualityPreset = 'auto' | 'lowest' | 'low' | 'medium' | 'high' | 'very_high' | 'ultra';
+
+export type QualityTier = Exclude<QualityPreset, 'auto'>;
+
+export type GraphicsEnhancementMode = 'standard' | 'vivid' | 'cinematic';
+
+export interface GraphicsSettings {
+  mode: GraphicsEnhancementMode;
+  sharpen: number;      // 0..1 (GPU unsharp clarity filter)
+  vibrance: number;     // 0.7..1.45 (color saturation boost)
+  contrast: number;     // 0.85..1.35 (filmic contrast curve)
+  exposure: number;     // 0.85..1.45 (renderer toneMappingExposure)
+  bloomEnabled: boolean;
+  bloomStrength: number; // 0..0.7
+  shadowsEnabled: boolean;
+  vignette: number;     // 0..0.6
+  renderScale: number;  // 0.75..1.25 DPR multiplier
+}
+
+export const ENHANCEMENT_PRESETS: Record<GraphicsEnhancementMode, Omit<GraphicsSettings, 'shadowsEnabled' | 'renderScale'>> = {
+  standard: {
+    mode: 'standard',
+    sharpen: 0.08,
+    vibrance: 1.0,
+    contrast: 1.0,
+    exposure: 1.12,
+    bloomEnabled: true,
+    bloomStrength: 0.24,
+    vignette: 0.0,
+  },
+  vivid: {
+    mode: 'vivid',
+    sharpen: 0.42,
+    vibrance: 1.24,
+    contrast: 1.10,
+    exposure: 1.22,
+    bloomEnabled: true,
+    bloomStrength: 0.36,
+    vignette: 0.14,
+  },
+  cinematic: {
+    mode: 'cinematic',
+    sharpen: 0.58,
+    vibrance: 1.18,
+    contrast: 1.20,
+    exposure: 1.18,
+    bloomEnabled: true,
+    bloomStrength: 0.46,
+    vignette: 0.32,
+  },
+};
+
+export const DEFAULT_GRAPHICS: GraphicsSettings = {
+  ...ENHANCEMENT_PRESETS.vivid,
+  shadowsEnabled: true,
+  renderScale: 1.0,
+};
+
+export interface QualityProfile {
+  id: QualityTier;
+  label: string;
+  shortLabel: string;
+  oceanSegs: number;
+  maxPixelRatio: number;
+  shadowMapSize: number;
+  isLowSpec: boolean;
+  envIntensity: number;
+  graphics: GraphicsSettings;
+}
+
+export const QUALITY_TIERS: QualityProfile[] = [
+  {
+    id: 'lowest',
+    label: 'En Düşük',
+    shortLabel: 'En Düşük',
+    oceanSegs: 64,
+    maxPixelRatio: 0.9,
+    shadowMapSize: 0,
+    isLowSpec: true,
+    envIntensity: 0.78,
+    graphics: {
+      mode: 'standard',
+      sharpen: 0.0,
+      vibrance: 1.0,
+      contrast: 1.0,
+      exposure: 1.08,
+      bloomEnabled: false,
+      bloomStrength: 0.0,
+      shadowsEnabled: false,
+      vignette: 0.0,
+      renderScale: 0.75,
+    },
+  },
+  {
+    id: 'low',
+    label: 'Düşük',
+    shortLabel: 'Düşük',
+    oceanSegs: 88,
+    maxPixelRatio: 1.15,
+    shadowMapSize: 0,
+    isLowSpec: true,
+    envIntensity: 0.86,
+    graphics: {
+      mode: 'standard',
+      sharpen: 0.08,
+      vibrance: 1.04,
+      contrast: 1.02,
+      exposure: 1.12,
+      bloomEnabled: false,
+      bloomStrength: 0.0,
+      shadowsEnabled: false,
+      vignette: 0.0,
+      renderScale: 0.85,
+    },
+  },
+  {
+    id: 'medium',
+    label: 'Orta',
+    shortLabel: 'Orta',
+    oceanSegs: 124,
+    maxPixelRatio: 1.5,
+    shadowMapSize: 512,
+    isLowSpec: false,
+    envIntensity: 0.94,
+    graphics: {
+      mode: 'standard',
+      sharpen: 0.22,
+      vibrance: 1.1,
+      contrast: 1.05,
+      exposure: 1.15,
+      bloomEnabled: false,
+      bloomStrength: 0.16,
+      shadowsEnabled: true,
+      vignette: 0.0,
+      renderScale: 0.95,
+    },
+  },
+  {
+    id: 'high',
+    label: 'Yüksek',
+    shortLabel: 'Yüksek',
+    oceanSegs: 160,
+    maxPixelRatio: 1.85,
+    shadowMapSize: 1024,
+    isLowSpec: false,
+    envIntensity: 1.0,
+    graphics: {
+      ...ENHANCEMENT_PRESETS.vivid,
+      sharpen: 0.36,
+      bloomStrength: 0.28,
+      vignette: 0.08,
+      shadowsEnabled: true,
+      renderScale: 1.0,
+    },
+  },
+  {
+    id: 'very_high',
+    label: 'Çok Yüksek',
+    shortLabel: 'Çok Yük.',
+    oceanSegs: 192,
+    maxPixelRatio: 2.15,
+    shadowMapSize: 2048,
+    isLowSpec: false,
+    envIntensity: 1.06,
+    graphics: {
+      ...ENHANCEMENT_PRESETS.vivid,
+      sharpen: 0.46,
+      bloomStrength: 0.36,
+      vignette: 0.14,
+      shadowsEnabled: true,
+      renderScale: 1.1,
+    },
+  },
+  {
+    id: 'ultra',
+    label: 'En Yüksek (Ultra)',
+    shortLabel: 'En Yüksek',
+    oceanSegs: 232,
+    maxPixelRatio: 2.5,
+    shadowMapSize: 2048,
+    isLowSpec: false,
+    envIntensity: 1.12,
+    graphics: {
+      ...ENHANCEMENT_PRESETS.cinematic,
+      sharpen: 0.54,
+      vibrance: 1.24,
+      contrast: 1.15,
+      exposure: 1.2,
+      bloomEnabled: true,
+      bloomStrength: 0.42,
+      vignette: 0.2,
+      shadowsEnabled: true,
+      renderScale: 1.2,
+    },
+  },
+];
+
+export function normalizeQualityPreset(raw: string | undefined): QualityPreset {
+  if (!raw) return 'auto';
+  if (raw === 'android') return 'low';
+  if (
+    raw === 'auto' ||
+    raw === 'lowest' ||
+    raw === 'low' ||
+    raw === 'medium' ||
+    raw === 'high' ||
+    raw === 'very_high' ||
+    raw === 'ultra'
+  ) {
+    return raw;
+  }
+  return 'auto';
+}
+
+export function resolveQualityTier(preset: QualityPreset, isTouch: boolean): QualityTier {
+  if (preset === 'auto') {
+    return isTouch ? 'medium' : 'high';
+  }
+  return preset;
+}
+
+export function getQualityProfile(preset: QualityPreset, isTouch = false): QualityProfile {
+  const tier = resolveQualityTier(preset, isTouch);
+  return QUALITY_TIERS.find((t) => t.id === tier) || QUALITY_TIERS[3];
+}
+
+export type UpgradeKey = 'hull' | 'broadside' | 'heavy' | 'mortar' | 'sails';
+
+export interface UpgradeLevels {
+  hull: number;      // 1..5
+  broadside: number; // 1..5
+  heavy: number;     // 1..5
+  mortar: number;    // 1..5
+  sails: number;     // 1..5
+}
+
+export interface ShipSpec {
+  id: string;
+  name: string;
+  className: string;
+  shipClass: ShipClass;
+  isLegendary: boolean;
+  cost: number;
+  description: string;
+  // Visual proportions & style
+  hullLength: number;
+  hullWidth: number;
+  hullHeight: number;
+  mastCount: number; // 2 or 3
+  hullColor: number;
+  trimColor: number;
+  sailColor: number;
+  emblemColor: number;
+  emblemSymbol: 'skull' | 'crown' | 'cross' | 'sun' | 'blade';
+  hasRam: boolean;
+  hasLanterns: boolean;
+  cannonPairsPerSide: number;
+  // Base combat & sailing stats
+  baseHp: number;
+  baseSpeed: number;        // knots-feel world units/s
+  baseTurnSpeed: number;    // rad/s
+  baseBroadsideDmg: number;
+  baseHeavyDmg: number;
+  baseMortarDmg: number;
+  broadsideReload: number;  // seconds
+  heavyReload: number;
+  mortarReload: number;
+}
+
+export const SHIPS_CATALOG: ShipSpec[] = [
+  {
+    id: 'schooner_black_dragon',
+    name: 'Black Dragon',
+    className: 'AC Pirates · Alonzo Batilla Goleti',
+    shipClass: 'schooner',
+    isLegendary: false,
+    cost: 0,
+    description:
+      'Assassins Creed Pirates kahramanı Alonzo Batilla’nın efsanevi siyah-kızıl başlangıç gemisi. Fırtına gibi hızlanır, ani borda dönüşleriyle düşmanı şaşırtır.',
+    hullLength: 16.8,
+    hullWidth: 4.5,
+    hullHeight: 2.6,
+    mastCount: 2,
+    hullColor: 0x1e1412,
+    trimColor: 0xb91c1c,
+    sailColor: 0x1c1917,
+    emblemColor: 0xef4444,
+    emblemSymbol: 'blade',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 5,
+    baseHp: 940,
+    baseSpeed: 29.5,
+    baseTurnSpeed: 0.96,
+    baseBroadsideDmg: 39,
+    baseHeavyDmg: 95,
+    baseMortarDmg: 165,
+    broadsideReload: 2.25,
+    heavyReload: 5.2,
+    mortarReload: 7.2,
+  },
+  {
+    id: 'schooner_labuse',
+    name: 'La Buse Goleti',
+    className: 'AC Pirates · Hızlı Avcı Golet',
+    shipClass: 'schooner',
+    isLegendary: false,
+    cost: 0,
+    description:
+      'Assassins Creed Pirates tarzı çevik avcı gemisi. Rüzgarı hızla yakalar, dar koylarda manevra üstünlüğü sağlar.',
+    hullLength: 16,
+    hullWidth: 4.4,
+    hullHeight: 2.5,
+    mastCount: 2,
+    hullColor: 0x3a2417,
+    trimColor: 0xb5853b,
+    sailColor: 0xcabca0,
+    emblemColor: 0x8f1d1d,
+    emblemSymbol: 'blade',
+    hasRam: false,
+    hasLanterns: true,
+    cannonPairsPerSide: 4,
+    baseHp: 850,
+    baseSpeed: 28,
+    baseTurnSpeed: 0.92,
+    baseBroadsideDmg: 36,
+    baseHeavyDmg: 85,
+    baseMortarDmg: 155,
+    broadsideReload: 2.4,
+    heavyReload: 5.5,
+    mortarReload: 7.5,
+  },
+  {
+    id: 'brig_whydah',
+    name: 'The Whydah',
+    className: 'AC Pirates · Black Sam Briki',
+    shipClass: 'brig',
+    isLegendary: false,
+    cost: 550,
+    description:
+      'Assassins Creed Pirates evreninden Black Sam Bellamy’nin ganimet dolu hızlı korsan briki. Dengeli yelken donanımı ve seri atışlı bronz toplarıyla öne çıkar.',
+    hullLength: 18.8,
+    hullWidth: 5.2,
+    hullHeight: 3.0,
+    mastCount: 2,
+    hullColor: 0x332116,
+    trimColor: 0xc47e28,
+    sailColor: 0xc9b698,
+    emblemColor: 0x1b1917,
+    emblemSymbol: 'skull',
+    hasRam: false,
+    hasLanterns: true,
+    cannonPairsPerSide: 6,
+    baseHp: 1140,
+    baseSpeed: 26.8,
+    baseTurnSpeed: 0.84,
+    baseBroadsideDmg: 43,
+    baseHeavyDmg: 110,
+    baseMortarDmg: 185,
+    broadsideReload: 2.5,
+    heavyReload: 5.6,
+    mortarReload: 7.4,
+  },
+  {
+    id: 'brig_jackdaw',
+    name: 'Jackdaw Brik',
+    className: 'AC Black Flag · Korsan Briki',
+    shipClass: 'brig',
+    isLegendary: false,
+    cost: 0,
+    description:
+      'Assassin’s Creed IV: Black Flag’in ikonik savaş gemisi Jackdaw. Çift direkli kare yelkenleri, gaga pruva koçbaşı, kırmızı top kapakları ve ağır borda bataryası.',
+    hullLength: 20.6,
+    hullWidth: 5.75,
+    hullHeight: 3.25,
+    mastCount: 2,
+    hullColor: 0x261a14,
+    trimColor: 0xbd8d3e,
+    sailColor: 0x26211d,
+    emblemColor: 0xd0a24a,
+    emblemSymbol: 'skull',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 7,
+    baseHp: 1280,
+    baseSpeed: 25.5,
+    baseTurnSpeed: 0.79,
+    baseBroadsideDmg: 46,
+    baseHeavyDmg: 120,
+    baseMortarDmg: 195,
+    broadsideReload: 2.6,
+    heavyReload: 5.6,
+    mortarReload: 7.6,
+  },
+  {
+    id: 'frigate_royal',
+    name: 'Kraliyet Fırkateyni',
+    className: 'Savaş Fırkateyni',
+    shipClass: 'frigate',
+    isLegendary: false,
+    cost: 800,
+    description:
+      'Üç direkli yüksek hızlı okyanus kruvazörü. Yoğun borda salvosu ve uzun menzilli havan toplarıyla donatılmıştır.',
+    hullLength: 23.5,
+    hullWidth: 6.2,
+    hullHeight: 3.6,
+    mastCount: 3,
+    hullColor: 0x1e262e,
+    trimColor: 0xc99f4c,
+    sailColor: 0xcfd1cb,
+    emblemColor: 0x1d4ed8,
+    emblemSymbol: 'crown',
+    hasRam: false,
+    hasLanterns: true,
+    cannonPairsPerSide: 8,
+    baseHp: 1650,
+    baseSpeed: 22.5,
+    baseTurnSpeed: 0.65,
+    baseBroadsideDmg: 52,
+    baseHeavyDmg: 140,
+    baseMortarDmg: 230,
+    broadsideReload: 3.0,
+    heavyReload: 6.2,
+    mortarReload: 8.2,
+  },
+  {
+    id: 'frigate_royal_fortune',
+    name: 'Royal Fortune',
+    className: 'AC Pirates · Black Bart Fırkateyni',
+    shipClass: 'frigate',
+    isLegendary: false,
+    cost: 1200,
+    description:
+      'Assassins Creed Pirates’ın ünlü korsan amirali Bartholomew Roberts’ın sancak gemisi. Bordo-altın kaplı gövdesi ve üç direkli görkemli armasıyla okyanusa hükmeder.',
+    hullLength: 24.4,
+    hullWidth: 6.5,
+    hullHeight: 3.8,
+    mastCount: 3,
+    hullColor: 0x2d1418,
+    trimColor: 0xcfa03b,
+    sailColor: 0xd0c4ac,
+    emblemColor: 0x8f1d1d,
+    emblemSymbol: 'cross',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 9,
+    baseHp: 1920,
+    baseSpeed: 23.4,
+    baseTurnSpeed: 0.66,
+    baseBroadsideDmg: 58,
+    baseHeavyDmg: 160,
+    baseMortarDmg: 248,
+    broadsideReload: 2.85,
+    heavyReload: 5.9,
+    mortarReload: 7.9,
+  },
+  {
+    id: 'galleon_spanish',
+    name: 'Altın Kalyon',
+    className: 'Ağır Kalyon',
+    shipClass: 'galleon',
+    isLegendary: false,
+    cost: 1600,
+    description:
+      'Yüksek kıç kasarası ve kalın meşe zırhıyla denizlerin yüzen kalesi. Ağır top atışlarında yıkıcı tahribat yaratır.',
+    hullLength: 26,
+    hullWidth: 7.2,
+    hullHeight: 4.3,
+    mastCount: 3,
+    hullColor: 0x3b1d14,
+    trimColor: 0xd4a644,
+    sailColor: 0xcebf9f,
+    emblemColor: 0x991b1b,
+    emblemSymbol: 'cross',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 9,
+    baseHp: 2250,
+    baseSpeed: 19.5,
+    baseTurnSpeed: 0.54,
+    baseBroadsideDmg: 62,
+    baseHeavyDmg: 175,
+    baseMortarDmg: 265,
+    broadsideReload: 3.4,
+    heavyReload: 6.8,
+    mortarReload: 8.6,
+  },
+  // LEGENDARY SHIPS
+  {
+    id: 'legendary_impoluto',
+    name: 'El Impoluto',
+    className: 'Efsanevi Gemi · Kırılmaz Koçbaşı',
+    shipClass: 'legendary',
+    isLegendary: true,
+    cost: 0, // Immediately selectable so user can experience Legendary Ship combat right away!
+    description:
+      'EFSANEVİ: Demir kaplı pruva koçbaşı, kızıl yelkenleri ve şimşek hızıyla düşman donanmalarını ikiye bölen dehşet gemisi.',
+    hullLength: 27.5,
+    hullWidth: 7.3,
+    hullHeight: 4.4,
+    mastCount: 3,
+    hullColor: 0x171414,
+    trimColor: 0xc83228,
+    sailColor: 0x7f1d1d,
+    emblemColor: 0xfbbf24,
+    emblemSymbol: 'blade',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 10,
+    baseHp: 2900,
+    baseSpeed: 27.5,
+    baseTurnSpeed: 0.72,
+    baseBroadsideDmg: 74,
+    baseHeavyDmg: 220,
+    baseMortarDmg: 310,
+    broadsideReload: 2.5,
+    heavyReload: 5.2,
+    mortarReload: 7.0,
+  },
+  {
+    id: 'legendary_queen_anne',
+    name: 'Queen Anne’s Revenge',
+    className: 'AC Pirates Efsanevi · Karasakal’ın Gemisi',
+    shipClass: 'legendary',
+    isLegendary: true,
+    cost: 1950,
+    description:
+      'EFSANEVİ: Assassins Creed Pirates ve Black Flag’in korkulan kaptanı Karasakal’ın zırhlı savaş kalyonu. Çift havan topu, alev kırmızısı arması ve 11 çift ağır top bataryası.',
+    hullLength: 28.2,
+    hullWidth: 7.6,
+    hullHeight: 4.6,
+    mastCount: 3,
+    hullColor: 0x181314,
+    trimColor: 0xdc2626,
+    sailColor: 0x261718,
+    emblemColor: 0xf59e0b,
+    emblemSymbol: 'skull',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 11,
+    baseHp: 3250,
+    baseSpeed: 24.5,
+    baseTurnSpeed: 0.65,
+    baseBroadsideDmg: 80,
+    baseHeavyDmg: 235,
+    baseMortarDmg: 345,
+    broadsideReload: 2.55,
+    heavyReload: 5.3,
+    mortarReload: 6.5,
+  },
+  {
+    id: 'legendary_dama_negra',
+    name: 'La Dama Negra',
+    className: 'Efsanevi Gemi · Kara Hanım',
+    shipClass: 'legendary',
+    isLegendary: true,
+    cost: 2400,
+    description:
+      'EFSANEVİ: Obsidyen zırh plakaları, altın varaklı kıç kasarası ve durmaksızın yağan ölümcül havan topu bataryası.',
+    hullLength: 28.5,
+    hullWidth: 7.8,
+    hullHeight: 4.7,
+    mastCount: 3,
+    hullColor: 0x0f1218,
+    trimColor: 0xf59e0b,
+    sailColor: 0x18181b,
+    emblemColor: 0xf59e0b,
+    emblemSymbol: 'sun',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 11,
+    baseHp: 3500,
+    baseSpeed: 23,
+    baseTurnSpeed: 0.62,
+    baseBroadsideDmg: 82,
+    baseHeavyDmg: 245,
+    baseMortarDmg: 380,
+    broadsideReload: 2.6,
+    heavyReload: 5.4,
+    mortarReload: 6.2,
+  },
+  {
+    id: 'legendary_hms_prince',
+    name: 'HMS Prince',
+    className: 'Efsanevi Gemi · Kraliyet Amiral Gemisi',
+    shipClass: 'legendary',
+    isLegendary: true,
+    cost: 3800,
+    description:
+      'EFSANEVİ: Üç güverteli görkemli 1. Sınıf Man-o-War. Fildişi-altın gövdesi ve 12 çift ağır topuyla denizlerin mutlak hakimi.',
+    hullLength: 30,
+    hullWidth: 8.2,
+    hullHeight: 5.1,
+    mastCount: 3,
+    hullColor: 0x1e293b,
+    trimColor: 0xd9b148,
+    sailColor: 0xd1cbbd,
+    emblemColor: 0xb87616,
+    emblemSymbol: 'crown',
+    hasRam: true,
+    hasLanterns: true,
+    cannonPairsPerSide: 12,
+    baseHp: 4100,
+    baseSpeed: 24,
+    baseTurnSpeed: 0.6,
+    baseBroadsideDmg: 95,
+    baseHeavyDmg: 280,
+    baseMortarDmg: 360,
+    broadsideReload: 2.7,
+    heavyReload: 5.2,
+    mortarReload: 6.8,
+  },
+];
+
+export interface UpgradeMeta {
+  key: UpgradeKey;
+  label: string;
+  desc: string;
+  baseCost: number;
+}
+
+export const UPGRADE_DEFS: UpgradeMeta[] = [
+  {
+    key: 'hull',
+    label: 'Gövde Zırhı',
+    desc: 'Maksimum dayanıklılığı (+%22) ve demir kaplamayı artırır.',
+    baseCost: 250,
+  },
+  {
+    key: 'broadside',
+    label: 'Borda Topları',
+    desc: 'Borda top hasarını (+%20) ve dolum hızını artırır.',
+    baseCost: 280,
+  },
+  {
+    key: 'heavy',
+    label: 'Ağır Toplar',
+    desc: 'Zırh delici ağır top salvosunun gücünü (+%24) artırır.',
+    baseCost: 320,
+  },
+  {
+    key: 'mortar',
+    label: 'Havan Topu',
+    desc: 'Uzun menzilli havan patlama çapını ve hasarını (+%25) artırır.',
+    baseCost: 350,
+  },
+  {
+    key: 'sails',
+    label: 'Yelken & Dümen',
+    desc: 'Azami deniz hızını (+%12) ve dönüş çevikliğini artırır.',
+    baseCost: 220,
+  },
+];
+
+export function getUpgradeCost(key: UpgradeKey, currentLevel: number): number {
+  const def = UPGRADE_DEFS.find((u) => u.key === key)!;
+  return Math.round(def.baseCost * Math.pow(1.65, currentLevel - 1));
+}
+
+export interface ComputedShipStats {
+  maxHp: number;
+  maxSpeed: number;
+  turnSpeed: number;
+  broadsideDmg: number;
+  heavyDmg: number;
+  mortarDmg: number;
+  broadsideReload: number;
+  heavyReload: number;
+  mortarReload: number;
+}
+
+export function computeShipStats(spec: ShipSpec, levels: UpgradeLevels): ComputedShipStats {
+  const hullMult = 1 + (levels.hull - 1) * 0.22;
+  const broadMult = 1 + (levels.broadside - 1) * 0.2;
+  const heavyMult = 1 + (levels.heavy - 1) * 0.24;
+  const mortarMult = 1 + (levels.mortar - 1) * 0.25;
+  const sailMult = 1 + (levels.sails - 1) * 0.12;
+  const reloadReduction = 1 - (levels.broadside - 1) * 0.06;
+
+  return {
+    maxHp: Math.round(spec.baseHp * hullMult),
+    maxSpeed: Number((spec.baseSpeed * sailMult).toFixed(1)),
+    turnSpeed: Number((spec.baseTurnSpeed * (1 + (levels.sails - 1) * 0.1)).toFixed(2)),
+    broadsideDmg: Math.round(spec.baseBroadsideDmg * broadMult),
+    heavyDmg: Math.round(spec.baseHeavyDmg * heavyMult),
+    mortarDmg: Math.round(spec.baseMortarDmg * mortarMult),
+    broadsideReload: Math.max(1.2, Number((spec.broadsideReload * reloadReduction).toFixed(2))),
+    heavyReload: Math.max(2.8, Number((spec.heavyReload * (1 - (levels.heavy - 1) * 0.06)).toFixed(2))),
+    mortarReload: Math.max(3.5, Number((spec.mortarReload * (1 - (levels.mortar - 1) * 0.06)).toFixed(2))),
+  };
+}
+
+export function getShipById(id: string): ShipSpec {
+  return SHIPS_CATALOG.find((s) => s.id === id) || SHIPS_CATALOG[1];
+}

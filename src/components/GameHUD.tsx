@@ -1,0 +1,1184 @@
+import React, { useRef, useState } from 'react';
+import {
+  Anchor,
+  ChevronLeft,
+  ChevronRight,
+  CloudLightning,
+  CloudRain,
+  Compass,
+  Crosshair,
+  Eye,
+  EyeOff,
+  Flame,
+  Map as MapIcon,
+  Maximize2,
+  Minimize2,
+  Ship,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Volume2,
+  VolumeX,
+  Waves,
+} from 'lucide-react';
+import { useFullscreen } from '../hooks/useFullscreen';
+import { GameHudSnapshot } from '../game/NavalEngine';
+import { getRegionById } from '../game/regions';
+import { PWAInstallButton } from './PWAInstallButton';
+import {
+  DEFAULT_GRAPHICS,
+  ENHANCEMENT_PRESETS,
+  GraphicsEnhancementMode,
+  GraphicsSettings,
+  QUALITY_TIERS,
+  QualityPreset,
+  WeatherType,
+  getQualityProfile,
+  getShipById,
+} from '../game/shipsData';
+import { ControlMode, PlayerProgress } from '../game/storage';
+
+interface GameHUDProps {
+  hud: GameHudSnapshot;
+  progress: PlayerProgress;
+  onOpenShipyard: () => void;
+  onOpenMap: () => void;
+  onFireBroadside: (side?: 'auto' | 'port' | 'starboard') => void;
+  onFireHeavy: () => void;
+  onFireMortar: () => void;
+  onCycleSail: () => void;
+  onSetSailLevel: (level: number) => void;
+  onTouchControls: (steer: number, throttle: number) => void;
+  onRudderSteer: (steer: number) => void;
+  onChangeControlMode: (mode: ControlMode) => void;
+  onOrbitCamera: (dx: number, dy: number) => void;
+  onZoomCamera: (delta: number) => void;
+  onChangeWeather: (w: WeatherType) => void;
+  onChangeTime: (time: number, auto: boolean) => void;
+  onChangeQuality: (q: QualityPreset) => void;
+  onChangeGraphics: (g: GraphicsSettings) => void;
+  onToggleSound: () => void;
+  onRepairRespawn: () => void;
+  onUnlockAudio: () => void;
+}
+
+function getTimeLabel(t: number): string {
+  if (t >= 0.2 && t < 0.34) return 'Şafak';
+  if (t >= 0.34 && t < 0.66) return 'Gündüz';
+  if (t >= 0.66 && t < 0.8) return 'Gün Batımı';
+  return 'Gece';
+}
+
+export const GameHUD: React.FC<GameHUDProps> = ({
+  hud,
+  progress,
+  onOpenShipyard,
+  onOpenMap,
+  onFireBroadside,
+  onFireHeavy,
+  onFireMortar,
+  onCycleSail,
+  onSetSailLevel,
+  onTouchControls,
+  onRudderSteer,
+  onChangeControlMode,
+  onOrbitCamera,
+  onZoomCamera,
+  onChangeWeather,
+  onChangeTime,
+  onChangeQuality,
+  onChangeGraphics,
+  onToggleSound,
+  onRepairRespawn,
+  onUnlockAudio,
+}) => {
+  const [showAtmosphere, setShowAtmosphere] = useState(false);
+  const [zenMode, setZenMode] = useState(false);
+  const { isSupported: fsSupported, isFullscreen, toggleFullscreen } = useFullscreen();
+
+  const joyRef = useRef<HTMLDivElement>(null);
+  const joyPointerId = useRef<number | null>(null);
+  const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const wheelRef = useRef<HTMLDivElement>(null);
+  const wheelPointerId = useRef<number | null>(null);
+  const wheelStartX = useRef<number>(0);
+  const [wheelDragSteer, setWheelDragSteer] = useState<number | null>(null);
+
+  const camPointerId = useRef<number | null>(null);
+  const lastCamPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  const shipSpec = getShipById(progress.selectedShipId);
+  const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
+  const controlMode: ControlMode = progress.controlMode || 'wheel';
+
+  const updateJoystickFromPointer = (clientX: number, clientY: number) => {
+    const el = joyRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const maxR = rect.width * 0.38;
+    let dx = clientX - cx;
+    let dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    if (dist > maxR) {
+      dx = (dx / dist) * maxR;
+      dy = (dy / dist) * maxR;
+    }
+    setJoyKnob({ x: dx, y: dy });
+    onTouchControls(dx / maxR, -dy / maxR);
+  };
+
+  const updateWheelFromPointer = (clientX: number) => {
+    const dx = clientX - wheelStartX.current;
+    const steer = Math.max(-1, Math.min(1, dx / 48));
+    setWheelDragSteer(steer);
+    onRudderSteer(steer);
+  };
+
+  const activeWheelSteer = wheelDragSteer !== null ? wheelDragSteer : hud.rudderSteer;
+  const wheelAngleDeg = activeWheelSteer * 115;
+
+  const sailModes: { level: number; label: string }[] = [
+    { level: 0, label: 'Demir' },
+    { level: 1, label: 'Yarım' },
+    { level: 2, label: 'Tam' },
+  ];
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden">
+      {/* Full-screen Camera Orbit Gesture Layer */}
+      <div
+        className="pointer-events-auto absolute inset-0 z-0"
+        onPointerDown={(e) => {
+          onUnlockAudio();
+          if (camPointerId.current === null) {
+            camPointerId.current = e.pointerId;
+            lastCamPos.current = { x: e.clientX, y: e.clientY };
+          }
+        }}
+        onPointerMove={(e) => {
+          if (camPointerId.current === e.pointerId) {
+            const dx = e.clientX - lastCamPos.current.x;
+            const dy = e.clientY - lastCamPos.current.y;
+            lastCamPos.current = { x: e.clientX, y: e.clientY };
+            onOrbitCamera(-dx * 0.0055, dy * 0.004);
+          }
+        }}
+        onPointerUp={(e) => {
+          if (camPointerId.current === e.pointerId) camPointerId.current = null;
+        }}
+        onPointerCancel={(e) => {
+          if (camPointerId.current === e.pointerId) camPointerId.current = null;
+        }}
+        onWheel={(e) => {
+          onZoomCamera(e.deltaY * 0.025);
+        }}
+      />
+
+      {/* TOP BAR + TARGET LOCK (Never overlaps central 3D ship) */}
+      <div className="relative z-20 flex flex-col gap-1.5 hud-safe-top">
+        <header className="flex w-full items-start justify-between gap-1.5 sm:gap-2">
+          {/* Left: Radar (desktop/tablet) + Compact Ship Status */}
+          {!zenMode ? (
+            <div className="pointer-events-auto flex flex-1 items-start gap-2 min-w-0">
+              <div className="relative hidden md:flex h-24 w-24 shrink-0 items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/88 shadow-lg overflow-hidden">
+                <div className="absolute inset-2 rounded-full border border-slate-700/60" />
+                <div className="absolute h-full w-px bg-slate-700/40" />
+                <div className="absolute h-px w-full bg-slate-700/40" />
+                {hud.islands.map((isl) => {
+                  const dx = (isl.x - hud.playerX) * 0.12;
+                  const dz = (isl.z - hud.playerZ) * 0.12;
+                  if (Math.hypot(dx, dz) > 46) return null;
+                  const blipColor =
+                    isl.biome === 'city' || isl.hasCity
+                      ? 'bg-amber-600/80 border-amber-300'
+                      : isl.biome === 'fortress'
+                      ? 'bg-stone-500/85 border-amber-400/75'
+                      : isl.biome === 'volcanic'
+                      ? 'bg-orange-700/80 border-orange-400/70'
+                      : isl.biome === 'mesa'
+                      ? 'bg-amber-800/80 border-orange-300/60'
+                      : isl.biome === 'ice'
+                      ? 'bg-sky-200/80 border-cyan-100/90'
+                      : isl.biome === 'ruins'
+                      ? 'bg-yellow-900/80 border-stone-300/60'
+                      : 'bg-emerald-700/75 border-emerald-400/40';
+                  return (
+                    <div
+                      key={`${isl.name}_${Math.round(isl.x)}_${Math.round(isl.z)}`}
+                      title={isl.name}
+                      className={`absolute rounded-full border ${blipColor}`}
+                      style={{
+                        width: Math.max(6, isl.radius * 0.22),
+                        height: Math.max(6, isl.radius * 0.22),
+                        transform: `translate(${dx}px, ${dz}px)`,
+                      }}
+                    />
+                  );
+                })}
+                {hud.enemies.map((en) => {
+                  const dx = (en.x - hud.playerX) * 0.12;
+                  const dz = (en.z - hud.playerZ) * 0.12;
+                  const dist = Math.hypot(dx, dz);
+                  const clampScale = dist > 42 ? 42 / dist : 1;
+                  return (
+                    <div
+                      key={en.id}
+                      className={`absolute rounded-full ${
+                        en.isBoss ? 'h-2.5 w-2.5 bg-amber-400' : 'h-2 w-2 bg-rose-500'
+                      }`}
+                      style={{
+                        transform: `translate(${dx * clampScale}px, ${dz * clampScale}px)`,
+                      }}
+                    />
+                  );
+                })}
+                <div
+                  className="h-0 w-0 border-x-[4px] border-b-[9px] border-x-transparent border-b-white"
+                  style={{ transform: `rotate(${hud.headingDeg}deg)` }}
+                />
+              </div>
+
+              {/* Compact Ship HP & Gold Card */}
+              <div className="w-full max-w-[152px] sm:max-w-[232px] rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-2 py-1.5 sm:px-3 sm:py-2 shadow-lg min-w-0">
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-display text-[11px] sm:text-sm font-bold text-amber-100 truncate">
+                    {shipSpec.name}
+                  </span>
+                  <span className="font-mono-num text-[11px] sm:text-xs font-semibold text-amber-400 whitespace-nowrap shrink-0">
+                    {progress.gold.toLocaleString('tr-TR')}
+                  </span>
+                </div>
+
+                <div className="mt-1 h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className={`h-full transition-all duration-150 ${
+                      hpPct > 50 ? 'bg-emerald-500' : hpPct > 25 ? 'bg-amber-500' : 'bg-rose-500'
+                    }`}
+                    style={{ width: `${hpPct}%` }}
+                  />
+                </div>
+
+                <div className="mt-1 flex items-center justify-between text-[10px] sm:text-[11px] text-slate-300 font-mono-num">
+                  <span>{hud.hp} HP</span>
+                  <span className={`truncate ${hud.inIceZone ? 'text-sky-300 font-semibold' : ''}`}>
+                    {hud.speedKnots}kn · {hud.inIceZone ? 'Buz / Kar' : getTimeLabel(hud.timeOfDay)}
+                  </span>
+                </div>
+                <div className="mt-0.5 text-[10px] text-amber-300/85 font-semibold truncate">
+                  {getRegionById(hud.regionId).name}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div />
+          )}
+
+          {/* Desktop Center Target */}
+          <div className="hidden lg:flex flex-col items-center gap-1.5">
+            {!zenMode && hud.lockedTargetName && (
+              <div className="rounded-xl border border-rose-500/35 bg-[#07131e]/88 px-4 py-1.5 text-center shadow-lg min-w-[220px]">
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <span className="font-display font-bold text-rose-200 truncate">
+                    {hud.lockedTargetName}
+                  </span>
+                  <span className="font-mono-num text-slate-300">{hud.lockedTargetDist}m</span>
+                </div>
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                  <div
+                    className="h-full bg-rose-500"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (hud.lockedTargetHp / hud.lockedTargetMaxHp) * 100))}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+            {hud.nearbyEvent && (
+              <div className="rounded-lg border border-amber-400/40 bg-[#0b1b2b]/92 px-3.5 py-1 text-xs font-semibold text-amber-200 shadow-lg">
+                {hud.nearbyEvent}
+              </div>
+            )}
+          </div>
+
+          {/* Right: Compact Action Buttons (Guaranteed to fit 360px portrait) */}
+          <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 shrink-0">
+            {!zenMode && (
+              <>
+                <button
+                  onClick={onOpenMap}
+                  className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-sky-400/45 bg-sky-950/88 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-sky-100 hover:bg-sky-900/90 transition-colors whitespace-nowrap"
+                  title="Dünya Haritası (M)"
+                  aria-label="Harita"
+                >
+                  <MapIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-sky-300" />
+                  <span className="hidden sm:inline">Harita</span>
+                </button>
+
+                <button
+                  onClick={onOpenShipyard}
+                  className="flex min-h-[34px] sm:min-h-[44px] items-center gap-1 rounded-xl border border-amber-500/45 bg-amber-500 px-2 sm:px-3.5 py-1 text-[11px] sm:text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap"
+                >
+                  <Ship className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                  <span>Tersane</span>
+                </button>
+
+                <button
+                  onClick={() => setShowAtmosphere((v) => !v)}
+                  className={`flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center gap-1.5 rounded-xl border px-1.5 sm:px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                    showAtmosphere
+                      ? 'border-amber-400 bg-amber-950/80 text-amber-200'
+                      : 'border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800'
+                  }`}
+                  title="Hava Durumu ve Gece/Gündüz"
+                  aria-label="Hava ve Grafik"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                  <span className="hidden sm:inline">Hava & Grafik</span>
+                </button>
+
+                <div className="hidden sm:block">
+                  <PWAInstallButton compact />
+                </div>
+
+                {fsSupported && (
+                  <button
+                    onClick={() => {
+                      onUnlockAudio();
+                      void toggleFullscreen();
+                    }}
+                    className={`flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
+                      isFullscreen
+                        ? 'border-amber-400 bg-amber-950/80 text-amber-200'
+                        : 'border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800'
+                    }`}
+                    title={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran Modu'}
+                    aria-label={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran Modu'}
+                  >
+                    {isFullscreen ? (
+                      <Minimize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
+                    ) : (
+                      <Maximize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                    )}
+                  </button>
+                )}
+
+                <button
+                  onClick={onToggleSound}
+                  className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800 transition-colors"
+                  aria-label="Ses Aç/Kapat"
+                >
+                  {progress.soundEnabled ? (
+                    <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-500" />
+                  )}
+                </button>
+              </>
+            )}
+
+            <button
+              onClick={() => setZenMode((v) => !v)}
+              className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800 transition-colors"
+              aria-label="Arayüzü Gizle"
+            >
+              {zenMode ? (
+                <Eye className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
+              ) : (
+                <EyeOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+              )}
+            </button>
+          </div>
+        </header>
+
+        {/* Mobile Target Strip right under top bar (never covers the center ship!) */}
+        {!zenMode && (hud.lockedTargetName || hud.nearbyEvent) && (
+          <div className="flex lg:hidden items-center justify-between gap-2 px-0.5">
+            {hud.lockedTargetName ? (
+              <div className="rounded-lg border border-rose-500/35 bg-[#07131e]/88 px-2.5 py-1 w-44">
+                <div className="flex justify-between text-[10px] font-semibold text-rose-200">
+                  <span className="truncate">{hud.lockedTargetName}</span>
+                  <span className="font-mono-num ml-1">{hud.lockedTargetDist}m</span>
+                </div>
+                <div className="mt-0.5 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                  <div
+                    className="h-full bg-rose-500"
+                    style={{ width: `${(hud.lockedTargetHp / hud.lockedTargetMaxHp) * 100}%` }}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div />
+            )}
+
+            {hud.nearbyEvent && (
+              <div className="rounded-lg border border-amber-400/40 bg-[#0b1b2b]/92 px-2.5 py-1 text-[10px] font-semibold text-amber-200 truncate max-w-[180px]">
+                {hud.nearbyEvent}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Atmosphere / Weather / Graphics Drawer */}
+      {showAtmosphere && !zenMode && (
+        <div className="pointer-events-auto absolute right-2.5 top-16 z-30 w-72 sm:w-80 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl border border-amber-500/30 bg-[#081523]/95 p-4 shadow-2xl space-y-3.5">
+          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+            <span className="font-display text-sm font-bold text-amber-100">Atmosfer & Grafik</span>
+            <button onClick={() => setShowAtmosphere(false)} className="text-xs text-slate-400 hover:text-white">
+              Kapat
+            </button>
+          </div>
+
+          <div>
+            <div className="text-xs font-medium text-slate-300 mb-1.5">Hava Durumu</div>
+            <div className="grid grid-cols-2 gap-1.5">
+              {[
+                { id: 'clear' as WeatherType, label: 'Açık Deniz', Icon: Sun },
+                { id: 'rain' as WeatherType, label: 'Sağanak', Icon: CloudRain },
+                { id: 'storm' as WeatherType, label: 'Fırtına', Icon: CloudLightning },
+                { id: 'fog' as WeatherType, label: 'Yoğun Sis', Icon: Waves },
+              ].map(({ id, label, Icon }) => (
+                <button
+                  key={id}
+                  onClick={() => onChangeWeather(id)}
+                  className={`flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    progress.weather === id
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1">
+              <span className="font-medium text-slate-300">Zaman: {getTimeLabel(hud.timeOfDay)}</span>
+              <button
+                onClick={() => onChangeTime(hud.timeOfDay, !progress.autoTimeCycle)}
+                className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
+                  progress.autoTimeCycle ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                {progress.autoTimeCycle ? 'Otomatik' : 'Sabit'}
+              </button>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.01}
+              value={hud.timeOfDay}
+              onChange={(e) => onChangeTime(parseFloat(e.target.value), false)}
+              className="w-full accent-amber-400"
+            />
+            <div className="mt-1.5 grid grid-cols-4 gap-1">
+              {[
+                { label: 'Şafak', t: 0.27 },
+                { label: 'Öğle', t: 0.5 },
+                { label: 'Akşam', t: 0.72 },
+                { label: 'Gece', t: 0.02 },
+              ].map((p) => (
+                <button
+                  key={p.label}
+                  onClick={() => onChangeTime(p.t, false)}
+                  className="min-h-[32px] rounded bg-slate-800/90 text-[11px] text-slate-200 hover:bg-slate-700"
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            {(() => {
+              const isTouch =
+                typeof window !== 'undefined' &&
+                ('ontouchstart' in window || navigator.maxTouchPoints > 0);
+              const activeProfile = getQualityProfile(progress.quality, isTouch);
+              const activeIndex = Math.max(
+                0,
+                QUALITY_TIERS.findIndex((t) => t.id === activeProfile.id)
+              );
+              return (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-300">
+                      Grafik Kalitesi:{' '}
+                      <span className="text-amber-300 font-semibold">{activeProfile.label}</span>
+                    </span>
+                    <button
+                      onClick={() => onChangeQuality('auto')}
+                      className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                        progress.quality === 'auto'
+                          ? 'bg-amber-500 text-slate-950'
+                          : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                      }`}
+                    >
+                      Otomatik
+                    </button>
+                  </div>
+
+                  <div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={QUALITY_TIERS.length - 1}
+                      step={1}
+                      value={activeIndex}
+                      onChange={(e) => {
+                        const idx = parseInt(e.target.value, 10);
+                        const tier = QUALITY_TIERS[idx];
+                        if (tier) onChangeQuality(tier.id);
+                      }}
+                      className="w-full accent-amber-400"
+                    />
+                    <div className="flex justify-between text-[10px] text-slate-400">
+                      <span>En Düşük</span>
+                      <span>Orta</span>
+                      <span>En Yüksek</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {QUALITY_TIERS.map((tier) => {
+                      const selected =
+                        progress.quality !== 'auto' && progress.quality === tier.id;
+                      const activeAuto =
+                        progress.quality === 'auto' && activeProfile.id === tier.id;
+                      return (
+                        <button
+                          key={tier.id}
+                          onClick={() => onChangeQuality(tier.id)}
+                          className={`min-h-[32px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors ${
+                            selected
+                              ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                              : activeAuto
+                                ? 'border-amber-500/45 bg-amber-500/10 text-amber-100'
+                                : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                          }`}
+                        >
+                          {tier.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+
+          <div className="border-t border-slate-800 pt-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Grafik Geliştirme</span>
+              </div>
+              <button
+                onClick={() => onChangeGraphics({ ...DEFAULT_GRAPHICS })}
+                className="text-[11px] text-slate-400 hover:text-amber-200 transition-colors"
+              >
+                Sıfırla
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'standard' as GraphicsEnhancementMode, label: 'Doğal' },
+                  { id: 'vivid' as GraphicsEnhancementMode, label: 'Canlı' },
+                  { id: 'cinematic' as GraphicsEnhancementMode, label: 'Sinematik' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() =>
+                    onChangeGraphics({
+                      ...progress.graphics,
+                      ...ENHANCEMENT_PRESETS[m.id],
+                    })
+                  }
+                  className={`min-h-[34px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors ${
+                    progress.graphics.mode === m.id
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Netlik (Keskinleştirme)</span>
+                  <span className="font-mono-num text-amber-300">
+                    {Math.round(progress.graphics.sharpen * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  value={progress.graphics.sharpen}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, sharpen: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Renk Canlılığı</span>
+                  <span className="font-mono-num text-amber-300">
+                    {Math.round(progress.graphics.vibrance * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.45}
+                  step={0.02}
+                  value={progress.graphics.vibrance}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, vibrance: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Kontrast</span>
+                  <span className="font-mono-num text-amber-300">
+                    {Math.round(progress.graphics.contrast * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.85}
+                  max={1.35}
+                  step={0.01}
+                  value={progress.graphics.contrast}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, contrast: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Pozlama (Parlaklık)</span>
+                  <span className="font-mono-num text-amber-300">
+                    {progress.graphics.exposure.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.85}
+                  max={1.45}
+                  step={0.01}
+                  value={progress.graphics.exposure}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, exposure: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Çözünürlük Ölçeği</span>
+                  <span className="font-mono-num text-amber-300">
+                    {Math.round(progress.graphics.renderScale * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.75}
+                  max={1.25}
+                  step={0.05}
+                  value={progress.graphics.renderScale}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, renderScale: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Sinematik Vinyet</span>
+                  <span className="font-mono-num text-amber-300">
+                    {Math.round(progress.graphics.vignette * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.6}
+                  step={0.02}
+                  value={progress.graphics.vignette}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, vignette: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 pt-0.5">
+              <button
+                onClick={() =>
+                  onChangeGraphics({
+                    ...progress.graphics,
+                    bloomEnabled: !progress.graphics.bloomEnabled,
+                  })
+                }
+                className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                  progress.graphics.bloomEnabled
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                }`}
+              >
+                HDR Parıltı: {progress.graphics.bloomEnabled ? 'Açık' : 'Kapalı'}
+              </button>
+
+              <button
+                onClick={() =>
+                  onChangeGraphics({
+                    ...progress.graphics,
+                    shadowsEnabled: !progress.graphics.shadowsEnabled,
+                  })
+                }
+                className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                  progress.graphics.shadowsEnabled
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                }`}
+              >
+                Gölgeler: {progress.graphics.shadowsEnabled ? 'Açık' : 'Kapalı'}
+              </button>
+            </div>
+          </div>
+
+          <div className="border-t border-slate-800 pt-3 space-y-2">
+            <div className="text-xs font-semibold text-amber-200">Kontrol Şekli (Dümen)</div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: 'wheel' as ControlMode, label: 'Dümen Çarkı' },
+                  { id: 'buttons' as ControlMode, label: 'Yön Tuşları' },
+                  { id: 'joystick' as ControlMode, label: 'Joystick' },
+                ] as const
+              ).map((m) => (
+                <button
+                  key={m.id}
+                  onClick={() => onChangeControlMode(m.id)}
+                  className={`min-h-[34px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors ${
+                    controlMode === m.id
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="border-t border-slate-800 pt-3 space-y-2">
+            <div className="text-xs font-semibold text-amber-200">Mobil Uygulama & Tam Ekran</div>
+            {fsSupported && (
+              <button
+                onClick={() => {
+                  onUnlockAudio();
+                  void toggleFullscreen();
+                }}
+                className="flex w-full min-h-[38px] items-center justify-center gap-2 rounded-xl border border-amber-400/45 bg-amber-500/15 px-3 text-xs font-semibold text-amber-100 hover:bg-amber-500/25 transition-colors"
+              >
+                {isFullscreen ? (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    <span>Tam Ekrandan Çık</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span>Tam Ekran Aç</span>
+                  </>
+                )}
+              </button>
+            )}
+            <PWAInstallButton />
+          </div>
+        </div>
+      )}
+
+      {/* Sunk Overlay */}
+      {hud.isSunk && (
+        <div className="pointer-events-auto relative z-30 mx-auto my-auto flex flex-col items-center gap-3 rounded-2xl border border-rose-500/40 bg-[#08131f]/95 p-6 text-center shadow-2xl">
+          <h3 className="font-display text-2xl font-bold text-rose-300">Gemin Sulara Gömüldü</h3>
+          <p className="max-w-xs text-sm text-slate-300">
+            Mürettebat filikalara bindi. Gemiyi hemen onarıp açık denize geri dönebilirsin.
+          </p>
+          <div className="flex gap-3 mt-1">
+            <button
+              onClick={onRepairRespawn}
+              className="min-h-[44px] rounded-xl bg-amber-500 px-5 py-2 text-sm font-bold text-slate-950 hover:bg-amber-400"
+            >
+              Yeniden Denize Açıl
+            </button>
+            <button
+              onClick={onOpenShipyard}
+              className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-700"
+            >
+              Tersane
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* BOTTOM CONTROLS: Guaranteed zero horizontal overflow on 360px phones */}
+      {!zenMode && (
+        <footer className="relative z-20 flex items-end justify-between gap-2 hud-safe-bottom">
+          {/* Bottom-Left: Independent Sail Bar + Switchable Helm Wheel / Rudder Buttons / Joystick */}
+          <div className="pointer-events-auto flex flex-col gap-1.5">
+            {/* Compact Sail Speed + Control Mode Switcher Row */}
+            <div className="flex items-center gap-1 flex-wrap">
+              <div className="flex items-center rounded-xl border border-amber-500/30 bg-[#07131e]/88 p-0.5 shadow-lg">
+                {sailModes.map((sm) => (
+                  <button
+                    key={sm.level}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUnlockAudio();
+                      onSetSailLevel(sm.level);
+                    }}
+                    className={`min-h-[26px] rounded-lg px-2 text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
+                      hud.sailLevel === sm.level
+                        ? 'bg-amber-500 text-slate-950'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {sm.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const order: ControlMode[] = ['wheel', 'buttons', 'joystick'];
+                  const next = order[(order.indexOf(controlMode) + 1) % order.length];
+                  onChangeControlMode(next);
+                }}
+                className="min-h-[30px] rounded-xl border border-slate-700 bg-[#07131e]/88 px-2 text-[10px] font-semibold text-amber-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
+                title="Dümen Kontrol Tipini Değiştir"
+              >
+                {controlMode === 'wheel'
+                  ? 'Dümen'
+                  : controlMode === 'buttons'
+                  ? 'Oklar'
+                  : 'Stick'}
+              </button>
+            </div>
+
+            {/* Active Steering Control */}
+            <div className="flex items-center gap-2">
+              {controlMode === 'wheel' && (
+                <>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onUnlockAudio();
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      onRudderSteer(-1);
+                    }}
+                    onPointerUp={() => onRudderSteer(0)}
+                    onPointerCancel={() => onRudderSteer(0)}
+                    className="flex h-12 w-10 sm:h-14 sm:w-11 touch-none items-center justify-center rounded-xl border border-amber-500/35 bg-[#07131e]/88 text-amber-200 active:bg-amber-500/30 shadow-lg"
+                    aria-label="İskele (Sola Dön)"
+                  >
+                    <ChevronLeft className="h-5 w-5" />
+                  </button>
+
+                  <div
+                    ref={wheelRef}
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onUnlockAudio();
+                      wheelPointerId.current = e.pointerId;
+                      wheelStartX.current = e.clientX;
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      setWheelDragSteer(0);
+                    }}
+                    onPointerMove={(e) => {
+                      if (wheelPointerId.current === e.pointerId) {
+                        updateWheelFromPointer(e.clientX);
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      if (wheelPointerId.current === e.pointerId) {
+                        wheelPointerId.current = null;
+                        setWheelDragSteer(null);
+                        onRudderSteer(0);
+                      }
+                    }}
+                    onPointerCancel={() => {
+                      wheelPointerId.current = null;
+                      setWheelDragSteer(null);
+                      onRudderSteer(0);
+                    }}
+                    onDoubleClick={() => {
+                      onUnlockAudio();
+                      onCycleSail();
+                    }}
+                    className="relative flex h-20 w-20 sm:h-28 sm:w-28 cursor-grab active:cursor-grabbing touch-none items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/72 shadow-xl"
+                    title="Sürükleyerek dümeni çevir"
+                  >
+                    <ShipHelmSvg angleDeg={wheelAngleDeg} />
+                  </div>
+
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onUnlockAudio();
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      onRudderSteer(1);
+                    }}
+                    onPointerUp={() => onRudderSteer(0)}
+                    onPointerCancel={() => onRudderSteer(0)}
+                    className="flex h-12 w-10 sm:h-14 sm:w-11 touch-none items-center justify-center rounded-xl border border-amber-500/35 bg-[#07131e]/88 text-amber-200 active:bg-amber-500/30 shadow-lg"
+                    aria-label="Sancak (Sağa Dön)"
+                  >
+                    <ChevronRight className="h-5 w-5" />
+                  </button>
+                </>
+              )}
+
+              {controlMode === 'buttons' && (
+                <div className="flex items-center gap-2">
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onUnlockAudio();
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      onRudderSteer(-1);
+                    }}
+                    onPointerUp={() => onRudderSteer(0)}
+                    onPointerCancel={() => onRudderSteer(0)}
+                    className="flex h-16 w-16 sm:h-20 sm:w-20 touch-none flex-col items-center justify-center rounded-2xl border border-amber-500/45 bg-[#07131e]/88 text-amber-100 active:bg-amber-500/30 shadow-xl"
+                  >
+                    <ChevronLeft className="h-7 w-7 text-amber-300" />
+                    <span className="text-[10px] font-bold">İskele</span>
+                  </button>
+                  <button
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      onUnlockAudio();
+                      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                      onRudderSteer(1);
+                    }}
+                    onPointerUp={() => onRudderSteer(0)}
+                    onPointerCancel={() => onRudderSteer(0)}
+                    className="flex h-16 w-16 sm:h-20 sm:w-20 touch-none flex-col items-center justify-center rounded-2xl border border-amber-500/45 bg-[#07131e]/88 text-amber-100 active:bg-amber-500/30 shadow-xl"
+                  >
+                    <ChevronRight className="h-7 w-7 text-amber-300" />
+                    <span className="text-[10px] font-bold">Sancak</span>
+                  </button>
+                </div>
+              )}
+
+              {controlMode === 'joystick' && (
+                <div
+                  ref={joyRef}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    onUnlockAudio();
+                    joyPointerId.current = e.pointerId;
+                    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                    updateJoystickFromPointer(e.clientX, e.clientY);
+                  }}
+                  onPointerMove={(e) => {
+                    if (joyPointerId.current === e.pointerId) {
+                      updateJoystickFromPointer(e.clientX, e.clientY);
+                    }
+                  }}
+                  onPointerUp={(e) => {
+                    if (joyPointerId.current === e.pointerId) {
+                      joyPointerId.current = null;
+                      setJoyKnob({ x: 0, y: 0 });
+                      onTouchControls(0, 0);
+                    }
+                  }}
+                  onPointerCancel={() => {
+                    joyPointerId.current = null;
+                    setJoyKnob({ x: 0, y: 0 });
+                    onTouchControls(0, 0);
+                  }}
+                  className="relative flex h-20 w-20 sm:h-28 sm:w-28 touch-none items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/80 shadow-xl"
+                >
+                  <Compass className="h-7 w-7 sm:h-8 sm:w-8 text-amber-500/25 pointer-events-none" />
+                  <div
+                    className="absolute h-8 w-8 sm:h-10 sm:w-10 rounded-full border border-amber-300/80 bg-amber-500/85 shadow-md pointer-events-none"
+                    style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
+                  />
+                </div>
+              )}
+
+              <div className="hidden lg:block text-[11px] text-slate-300/85 px-1.5">
+                WASD / Oklar: Dümen · Space/Q/E: Borda · F: Ağır · R: Havan · M: Harita
+              </div>
+            </div>
+          </div>
+
+          {/* Bottom-Right: Compact Weapon Arsenal (Fits 360px portrait cleanly) */}
+          <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-3">
+            <WeaponButton
+              label="Havan"
+              shortcut="R"
+              cooldown={hud.mortarCd}
+              maxCooldown={hud.mortarMaxCd}
+              accentClass="border-orange-500/60 bg-orange-950/88 text-orange-100"
+              fillClass="bg-orange-500/30"
+              Icon={Flame}
+              onClick={() => onFireMortar()}
+            />
+
+            <WeaponButton
+              label="Ağır"
+              shortcut="F"
+              cooldown={hud.heavyCd}
+              maxCooldown={hud.heavyMaxCd}
+              accentClass="border-rose-500/60 bg-rose-950/88 text-rose-100"
+              fillClass="bg-rose-500/30"
+              Icon={Crosshair}
+              onClick={() => onFireHeavy()}
+            />
+
+            <WeaponButton
+              label="Borda"
+              shortcut="Space"
+              cooldown={hud.broadsideCd}
+              maxCooldown={hud.broadsideMaxCd}
+              accentClass="border-amber-400/80 bg-[#1a1409]/92 text-amber-100"
+              fillClass="bg-amber-400/25"
+              Icon={Anchor}
+              large
+              onClick={() => onFireBroadside('auto')}
+            />
+          </div>
+        </footer>
+      )}
+    </div>
+  );
+};
+
+interface WeaponButtonProps {
+  label: string;
+  shortcut: string;
+  cooldown: number;
+  maxCooldown: number;
+  accentClass: string;
+  fillClass: string;
+  Icon: React.FC<{ className?: string }>;
+  large?: boolean;
+  onClick: () => void;
+}
+
+const WeaponButton: React.FC<WeaponButtonProps> = ({
+  label,
+  shortcut,
+  cooldown,
+  maxCooldown,
+  accentClass,
+  fillClass,
+  Icon,
+  large,
+  onClick,
+}) => {
+  const ready = cooldown <= 0.05;
+  const pct = ready ? 100 : Math.max(0, Math.min(100, (1 - cooldown / Math.max(0.1, maxCooldown)) * 100));
+
+  return (
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={`relative overflow-hidden flex flex-col items-center justify-center rounded-2xl border shadow-xl transition-transform active:scale-95 ${
+        large ? 'h-16 w-16 sm:h-20 sm:w-24' : 'h-14 w-14 sm:h-16 sm:w-20'
+      } ${ready ? accentClass : 'border-slate-700 bg-[#08131f]/85 text-slate-400'}`}
+    >
+      {!ready && (
+        <div
+          className={`absolute bottom-0 left-0 right-0 ${fillClass} transition-all duration-75`}
+          style={{ height: `${pct}%` }}
+        />
+      )}
+      <Icon className="relative z-10 h-5 w-5 sm:h-6 sm:w-6" />
+      <span className="relative z-10 mt-0.5 text-[10px] sm:text-xs font-bold whitespace-nowrap">
+        {ready ? label : `${cooldown.toFixed(1)}s`}
+      </span>
+      <span className="hidden sm:block relative z-10 text-[9px] text-slate-400 font-mono-num">
+        {shortcut}
+      </span>
+    </button>
+  );
+};
+
+const ShipHelmSvg: React.FC<{ angleDeg: number }> = ({ angleDeg }) => {
+  const spokes = [0, 45, 90, 135, 180, 225, 270, 315];
+  return (
+    <svg
+      viewBox="0 0 120 120"
+      className="h-[88%] w-[88%] pointer-events-none select-none transition-transform duration-75"
+      style={{ transform: `rotate(${angleDeg}deg)` }}
+    >
+      {/* Spokes & turned wooden handle pegs */}
+      {spokes.map((deg) => {
+        const isTop = deg === 0;
+        return (
+          <g key={deg} transform={`rotate(${deg} 60 60)`}>
+            <rect
+              x="57.2"
+              y="6"
+              width="5.6"
+              height="52"
+              rx="2.6"
+              fill={isTop ? '#d97706' : '#854d27'}
+              stroke={isTop ? '#fde68a' : '#3d2210'}
+              strokeWidth="1.2"
+            />
+            <circle
+              cx="60"
+              cy="7.5"
+              r={isTop ? 4.4 : 3.4}
+              fill={isTop ? '#fbbf24' : '#b47438'}
+              stroke="#3b200e"
+              strokeWidth="1.2"
+            />
+          </g>
+        );
+      })}
+      {/* Outer carved oak wheel rim */}
+      <circle cx="60" cy="60" r="37" fill="none" stroke="#3b200e" strokeWidth="11" />
+      <circle cx="60" cy="60" r="37" fill="none" stroke="#78421f" strokeWidth="8.2" />
+      <circle cx="60" cy="60" r="37" fill="none" stroke="#d4a056" strokeWidth="1.4" strokeDasharray="6 10" />
+      {/* Brass hub ring */}
+      <circle cx="60" cy="60" r="13.5" fill="#522c14" stroke="#f59e0b" strokeWidth="2.8" />
+      <circle cx="60" cy="60" r="5.5" fill="#fbbf24" stroke="#451a03" strokeWidth="1.5" />
+    </svg>
+  );
+};

@@ -1,0 +1,15 @@
+{
+  "appId": "com.karayipsancaklari.game",
+  "appName": "Karayip Sancaklari",
+  "webDir": "dist",
+  "backgroundColor": "#06101a",
+  "android": {
+    "backgroundColor": "#06101a",
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

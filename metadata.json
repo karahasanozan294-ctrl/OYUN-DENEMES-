@@ -1,0 +1,6 @@
+{
+  "name": "Karayip Sancakları: Korsan Savaşları",
+  "description": "Gerçekçi Gerstner dalga fiziği, efsanevi savaş gemileri, dinamik gece-gündüz ve hava durumu efektleriyle açık dünya 3D korsan deniz savaşı oyunu.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
