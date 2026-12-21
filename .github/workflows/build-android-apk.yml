@@ -243,13 +243,6 @@ jobs:
       - name: Rename APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Karayip-Sancaklari.apk
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: Karayip-Sancaklari-APK
-          path: Karayip-Sancaklari.apk
-          retention-days: 30
-
       - name: Publish APK to GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
@@ -263,7 +256,7 @@ jobs:
               --title "Karayip Sancaklari v1.0.${{ github.run_number }}" \
               --notes "$NOTES" \
               --latest; then
-              echo "::error::GitHub Release oluşturulamadı. Repo Settings -> Actions -> General -> Workflow permissions bölümünden 'Read and write permissions' seçeneğini aktif edin. APK dosyası bu çalıştırmanın Artifacts bölümünde yine de hazır!"
+              echo "::error::GitHub Release oluşturulamadı. Repo Settings -> Actions -> General -> Workflow permissions bölümünden 'Read and write permissions' seçeneğini aktif edin."
               exit 1
             fi
           fi
