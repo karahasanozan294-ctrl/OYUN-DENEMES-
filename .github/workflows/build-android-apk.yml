@@ -15,24 +15,24 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@v6
 
       - name: Setup Node.js 24
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v6
         with:
           node-version: '24'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
 
-      - name: Configure pre-installed Android SDK
+      - name: Configure Android SDK
         run: |
           SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           if [ ! -d "$SDK_DIR" ]; then
-            echo "ERROR: Android SDK directory not found at $SDK_DIR"
+            echo "::error::Android SDK directory not found at $SDK_DIR"
             exit 1
           fi
           echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
@@ -43,12 +43,15 @@ jobs:
           if [ -d "$SDK_DIR/platform-tools" ]; then
             echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
           fi
-          echo "Using Android SDK at: $SDK_DIR"
-          ls -la "$SDK_DIR" || true
           SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$SDKMANAGER" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$SDK_DIR/platforms/android-36" ] || [ ! -d "$SDK_DIR/build-tools/36.0.0" ]; then
+              yes | "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0" || true
+            fi
           fi
+          echo "Using Android SDK at: $SDK_DIR"
+          ls -la "$SDK_DIR/platforms" || true
 
       - name: Install web dependencies
         run: npm install --legacy-peer-deps
@@ -62,13 +65,15 @@ jobs:
       - name: Generate Android project
         run: |
           rm -rf android
-          npx cap add android
+          npx cap add android --non-interactive || npx cap add android
 
       - name: Configure fullscreen, cutouts, landscape lock, and app icons
         run: |
           # 1. Copy generated high-res pirate icon into Android mipmap resources
           if [ -f "public/pwa-512x512.png" ]; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null 2>&1 || true
+            if ! command -v magick >/dev/null 2>&1 && ! command -v convert >/dev/null 2>&1; then
+              sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null 2>&1 || true
+            fi
             IMG_TOOL=""
             if command -v magick >/dev/null 2>&1; then
               IMG_TOOL="magick"
@@ -89,9 +94,9 @@ jobs:
             fi
           fi
 
-          # 2. Patch AndroidManifest.xml, styles.xml, and MainActivity.java
+          # 2. Patch AndroidManifest.xml, styles.xml, gradle.properties, and MainActivity.java
           python3 - <<'PY'
-          import pathlib, re
+          import pathlib, re, textwrap
 
           manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
           text = manifest_path.read_text(encoding="utf-8")
@@ -112,90 +117,119 @@ jobs:
           styles_path = pathlib.Path("android/app/src/main/res/values/styles.xml")
           if styles_path.exists():
               s = styles_path.read_text(encoding="utf-8")
-              items = [
-                  ("android:windowBackground", "#06101a"),
-                  ("android:windowFullscreen", "true"),
-                  ("android:windowLayoutInDisplayCutoutMode", "shortEdges"),
-                  ("android:statusBarColor", "@android:color/transparent"),
-                  ("android:navigationBarColor", "@android:color/transparent"),
-              ]
-              additions = ""
-              for name, val in items:
-                  if f'name="{name}"' not in s:
-                      additions += f'        <item name="{name}">{val}</item>\n'
-              if additions and '</style>' in s:
-                  s = s.replace('</style>', additions + '    </style>', 1)
+              # Patch AppTheme.NoActionBar so window fullscreen applies cleanly across Android versions
+              target = '<style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">'
+              if target in s and 'android:windowFullscreen' not in s:
+                  s = s.replace(
+                      target,
+                      target
+                      + '\n        <item name="android:windowBackground">#06101a</item>'
+                      + '\n        <item name="android:windowFullscreen">true</item>',
+                      1,
+                  )
                   styles_path.write_text(s, encoding="utf-8")
+
+          # Add API 28+ display cutout mode safely in values-v28/styles.xml
+          v28_dir = pathlib.Path("android/app/src/main/res/values-v28")
+          v28_dir.mkdir(parents=True, exist_ok=True)
+          (v28_dir / "styles.xml").write_text(
+              textwrap.dedent("""\
+              <?xml version="1.0" encoding="utf-8"?>
+              <resources>
+                  <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
+                      <item name="windowActionBar">false</item>
+                      <item name="windowNoTitle">true</item>
+                      <item name="android:background">@null</item>
+                      <item name="android:windowBackground">#06101a</item>
+                      <item name="android:windowFullscreen">true</item>
+                      <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>
+                  </style>
+              </resources>
+              """),
+              encoding="utf-8",
+          )
+
+          # Ensure sufficient Gradle heap memory on CI runner
+          gradle_props = pathlib.Path("android/gradle.properties")
+          if gradle_props.exists():
+              gp = gradle_props.read_text(encoding="utf-8")
+              if "org.gradle.jvmargs=" not in gp:
+                  gp += "\norg.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\n"
+                  gradle_props.write_text(gp, encoding="utf-8")
 
           main_java = pathlib.Path("android/app/src/main/java/com/karayipsancaklari/game/MainActivity.java")
           main_java.parent.mkdir(parents=True, exist_ok=True)
-          main_java.write_text("""package com.karayipsancaklari.game;
+          main_java.write_text(
+              textwrap.dedent("""\
+              package com.karayipsancaklari.game;
 
-          import android.graphics.Color;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.view.View;
-          import android.view.Window;
-          import android.view.WindowManager;
-          import androidx.core.view.WindowCompat;
-          import androidx.core.view.WindowInsetsCompat;
-          import androidx.core.view.WindowInsetsControllerCompat;
-          import com.getcapacitor.BridgeActivity;
+              import android.graphics.Color;
+              import android.os.Build;
+              import android.os.Bundle;
+              import android.view.View;
+              import android.view.Window;
+              import android.view.WindowManager;
+              import androidx.core.view.WindowCompat;
+              import androidx.core.view.WindowInsetsCompat;
+              import androidx.core.view.WindowInsetsControllerCompat;
+              import com.getcapacitor.BridgeActivity;
 
-          public class MainActivity extends BridgeActivity {
-              @Override
-              protected void onCreate(Bundle savedInstanceState) {
-                  super.onCreate(savedInstanceState);
-                  Window window = getWindow();
-                  window.setBackgroundDrawableResource(android.R.color.black);
-                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-                      window.setStatusBarColor(Color.TRANSPARENT);
-                      window.setNavigationBarColor(Color.TRANSPARENT);
-                  }
-                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                      WindowManager.LayoutParams attrs = window.getAttributes();
-                      attrs.layoutInDisplayCutoutMode =
-                          WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                      window.setAttributes(attrs);
-                  }
-                  applyImmersiveFullscreen();
-              }
-
-              @Override
-              public void onWindowFocusChanged(boolean hasFocus) {
-                  super.onWindowFocusChanged(hasFocus);
-                  if (hasFocus) {
+              public class MainActivity extends BridgeActivity {
+                  @Override
+                  protected void onCreate(Bundle savedInstanceState) {
+                      super.onCreate(savedInstanceState);
+                      Window window = getWindow();
+                      window.setBackgroundDrawableResource(android.R.color.black);
+                      window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                      if (Build.VERSION.SDK_INT < 35) {
+                          window.setStatusBarColor(Color.TRANSPARENT);
+                          window.setNavigationBarColor(Color.TRANSPARENT);
+                      }
+                      if (Build.VERSION.SDK_INT >= 28) {
+                          WindowManager.LayoutParams attrs = window.getAttributes();
+                          attrs.layoutInDisplayCutoutMode =
+                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                          window.setAttributes(attrs);
+                      }
                       applyImmersiveFullscreen();
                   }
-              }
 
-              @SuppressWarnings("deprecation")
-              private void applyImmersiveFullscreen() {
-                  Window window = getWindow();
-                  WindowCompat.setDecorFitsSystemWindows(window, false);
-                  WindowInsetsControllerCompat controller =
-                      WindowCompat.getInsetsController(window, window.getDecorView());
-                  if (controller != null) {
-                      controller.setSystemBarsBehavior(
-                          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                      );
-                      controller.hide(WindowInsetsCompat.Type.systemBars());
+                  @Override
+                  public void onWindowFocusChanged(boolean hasFocus) {
+                      super.onWindowFocusChanged(hasFocus);
+                      if (hasFocus) {
+                          applyImmersiveFullscreen();
+                      }
                   }
-                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                      View decor = window.getDecorView();
-                      decor.setSystemUiVisibility(
-                          View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                              | View.SYSTEM_UI_FLAG_FULLSCREEN
-                              | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                              | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                              | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                              | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                      );
+
+                  @SuppressWarnings("deprecation")
+                  private void applyImmersiveFullscreen() {
+                      Window window = getWindow();
+                      WindowCompat.setDecorFitsSystemWindows(window, false);
+                      WindowInsetsControllerCompat controller =
+                          WindowCompat.getInsetsController(window, window.getDecorView());
+                      if (controller != null) {
+                          controller.setSystemBarsBehavior(
+                              WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                          );
+                          controller.hide(WindowInsetsCompat.Type.systemBars());
+                      }
+                      if (Build.VERSION.SDK_INT < 30) {
+                          View decor = window.getDecorView();
+                          decor.setSystemUiVisibility(
+                              View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                  | View.SYSTEM_UI_FLAG_FULLSCREEN
+                                  | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                                  | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                                  | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                                  | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                          );
+                      }
                   }
               }
-          }
-          """, encoding="utf-8")
+              """),
+              encoding="utf-8",
+          )
           PY
 
           npx cap sync android
@@ -204,7 +238,7 @@ jobs:
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Rename APK
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Karayip-Sancaklari.apk
@@ -225,8 +259,11 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" Karayip-Sancaklari.apk --clobber
           else
-            gh release create "$TAG" Karayip-Sancaklari.apk \
-              --title "Karayip Sancakları v1.0.${{ github.run_number }}" \
+            if ! gh release create "$TAG" Karayip-Sancaklari.apk \
+              --title "Karayip Sancaklari v1.0.${{ github.run_number }}" \
               --notes "$NOTES" \
-              --latest
+              --latest; then
+              echo "::error::GitHub Release oluşturulamadı. Repo Settings -> Actions -> General -> Workflow permissions bölümünden 'Read and write permissions' seçeneğini aktif edin. APK dosyası bu çalıştırmanın Artifacts bölümünde yine de hazır!"
+              exit 1
+            fi
           fi
