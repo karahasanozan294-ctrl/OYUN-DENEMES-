@@ -808,13 +808,40 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 </div>
                 <input
                   type="range"
-                  min={0.85}
+                  min={0.75}
                   max={1.45}
                   step={0.01}
                   value={progress.graphics.exposure}
                   onChange={(e) =>
                     onChangeGraphics({ ...progress.graphics, exposure: parseFloat(e.target.value) })
                   }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Işık Patlaması (Bloom)</span>
+                  <span className="font-mono-num text-amber-300">
+                    {progress.graphics.bloomEnabled
+                      ? `${Math.round(progress.graphics.bloomStrength * 100)}%`
+                      : 'Kapalı'}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={0.6}
+                  step={0.02}
+                  value={progress.graphics.bloomEnabled ? progress.graphics.bloomStrength : 0}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    onChangeGraphics({
+                      ...progress.graphics,
+                      bloomEnabled: val > 0.005,
+                      bloomStrength: val,
+                    });
+                  }}
                   className="w-full accent-amber-400"
                 />
               </label>
@@ -862,12 +889,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             <div className="grid grid-cols-2 gap-1.5 pt-0.5">
               <button
-                onClick={() =>
+                onClick={() => {
+                  const nextOn = !progress.graphics.bloomEnabled;
                   onChangeGraphics({
                     ...progress.graphics,
-                    bloomEnabled: !progress.graphics.bloomEnabled,
-                  })
-                }
+                    bloomEnabled: nextOn,
+                    bloomStrength:
+                      nextOn && progress.graphics.bloomStrength < 0.02
+                        ? 0.16
+                        : progress.graphics.bloomStrength,
+                  });
+                }}
                 className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
                   progress.graphics.bloomEnabled
                     ? 'border-amber-400 bg-amber-500/20 text-amber-200'

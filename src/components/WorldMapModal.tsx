@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Compass, MapPin, Navigation, Snowflake, Flame, Landmark, Mountain, Sun, X } from 'lucide-react';
 import { GameHudSnapshot } from '../game/NavalEngine';
 import { RegionConfig, RegionIslandSpec, WORLD_REGIONS, WorldRegionId } from '../game/regions';
-import { IslandBiome } from '../game/worldBuilder';
+import { ContinentSpec, IslandBiome } from '../game/worldBuilder';
 
 interface WorldMapModalProps {
   hud: GameHudSnapshot;
@@ -55,6 +55,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 }) => {
   const [selectedId, setSelectedId] = useState<WorldRegionId>(currentRegionId);
   const [focusedIsland, setFocusedIsland] = useState<RegionIslandSpec | null>(null);
+  const [focusedContinent, setFocusedContinent] = useState<ContinentSpec | null>(null);
 
   const selectedRegion: RegionConfig = useMemo(
     () => WORLD_REGIONS.find((r) => r.id === selectedId) || WORLD_REGIONS[0],
@@ -73,7 +74,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     const extras: RegionIslandSpec[] = [];
     for (let i = 0; i < hud.islands.length; i++) {
       const isl = hud.islands[i];
-      if (Math.abs(isl.x - hud.playerX) > 460 || Math.abs(isl.z - hud.playerZ) > 460) continue;
+      if (isl.kind === 'continent' || isl.kind === 'continent_lobe') continue;
+      if (Math.abs(isl.x - hud.playerX) > 720 || Math.abs(isl.z - hud.playerZ) > 720) continue;
       if (base.some((b) => Math.hypot(b.x - isl.x, b.z - isl.z) < 20)) continue;
       extras.push({
         name: isl.name,
@@ -82,7 +84,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
         radius: isl.radius,
         peak: 20,
         hasFort: false,
-        hasDock: Boolean(isl.hasCity),
+        hasDock: Boolean(isl.hasDock ?? isl.hasCity),
         citySize: isl.hasCity ? 'village' : 'none',
         biome: isl.biome || 'tropical',
         seed: i,
@@ -91,9 +93,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     return [...base, ...extras];
   }, [isHere, selectedRegion, hud.islands, hud.playerX, hud.playerZ]);
 
-  const mapCenterX = isHere && Math.hypot(hud.playerX, hud.playerZ) > 320 ? hud.playerX : 0;
-  const mapCenterZ = isHere && Math.hypot(hud.playerX, hud.playerZ) > 320 ? hud.playerZ : 0;
-  const viewHalf = 470;
+  const chartContinents: ContinentSpec[] = selectedRegion.continents || [];
+  const mapCenterX = isHere && Math.hypot(hud.playerX, hud.playerZ) > 520 ? hud.playerX : 0;
+  const mapCenterZ = isHere && Math.hypot(hud.playerX, hud.playerZ) > 520 ? hud.playerZ : 0;
+  const viewHalf = 800;
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#040c15]/88 p-2.5 sm:p-5">
@@ -134,6 +137,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   onClick={() => {
                     setSelectedId(region.id);
                     setFocusedIsland(null);
+                    setFocusedContinent(null);
                   }}
                   className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
                     active
@@ -141,22 +145,45 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       : 'border-slate-800 bg-slate-900/55 hover:border-slate-700 hover:bg-slate-800/50'
                   }`}
                 >
-                  {/* Distinct miniature island silhouette map per region */}
+                  {/* Distinct miniature island & continent silhouette map per region */}
                   <div
                     className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-slate-700/80"
                     style={{ backgroundColor: region.mapBgHex }}
                   >
-                    <svg viewBox="-460 -460 920 920" className="h-full w-full">
-                      <circle cx="0" cy="0" r="320" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="14" />
+                    <svg viewBox="-800 -800 1600 1600" className="h-full w-full">
+                      <circle cx="0" cy="0" r="460" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="18" />
+                      {(region.continents || []).map((cont) => {
+                        const cStyle = getBiomeFill(cont.biome);
+                        const deg = (cont.rot * 180) / Math.PI;
+                        return (
+                          <g
+                            key={cont.name}
+                            transform={`translate(${cont.x}, ${cont.z}) rotate(${deg})`}
+                          >
+                            {cont.lobes.map((lobe, idx) => (
+                              <ellipse
+                                key={idx}
+                                cx={lobe.ox}
+                                cy={lobe.oz}
+                                rx={lobe.rx}
+                                ry={lobe.rz}
+                                fill={cStyle.fill}
+                                stroke={cStyle.stroke}
+                                strokeWidth="12"
+                              />
+                            ))}
+                          </g>
+                        );
+                      })}
                       {region.homeIslands.map((isl) => (
                         <circle
                           key={isl.name}
                           cx={isl.x}
                           cy={isl.z}
-                          r={Math.max(28, isl.radius * 1.1)}
+                          r={Math.max(32, isl.radius * 1.15)}
                           fill={getBiomeFill(isl.biome).fill}
                           stroke={getBiomeFill(isl.biome).stroke}
-                          strokeWidth="10"
+                          strokeWidth="12"
                         />
                       ))}
                     </svg>
@@ -234,7 +261,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 preserveAspectRatio="xMidYMid meet"
               >
                 {/* Nautical grid rings & compass lines */}
-                {[150, 300, 440].map((r) => (
+                {[220, 440, 660].map((r) => (
                   <circle
                     key={r}
                     cx={mapCenterX}
@@ -242,8 +269,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     r={r}
                     fill="none"
                     stroke="rgba(255,255,255,0.08)"
-                    strokeWidth="2"
-                    strokeDasharray={r === 300 ? '10 8' : undefined}
+                    strokeWidth="2.5"
+                    strokeDasharray={r === 440 ? '14 10' : undefined}
                   />
                 ))}
                 <line
@@ -252,7 +279,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   x2={mapCenterX + viewHalf}
                   y2={mapCenterZ}
                   stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="2"
+                  strokeWidth="2.5"
                 />
                 <line
                   x1={mapCenterX}
@@ -260,14 +287,97 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   x2={mapCenterX}
                   y2={mapCenterZ + viewHalf}
                   stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="2"
+                  strokeWidth="2.5"
                 />
 
                 {/* Cardinal Bearings */}
-                <text x={mapCenterX} y={mapCenterZ - viewHalf + 30} textAnchor="middle" fill="rgba(253,230,138,0.65)" fontSize="24" fontWeight="700">K</text>
-                <text x={mapCenterX} y={mapCenterZ + viewHalf - 16} textAnchor="middle" fill="rgba(253,230,138,0.65)" fontSize="24" fontWeight="700">G</text>
-                <text x={mapCenterX + viewHalf - 22} y={mapCenterZ + 8} textAnchor="middle" fill="rgba(253,230,138,0.65)" fontSize="24" fontWeight="700">D</text>
-                <text x={mapCenterX - viewHalf + 22} y={mapCenterZ + 8} textAnchor="middle" fill="rgba(253,230,138,0.65)" fontSize="24" fontWeight="700">B</text>
+                <text x={mapCenterX} y={mapCenterZ - viewHalf + 42} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">K</text>
+                <text x={mapCenterX} y={mapCenterZ + viewHalf - 22} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">G</text>
+                <text x={mapCenterX + viewHalf - 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">D</text>
+                <text x={mapCenterX - viewHalf + 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">B</text>
+
+                {/* Flanking Continents */}
+                {chartContinents.map((cont) => {
+                  const style = getBiomeFill(cont.biome);
+                  const deg = (cont.rot * 180) / Math.PI;
+                  const isFocused = focusedContinent?.name === cont.name;
+                  const portWx = cont.x + cont.harborOffsetX;
+                  const portWz = cont.z + cont.harborOffsetZ;
+                  return (
+                    <g
+                      key={cont.name}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        setFocusedContinent(cont);
+                        setFocusedIsland(null);
+                      }}
+                    >
+                      <g transform={`translate(${cont.x}, ${cont.z}) rotate(${deg})`}>
+                        {/* Shallow continental shelf */}
+                        {cont.lobes.map((lobe, idx) => (
+                          <ellipse
+                            key={`halo_${idx}`}
+                            cx={lobe.ox}
+                            cy={lobe.oz}
+                            rx={lobe.rx * 1.18}
+                            ry={lobe.rz * 1.18}
+                            fill="rgba(56,189,248,0.09)"
+                          />
+                        ))}
+                        {/* Continental landmass silhouette */}
+                        {cont.lobes.map((lobe, idx) => (
+                          <ellipse
+                            key={`land_${idx}`}
+                            cx={lobe.ox}
+                            cy={lobe.oz}
+                            rx={lobe.rx}
+                            ry={lobe.rz}
+                            fill={style.fill}
+                            stroke={isFocused ? '#ffffff' : style.stroke}
+                            strokeWidth={isFocused ? 8 : 4.5}
+                          />
+                        ))}
+                      </g>
+                      {/* Grand harbor port marker */}
+                      <rect
+                        x={portWx - 11}
+                        y={portWz - 11}
+                        width={22}
+                        height={22}
+                        rx={4}
+                        fill="#fbbf24"
+                        stroke="#451a03"
+                        strokeWidth="3.5"
+                      />
+                      <text
+                        x={cont.x}
+                        y={cont.z - 8}
+                        textAnchor="middle"
+                        fill={isFocused ? '#fef08a' : '#ffffff'}
+                        stroke="rgba(4,12,21,0.85)"
+                        strokeWidth="6"
+                        paintOrder="stroke"
+                        fontSize="28"
+                        fontWeight="800"
+                      >
+                        {cont.name}
+                      </text>
+                      <text
+                        x={portWx}
+                        y={portWz + 34}
+                        textAnchor="middle"
+                        fill="#fde68a"
+                        stroke="rgba(4,12,21,0.85)"
+                        strokeWidth="5"
+                        paintOrder="stroke"
+                        fontSize="21"
+                        fontWeight="700"
+                      >
+                        ⚓ {cont.cityName}
+                      </text>
+                    </g>
+                  );
+                })}
 
                 {/* Islands of Selected Region */}
                 {chartIslands.map((isl) => {
@@ -277,7 +387,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <g
                       key={`${isl.name}_${Math.round(isl.x)}_${Math.round(isl.z)}`}
                       className="cursor-pointer"
-                      onClick={() => setFocusedIsland(isl)}
+                      onClick={() => {
+                        setFocusedIsland(isl);
+                        setFocusedContinent(null);
+                      }}
                     >
                       {/* Shallow coastal halo */}
                       <circle
@@ -314,10 +427,13 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       {/* Island label */}
                       <text
                         x={isl.x}
-                        y={isl.z + isl.radius + 20}
+                        y={isl.z + isl.radius + 26}
                         textAnchor="middle"
-                        fill={isFocused ? '#fef08a' : 'rgba(241,245,249,0.88)'}
-                        fontSize={isl.citySize === 'capital' ? '20' : '16'}
+                        fill={isFocused ? '#fef08a' : 'rgba(241,245,249,0.92)'}
+                        stroke="rgba(4,12,21,0.75)"
+                        strokeWidth="4"
+                        paintOrder="stroke"
+                        fontSize={isl.citySize === 'capital' ? '26' : '22'}
                         fontWeight={isl.citySize !== 'none' ? '700' : '500'}
                       >
                         {isl.name}
@@ -353,7 +469,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#06121d]/88 px-3 py-1.5 text-[11px] border border-slate-700/60">
                 <div className="flex items-center gap-1.5 text-amber-100">
                   <MapPin className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  {focusedIsland ? (
+                  {focusedContinent ? (
+                    <span>
+                      <strong>{focusedContinent.name}</strong> · ⚓ {focusedContinent.cityName} ·{' '}
+                      {getBiomeFill(focusedContinent.biome).label} · Büyük Kıta Limanı
+                    </span>
+                  ) : focusedIsland ? (
                     <span>
                       <strong>{focusedIsland.name}</strong> · {getBiomeFill(focusedIsland.biome).label}
                       {focusedIsland.citySize === 'capital'
@@ -365,7 +486,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         : ''}
                     </span>
                   ) : (
-                    <span>{selectedRegion.homeIslands.length} ana ada · Adaya dokunarak bilgi al</span>
+                    <span>
+                      {chartContinents.length > 0 ? `${chartContinents.length} kıta · ` : ''}
+                      {selectedRegion.homeIslands.length} ana ada · Dokunarak bilgi al
+                    </span>
                   )}
                 </div>
                 <div className="text-slate-400 font-mono-num">

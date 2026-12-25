@@ -130,8 +130,27 @@ jobs:
           manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
           text = manifest_path.read_text(encoding="utf-8")
 
+          app_attrs = []
           if 'android:hardwareAccelerated=' not in text:
-              text = text.replace('<application', '<application android:hardwareAccelerated="true"', 1)
+              app_attrs.append('android:hardwareAccelerated="true"')
+          if 'android:largeHeap=' not in text:
+              app_attrs.append('android:largeHeap="true"')
+          if 'android:isGame=' not in text:
+              app_attrs.append('android:isGame="true"')
+          if 'android:appCategory=' not in text:
+              app_attrs.append('android:appCategory="game"')
+          if app_attrs:
+              text = text.replace('<application', '<application ' + ' '.join(app_attrs), 1)
+
+          gpu_features = []
+          if 'android:glEsVersion=' not in text:
+              gpu_features.append('    <uses-feature android:glEsVersion="0x00030000" android:required="true" />')
+          if 'android.hardware.vulkan.version' not in text:
+              gpu_features.append('    <uses-feature android:name="android.hardware.vulkan.version" android:version="0x401000" android:required="false" />')
+          if 'android.hardware.vulkan.level' not in text:
+              gpu_features.append('    <uses-feature android:name="android.hardware.vulkan.level" android:version="1" android:required="false" />')
+          if gpu_features:
+              text = text.replace('</manifest>', '\n'.join(gpu_features) + '\n</manifest>', 1)
 
           if 'android:screenOrientation=' not in text:
               text = re.sub(
@@ -206,6 +225,7 @@ jobs:
               import android.view.View;
               import android.view.Window;
               import android.view.WindowManager;
+              import android.webkit.WebView;
               import androidx.core.view.WindowCompat;
               import androidx.core.view.WindowInsetsCompat;
               import androidx.core.view.WindowInsetsControllerCompat;
@@ -218,6 +238,7 @@ jobs:
                       Window window = getWindow();
                       window.setBackgroundDrawableResource(android.R.color.black);
                       window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                      window.addFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
                       if (Build.VERSION.SDK_INT < 35) {
                           window.setStatusBarColor(Color.TRANSPARENT);
                           window.setNavigationBarColor(Color.TRANSPARENT);
@@ -227,6 +248,13 @@ jobs:
                           attrs.layoutInDisplayCutoutMode =
                               WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                           window.setAttributes(attrs);
+                      }
+                      if (getBridge() != null && getBridge().getWebView() != null) {
+                          WebView webView = getBridge().getWebView();
+                          webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                              webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+                          }
                       }
                       applyImmersiveFullscreen();
                   }

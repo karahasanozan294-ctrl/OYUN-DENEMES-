@@ -525,8 +525,8 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     vec3 skyCol = mix(uSkyHorizon, uSkyZenith, pow(ry, 0.54));
 
     float lDot = max(dot(R, activeL), 0.0);
-    float halo = pow(lDot, 8.0) * 0.28 + pow(lDot, 76.0) * 0.72;
-    float disc = smoothstep(0.9972, 0.9992, lDot) * 2.2;
+    float halo = pow(lDot, 8.0) * 0.22 + pow(lDot, 76.0) * 0.45;
+    float disc = smoothstep(0.9972, 0.9992, lDot) * 1.10;
     vec3 glowTint = mix(uSunColor, vec3(0.76, 0.88, 1.0), uNightFactor);
     skyCol += glowTint * (halo + disc) * lightElev * (1.0 - uStormFactor * 0.74);
 
@@ -636,19 +636,20 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     R.y = max(R.y, 0.018);
     vec3 skyReflect = sampleReflectedSky(R, activeL, lightElevation);
 
-    // Quad-scale Cook-Torrance GGX sun glitter path (micro-diamond sparkle -> satin sheen)
+    // Quad-scale Cook-Torrance GGX sun glitter path (controlled HDR knee so bloom never blows out)
     float NdotH = max(dot(N, H), 0.0);
-    float ggxMicro = ggxD(NdotH, 0.012) * 0.22 * nearFade;
-    float ggxSpark = ggxD(NdotH, 0.028) * 0.20;
-    float ggxTight = ggxD(NdotH, 0.072) * 0.16;
-    float ggxBroad = ggxD(NdotH, 0.28) * 0.12;
+    float ggxMicro = ggxD(NdotH, 0.045) * 0.08 * nearFade;
+    float ggxSpark = ggxD(NdotH, 0.095) * 0.09;
+    float ggxTight = ggxD(NdotH, 0.18) * 0.10;
+    float ggxBroad = ggxD(NdotH, 0.36) * 0.08;
     vec3 specTint = mix(uSunColor, vec3(0.82, 0.92, 1.0), uNightFactor);
-    vec3 specular =
+    vec3 rawSpec =
       specTint *
       (ggxMicro + ggxSpark + ggxTight + ggxBroad) *
       lightElevation *
       max(dot(N, activeL), 0.0) *
       (1.0 - uStormFactor * 0.62);
+    vec3 specular = min(rawSpec / (1.0 + rawSpec * 0.58), vec3(1.10));
 
     // Detailed Kelvin V-Wake, Transverse Rooster-Tail & Hull Contact Collar Foam
     float wakeFoam = 0.0;

@@ -52,6 +52,9 @@ export interface HudIslandBlip {
   radius: number;
   biome?: IslandBiome;
   hasCity?: boolean;
+  citySize?: string;
+  hasDock?: boolean;
+  kind?: 'island' | 'continent' | 'continent_lobe';
 }
 
 export interface IncomingAttackHud {
@@ -418,12 +421,12 @@ export class NavalEngine {
     const composer = new EffectComposer(this.renderer);
     composer.addPass(new RenderPass(this.scene, this.camera));
 
-    // Half-res subtle HDR Bloom ONLY for sun glints, lanterns, muzzle flashes & fireballs (never white sails)
+    // Half-res subtle HDR Bloom ONLY for lanterns, dusk windows, muzzle flashes & fireballs (prevents water/hull whiteout)
     const bloom = new UnrealBloomPass(
       new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
       this.graphics.bloomStrength,
-      0.42, // radius
-      1.08  // threshold
+      0.24, // radius
+      1.26  // threshold
     );
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
@@ -459,7 +462,7 @@ export class NavalEngine {
           vec4 base = texture2D(tDiffuse, vUv);
           vec3 col = base.rgb;
 
-          // Subtle clamped unsharp mask for crisp rigging, wood planking, and wave crests
+          // Adaptive clamped CAS unsharp mask for razor-sharp colonial balconies, rigging, and wave crests
           if (uSharpen > 0.005) {
             vec2 texel = 1.0 / max(uResolution, vec2(1.0));
             vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb;
@@ -467,17 +470,17 @@ export class NavalEngine {
             vec3 e = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb;
             vec3 w = texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb;
             vec3 blur = (n + s + e + w) * 0.25;
-            vec3 detail = clamp(col - blur, vec3(-0.18), vec3(0.18));
-            col = clamp(col + detail * (uSharpen * 1.15), 0.0, 1.0);
+            vec3 detail = clamp(col - blur, vec3(-0.22), vec3(0.22));
+            col = clamp(col + detail * (uSharpen * 1.28), 0.0, 1.0);
           }
 
           // Contrast pivot around perceptual mid-grey
           col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
 
-          // Subtle Unity ACES warm highlight / cool deep-shadow split toning
+          // Filmic ACES warm sunlit highlight / cool marine-shadow split toning
           float lumaTon = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          vec3 shadowTint = vec3(0.95, 0.98, 1.04);
-          vec3 hiTint = vec3(1.03, 1.00, 0.96);
+          vec3 shadowTint = vec3(0.94, 0.98, 1.05);
+          vec3 hiTint = vec3(1.04, 1.01, 0.95);
           col = clamp(col * mix(shadowTint, hiTint, smoothstep(0.18, 0.85, lumaTon)), 0.0, 1.0);
 
           // Vibrance (boosts muted tones slightly more than already-saturated colors)
@@ -2770,6 +2773,9 @@ export class NavalEngine {
         radius: isl.radius,
         biome: isl.biome,
         hasCity: isl.hasCity,
+        citySize: isl.citySize,
+        hasDock: isl.hasDock,
+        kind: isl.kind,
       })),
       nearbyEvent: this.eventBanner,
       isSunk: this.playerShip.sinking,

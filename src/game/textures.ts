@@ -17,16 +17,22 @@ export interface ProceduralTextureSet {
   terrainDetailMap: THREE.CanvasTexture;
   terrainBumpMap: THREE.CanvasTexture;
   terrainCliffNormal: THREE.CanvasTexture;
+  rockMap: THREE.CanvasTexture;
   stoneBlockMap: THREE.CanvasTexture;
   stoneBlockNormal: THREE.CanvasTexture;
   stuccoWallMap: THREE.CanvasTexture;
   stuccoWallNormal: THREE.CanvasTexture;
+  colonialFacadeMap: THREE.CanvasTexture;
+  colonialFacadeNormal: THREE.CanvasTexture;
+  colonialFacadeEmissiveMap: THREE.CanvasTexture;
   roofTileMap: THREE.CanvasTexture;
   roofTileNormal: THREE.CanvasTexture;
   metalNormalMap: THREE.CanvasTexture;
   metalRoughnessMap: THREE.CanvasTexture;
   mastWoodMap: THREE.CanvasTexture;
   mastWoodNormal: THREE.CanvasTexture;
+  palmBarkMap: THREE.CanvasTexture;
+  palmBarkNormal: THREE.CanvasTexture;
   palmFrondMap: THREE.CanvasTexture;
   palmFrondNormal: THREE.CanvasTexture;
   foamSprite: THREE.CanvasTexture;
@@ -469,37 +475,51 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   sailWeaveBump.wrapS = sailWeaveBump.wrapT = THREE.RepeatWrapping;
   sailWeaveBump.anisotropy = aniso;
 
-  // 4. Island Terrain Micro-Detail Map & Bump
+  // 4. Organic Island Terrain Soil, Sand Grain, Grass Tufts & Crag Detail Map + Bump
   const [terC, terCtx] = makeCanvas(512, 512);
   const [terBC, terBCtx] = makeCanvas(512, 512);
-  terCtx.fillStyle = '#dcdcdc';
+  terCtx.fillStyle = '#e2dfd8';
   terCtx.fillRect(0, 0, 512, 512);
   terBCtx.fillStyle = '#808080';
   terBCtx.fillRect(0, 0, 512, 512);
 
-  for (let i = 0; i < 4200; i++) {
+  // Subtle multi-scale organic terrain patches & strata streaks (neutral grayscale multiplier for crisp vertex colors)
+  for (let i = 0; i < 650; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const r = 1 + Math.random() * 5;
-    const shade = Math.random() > 0.5 ? 'rgba(255,255,255,0.09)' : 'rgba(20,25,20,0.11)';
+    const rx = 6 + Math.random() * 24;
+    const ry = 4 + Math.random() * 14;
+    const shade = i % 2 === 0 ? 'rgba(255,252,246,0.10)' : 'rgba(24,28,22,0.11)';
     terCtx.fillStyle = shade;
     terCtx.beginPath();
-    terCtx.arc(x, y, r, 0, Math.PI * 2);
+    terCtx.ellipse(x, y, rx, ry, Math.random() * Math.PI, 0, Math.PI * 2);
     terCtx.fill();
 
-    const bVal = Math.floor(95 + Math.random() * 75);
+    const bv = Math.floor(105 + Math.random() * 55);
+    terBCtx.fillStyle = `rgba(${bv},${bv},${bv},0.35)`;
+    terBCtx.beginPath();
+    terBCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    terBCtx.fill();
+  }
+  for (let i = 0; i < 5500; i++) {
+    const x = Math.random() * 512;
+    const y = Math.random() * 512;
+    const r = 0.8 + Math.random() * 2.8;
+    terCtx.fillStyle = i % 3 === 0 ? 'rgba(255,255,250,0.12)' : 'rgba(18,22,16,0.13)';
+    terCtx.fillRect(x, y, r, r * 1.4);
+    const bVal = Math.floor(80 + Math.random() * 105);
     terBCtx.fillStyle = `rgb(${bVal},${bVal},${bVal})`;
-    terBCtx.fillRect(x, y, r * 1.4, r * 0.9);
+    terBCtx.fillRect(x, y, r * 1.3, r * 1.1);
   }
   const terrainDetailMap = new THREE.CanvasTexture(terC);
   terrainDetailMap.colorSpace = THREE.SRGBColorSpace;
   terrainDetailMap.wrapS = terrainDetailMap.wrapT = THREE.RepeatWrapping;
-  terrainDetailMap.repeat.set(7, 7);
+  terrainDetailMap.repeat.set(11, 11);
   terrainDetailMap.anisotropy = aniso;
 
   const terrainBumpMap = new THREE.CanvasTexture(terBC);
   terrainBumpMap.wrapS = terrainBumpMap.wrapT = THREE.RepeatWrapping;
-  terrainBumpMap.repeat.set(7, 7);
+  terrainBumpMap.repeat.set(11, 11);
   terrainBumpMap.anisotropy = aniso;
 
   // 5. Soft Radial Foam / Splash Sprite
@@ -661,6 +681,269 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   stuccoWallMap.anisotropy = aniso;
   const stuccoWallNormal = heightCanvasToNormalTexture(stuccoHC, 2.2, 1, 1, aniso);
 
+  // 9b-2. Detailed 2-Story Spanish/British Colonial Building Facade (Quoins, Arched Doors, Louvered Shutters, Glass Mullions & Night Window Emissive)
+  const [facC, facCtx] = makeCanvas(pbrRes, pbrRes);
+  const [facHC, facHCtx] = makeCanvas(pbrRes, pbrRes);
+  const [facEC, facECtx] = makeCanvas(pbrRes, pbrRes);
+
+  // Neutral alabaster lime-plaster base so instanceColor tints Havana ochre, Nassau pastel, Kingston cream, Grand Bahama aqua-white
+  facCtx.fillStyle = '#ece6da';
+  facCtx.fillRect(0, 0, pbrRes, pbrRes);
+  facHCtx.fillStyle = '#888888';
+  facHCtx.fillRect(0, 0, pbrRes, pbrRes);
+  facECtx.fillStyle = '#000000';
+  facECtx.fillRect(0, 0, pbrRes, pbrRes);
+
+  // Subtle plaster troweling & weathering streaks
+  for (let i = 0; i < 1400; i++) {
+    const px = Math.random() * pbrRes;
+    const py = Math.random() * pbrRes;
+    const rad = 3 + Math.random() * 14;
+    facCtx.fillStyle = i % 2 === 0 ? 'rgba(255,253,247,0.09)' : 'rgba(92,76,58,0.065)';
+    facCtx.beginPath();
+    facCtx.arc(px, py, rad, 0, Math.PI * 2);
+    facCtx.fill();
+    const hv = Math.floor(118 + Math.random() * 32);
+    facHCtx.fillStyle = `rgba(${hv},${hv},${hv},0.22)`;
+    facHCtx.beginPath();
+    facHCtx.arc(px, py, rad * 0.7, 0, Math.PI * 2);
+    facHCtx.fill();
+  }
+  for (let s = 0; s < 30; s++) {
+    const sx = Math.random() * pbrRes;
+    const sy = Math.random() * (pbrRes * 0.4);
+    const sh = 60 + Math.random() * 180;
+    const rg = facCtx.createLinearGradient(0, sy, 0, sy + sh);
+    rg.addColorStop(0, 'rgba(62,54,44,0.14)');
+    rg.addColorStop(1, 'rgba(62,54,44,0)');
+    facCtx.fillStyle = rg;
+    facCtx.fillRect(sx, sy, 2 + Math.random() * 5, sh);
+  }
+
+  // Carved stone base plinth (bottom 15%)
+  const plinthY = Math.floor(pbrRes * 0.84);
+  facCtx.fillStyle = '#aba293';
+  facCtx.fillRect(0, plinthY, pbrRes, pbrRes - plinthY);
+  facHCtx.fillStyle = '#b8b8b8';
+  facHCtx.fillRect(0, plinthY, pbrRes, pbrRes - plinthY);
+  for (let bx = 0; bx < pbrRes; bx += 64) {
+    facCtx.strokeStyle = 'rgba(42,36,28,0.45)';
+    facCtx.lineWidth = 3;
+    facCtx.strokeRect(bx + 1, plinthY + 2, 62, pbrRes - plinthY - 4);
+    facHCtx.strokeStyle = '#383838';
+    facHCtx.lineWidth = 4;
+    facHCtx.strokeRect(bx + 1, plinthY + 2, 62, pbrRes - plinthY - 4);
+  }
+
+  // Molded cornice belt course (top eave & mid-floor stringcourse)
+  const drawBelt = (y: number, h: number): void => {
+    facCtx.fillStyle = '#f5f0e6';
+    facCtx.fillRect(0, y, pbrRes, h);
+    facCtx.fillStyle = 'rgba(38,30,22,0.42)';
+    facCtx.fillRect(0, y + h, pbrRes, 7);
+    facCtx.fillStyle = 'rgba(255,252,244,0.5)';
+    facCtx.fillRect(0, y, pbrRes, 4);
+
+    facHCtx.fillStyle = '#e8e8e8';
+    facHCtx.fillRect(0, y, pbrRes, h);
+    facHCtx.fillStyle = '#323232';
+    facHCtx.fillRect(0, y + h, pbrRes, 5);
+  };
+  drawBelt(0, 22);
+  drawBelt(Math.floor(pbrRes * 0.45), 16);
+
+  // Dentil trim blocks beneath top eave
+  for (let dx = 6; dx < pbrRes; dx += 20) {
+    facCtx.fillStyle = '#ded5c5';
+    facCtx.fillRect(dx, 22, 11, 10);
+    facCtx.fillStyle = 'rgba(35,28,20,0.4)';
+    facCtx.fillRect(dx + 11, 22, 4, 10);
+    facHCtx.fillStyle = '#d4d4d4';
+    facHCtx.fillRect(dx, 22, 11, 10);
+  }
+
+  // Carved limestone corner quoins on left & right edges
+  for (let qy = 34; qy < plinthY; qy += 38) {
+    const qW = (Math.floor(qy / 38) % 2 === 0) ? 28 : 18;
+    facCtx.fillStyle = '#d8cfc0';
+    facCtx.fillRect(0, qy, qW, 34);
+    facCtx.fillRect(pbrRes - qW, qy, qW, 34);
+    facCtx.strokeStyle = 'rgba(42,36,28,0.42)';
+    facCtx.lineWidth = 2;
+    facCtx.strokeRect(0, qy, qW, 34);
+    facCtx.strokeRect(pbrRes - qW, qy, qW, 34);
+
+    facHCtx.fillStyle = '#d0d0d0';
+    facHCtx.fillRect(0, qy, qW, 34);
+    facHCtx.fillRect(pbrRes - qW, qy, qW, 34);
+  }
+
+  // Helper: shuttered tall colonial window with mullioned reflective dark glass & warm dusk glow
+  const drawShutteredWindow = (cx: number, topY: number, ww: number, wh: number, shutterColor: string, lit: boolean): void => {
+    const wx = cx - ww * 0.5;
+    // Recessed ambient shadow frame
+    facCtx.fillStyle = 'rgba(28,22,18,0.52)';
+    facCtx.fillRect(wx - 7, topY - 8, ww + 14, wh + 14);
+    // Stone trim surround & sill
+    facCtx.fillStyle = '#f2ece1';
+    facCtx.fillRect(wx - 5, topY - 6, ww + 10, 7);
+    facCtx.fillRect(wx - 9, topY + wh, ww + 18, 9);
+    facCtx.fillStyle = 'rgba(28,22,18,0.38)';
+    facCtx.fillRect(wx - 8, topY + wh + 9, ww + 16, 6);
+
+    facHCtx.fillStyle = '#242424';
+    facHCtx.fillRect(wx, topY, ww, wh);
+    facHCtx.fillStyle = '#eaeaea';
+    facHCtx.fillRect(wx - 9, topY + wh, ww + 18, 9);
+
+    // Louvered wooden shutters flanking the opening
+    const sw = Math.floor(ww * 0.44);
+    [wx - sw - 2, wx + ww + 2].forEach((sx) => {
+      facCtx.fillStyle = shutterColor;
+      facCtx.fillRect(sx, topY, sw, wh);
+      facCtx.strokeStyle = 'rgba(18,14,10,0.45)';
+      facCtx.lineWidth = 2;
+      facCtx.strokeRect(sx, topY, sw, wh);
+      for (let ly = topY + 7; ly < topY + wh - 5; ly += 8) {
+        facCtx.fillStyle = 'rgba(0,0,0,0.28)';
+        facCtx.fillRect(sx + 3, ly, sw - 6, 3);
+      }
+      facHCtx.fillStyle = '#c8c8c8';
+      facHCtx.fillRect(sx, topY, sw, wh);
+    });
+
+    // Dark reflective window glass pane
+    const glassGrad = facCtx.createLinearGradient(wx, topY, wx + ww, topY + wh);
+    if (lit) {
+      glassGrad.addColorStop(0, '#493728');
+      glassGrad.addColorStop(0.5, '#8c5e31');
+      glassGrad.addColorStop(1, '#312317');
+    } else {
+      glassGrad.addColorStop(0, '#1e3345');
+      glassGrad.addColorStop(0.45, '#13202c');
+      glassGrad.addColorStop(1, '#263847');
+    }
+    facCtx.fillStyle = glassGrad;
+    facCtx.fillRect(wx, topY, ww, wh);
+
+    // Diagonal sky reflection highlight streak
+    facCtx.fillStyle = 'rgba(195,228,248,0.16)';
+    facCtx.beginPath();
+    facCtx.moveTo(wx + 2, topY + 2);
+    facCtx.lineTo(wx + ww * 0.58, topY + 2);
+    facCtx.lineTo(wx + 2, topY + wh * 0.58);
+    facCtx.closePath();
+    facCtx.fill();
+
+    // Emissive warm candlelight panes (strictly masked inside glass!)
+    if (lit) {
+      const eGrad = facECtx.createRadialGradient(cx, topY + wh * 0.58, 4, cx, topY + wh * 0.55, Math.max(ww, wh) * 0.72);
+      eGrad.addColorStop(0, '#ffcb6b');
+      eGrad.addColorStop(0.6, '#d97b29');
+      eGrad.addColorStop(1, '#3a1a05');
+      facECtx.fillStyle = eGrad;
+      facECtx.fillRect(wx + 2, topY + 2, ww - 4, wh - 4);
+    }
+
+    // Crisp wooden mullions
+    facCtx.fillStyle = '#e7dfd0';
+    facCtx.fillRect(cx - 2.5, topY, 5, wh);
+    facCtx.fillRect(wx, topY + wh * 0.36, ww, 4.5);
+    facCtx.fillRect(wx, topY + wh * 0.68, ww, 4.5);
+    facECtx.fillStyle = '#000000';
+    facECtx.fillRect(cx - 2.5, topY, 5, wh);
+    facECtx.fillRect(wx, topY + wh * 0.36, ww, 4.5);
+    facECtx.fillRect(wx, topY + wh * 0.68, ww, 4.5);
+  };
+
+  // Upper floor: 3 tall shuttered colonial casement windows
+  [104, 256, 408].forEach((cx, idx) => {
+    drawShutteredWindow(cx, 72, 54, 128, '#2d5c57', idx !== 1);
+  });
+
+  // Ground floor: central arched timber carriage doorway + flanking shuttered windows
+  drawShutteredWindow(104, 276, 52, 118, '#364d59', true);
+  drawShutteredWindow(408, 276, 52, 118, '#364d59', false);
+
+  // Central arched Spanish/British doorway
+  const doorW = 86;
+  const doorTop = 278;
+  const doorBottom = pbrRes;
+  const dCx = 256;
+  facCtx.fillStyle = '#ede5d6';
+  facCtx.beginPath();
+  facCtx.arc(dCx, doorTop + doorW * 0.5, doorW * 0.5 + 12, Math.PI, 0);
+  facCtx.lineTo(dCx + doorW * 0.5 + 12, doorBottom);
+  facCtx.lineTo(dCx - doorW * 0.5 - 12, doorBottom);
+  facCtx.closePath();
+  facCtx.fill();
+
+  facHCtx.fillStyle = '#e0e0e0';
+  facHCtx.beginPath();
+  facHCtx.arc(dCx, doorTop + doorW * 0.5, doorW * 0.5 + 12, Math.PI, 0);
+  facHCtx.lineTo(dCx + doorW * 0.5 + 12, doorBottom);
+  facHCtx.lineTo(dCx - doorW * 0.5 - 12, doorBottom);
+  facHCtx.closePath();
+  facHCtx.fill();
+
+  // Dark carved mahogany double doors
+  facCtx.fillStyle = '#472a19';
+  facCtx.beginPath();
+  facCtx.arc(dCx, doorTop + doorW * 0.5, doorW * 0.5, Math.PI, 0);
+  facCtx.lineTo(dCx + doorW * 0.5, doorBottom);
+  facCtx.lineTo(dCx - doorW * 0.5, doorBottom);
+  facCtx.closePath();
+  facCtx.fill();
+
+  facHCtx.fillStyle = '#202020';
+  facHCtx.beginPath();
+  facHCtx.arc(dCx, doorTop + doorW * 0.5, doorW * 0.5, Math.PI, 0);
+  facHCtx.lineTo(dCx + doorW * 0.5, doorBottom);
+  facHCtx.lineTo(dCx - doorW * 0.5, doorBottom);
+  facHCtx.closePath();
+  facHCtx.fill();
+
+  // Fanlight transom warm amber glow above arched doorway
+  facECtx.fillStyle = '#ffbe55';
+  facECtx.beginPath();
+  facECtx.arc(dCx, doorTop + doorW * 0.5, doorW * 0.44, Math.PI, 0);
+  facECtx.closePath();
+  facECtx.fill();
+  facCtx.strokeStyle = '#d9cfb8';
+  facCtx.lineWidth = 4;
+  facCtx.beginPath();
+  facCtx.moveTo(dCx - doorW * 0.5, doorTop + doorW * 0.5);
+  facCtx.lineTo(dCx + doorW * 0.5, doorTop + doorW * 0.5);
+  facCtx.moveTo(dCx, doorTop);
+  facCtx.lineTo(dCx, doorBottom);
+  facCtx.stroke();
+  facECtx.strokeStyle = '#000000';
+  facECtx.lineWidth = 5;
+  facECtx.beginPath();
+  facECtx.moveTo(dCx, doorTop);
+  facECtx.lineTo(dCx, doorTop + doorW * 0.5);
+  facECtx.stroke();
+
+  // Subtle decorative door panels
+  facCtx.strokeStyle = 'rgba(20,10,5,0.55)';
+  facCtx.lineWidth = 3;
+  [dCx - 34, dCx + 8].forEach((px) => {
+    facCtx.strokeRect(px, 340, 26, 56);
+    facCtx.strokeRect(px, 412, 26, 68);
+  });
+
+  const colonialFacadeMap = new THREE.CanvasTexture(facC);
+  colonialFacadeMap.colorSpace = THREE.SRGBColorSpace;
+  colonialFacadeMap.wrapS = colonialFacadeMap.wrapT = THREE.RepeatWrapping;
+  colonialFacadeMap.anisotropy = aniso;
+
+  const colonialFacadeNormal = heightCanvasToNormalTexture(facHC, 3.8, 1, 1, aniso);
+
+  const colonialFacadeEmissiveMap = new THREE.CanvasTexture(facEC);
+  colonialFacadeEmissiveMap.colorSpace = THREE.SRGBColorSpace;
+  colonialFacadeEmissiveMap.wrapS = colonialFacadeEmissiveMap.wrapT = THREE.RepeatWrapping;
+  colonialFacadeEmissiveMap.anisotropy = aniso;
+
   // 9c. Spanish Terracotta Barrel Roof Tiles Map + Normal
   const [roofC, roofCtx] = makeCanvas(pbrRes, pbrRes);
   const [roofHC, roofHCtx] = makeCanvas(pbrRes, pbrRes);
@@ -762,60 +1045,159 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   mastWoodMap.anisotropy = aniso;
   const mastWoodNormal = heightCanvasToNormalTexture(mastHC, 2.4, 1, 4, aniso);
 
-  // 9f. Stratified Coastal Cliff & Rock Normal Map
+  // 9f. Stratified Coastal Cliff & Fractured Geological Rock Albedo + Normal Map
+  const [rockC, rockCtx] = makeCanvas(pbrRes, pbrRes);
   const [cliffHC, cliffHCtx] = makeCanvas(pbrRes, pbrRes);
+  rockCtx.fillStyle = '#9c968a';
+  rockCtx.fillRect(0, 0, pbrRes, pbrRes);
   cliffHCtx.fillStyle = '#808080';
   cliffHCtx.fillRect(0, 0, pbrRes, pbrRes);
-  for (let y = 0; y < pbrRes; y += 8) {
-    const v = 90 + ((y * 17) % 75);
-    cliffHCtx.fillStyle = `rgba(${v},${v},${v},0.48)`;
-    cliffHCtx.fillRect(0, y, pbrRes, 5 + (y % 4));
+
+  // Sedimentary mineral bands & angular rock strata seams
+  for (let y = 0; y < pbrRes; y += 10) {
+    const warp = Math.sin(y * 0.08) * 14;
+    const tone = 112 + ((y * 19) % 64);
+    rockCtx.fillStyle = `rgba(${tone + 6}, ${tone}, ${tone - 10}, 0.36)`;
+    rockCtx.fillRect(0, y, pbrRes, 7 + (y % 4));
+    const v = 90 + ((y * 17) % 85);
+    cliffHCtx.fillStyle = `rgba(${v},${v},${v},0.52)`;
+    cliffHCtx.fillRect(0, y + warp * 0.1, pbrRes, 6 + (y % 4));
   }
-  for (let i = 0; i < 1600; i++) {
+  // Sharp fractured rock crevices & mossy mineral spotting
+  for (let i = 0; i < 42; i++) {
+    const sx = Math.random() * pbrRes;
+    const sy = Math.random() * pbrRes;
+    const ex = sx + (Math.random() - 0.5) * 160;
+    const ey = sy + (Math.random() - 0.5) * 70;
+    rockCtx.strokeStyle = i % 3 === 0 ? 'rgba(34,30,26,0.52)' : 'rgba(220,212,194,0.28)';
+    rockCtx.lineWidth = 1.5 + Math.random() * 2.5;
+    rockCtx.beginPath();
+    rockCtx.moveTo(sx, sy);
+    rockCtx.lineTo((sx + ex) * 0.5 + (Math.random() - 0.5) * 24, (sy + ey) * 0.5 + (Math.random() - 0.5) * 18);
+    rockCtx.lineTo(ex, ey);
+    rockCtx.stroke();
+
+    cliffHCtx.strokeStyle = '#1e1e1e';
+    cliffHCtx.lineWidth = 3;
+    cliffHCtx.beginPath();
+    cliffHCtx.moveTo(sx, sy);
+    cliffHCtx.lineTo(ex, ey);
+    cliffHCtx.stroke();
+  }
+  for (let i = 0; i < 1800; i++) {
     const x = Math.random() * pbrRes;
     const y = Math.random() * pbrRes;
-    const v = Math.floor(65 + Math.random() * 130);
-    cliffHCtx.fillStyle = `rgba(${v},${v},${v},0.35)`;
-    cliffHCtx.fillRect(x, y, 4 + Math.random() * 16, 2 + Math.random() * 6);
+    const v = Math.floor(65 + Math.random() * 140);
+    rockCtx.fillStyle = i % 4 === 0 ? 'rgba(56,68,42,0.16)' : `rgba(${v},${v - 4},${v - 10},0.22)`;
+    rockCtx.fillRect(x, y, 3 + Math.random() * 12, 2 + Math.random() * 6);
+    cliffHCtx.fillStyle = `rgba(${v},${v},${v},0.38)`;
+    cliffHCtx.fillRect(x, y, 4 + Math.random() * 14, 2 + Math.random() * 6);
   }
-  const terrainCliffNormal = heightCanvasToNormalTexture(cliffHC, 3.8, 6, 6, aniso);
+  const rockMap = new THREE.CanvasTexture(rockC);
+  rockMap.colorSpace = THREE.SRGBColorSpace;
+  rockMap.wrapS = rockMap.wrapT = THREE.RepeatWrapping;
+  rockMap.repeat.set(2, 2);
+  rockMap.anisotropy = aniso;
+  const terrainCliffNormal = heightCanvasToNormalTexture(cliffHC, 4.2, 2, 2, aniso);
 
-  // 9g. Tropical Feathered Palm Frond Cutout Albedo + Normal (512x512 RGBA)
+  // 9f-2. Ringed Coconut Palm Trunk Bark Map + Normal (leaf-scar steps & fibrous ridges)
+  const [barkC, barkCtx] = makeCanvas(pbrRes, pbrRes);
+  const [barkHC, barkHCtx] = makeCanvas(pbrRes, pbrRes);
+  barkCtx.fillStyle = '#7e6854';
+  barkCtx.fillRect(0, 0, pbrRes, pbrRes);
+  barkHCtx.fillStyle = '#808080';
+  barkHCtx.fillRect(0, 0, pbrRes, pbrRes);
+
+  const ringCount = 16;
+  const ringStep = pbrRes / ringCount;
+  for (let r = 0; r < ringCount; r++) {
+    const ry = r * ringStep;
+    const g = barkCtx.createLinearGradient(0, ry, 0, ry + ringStep);
+    g.addColorStop(0, '#4a3829');
+    g.addColorStop(0.22, '#8b735c');
+    g.addColorStop(0.75, '#725c48');
+    g.addColorStop(1, '#3d2c1e');
+    barkCtx.fillStyle = g;
+    barkCtx.fillRect(0, ry, pbrRes, ringStep);
+
+    const hg = barkHCtx.createLinearGradient(0, ry, 0, ry + ringStep);
+    hg.addColorStop(0, '#303030');
+    hg.addColorStop(0.25, '#dcdcdc');
+    hg.addColorStop(0.85, '#969696');
+    hg.addColorStop(1, '#2a2a2a');
+    barkHCtx.fillStyle = hg;
+    barkHCtx.fillRect(0, ry, pbrRes, ringStep);
+  }
+  for (let i = 0; i < 650; i++) {
+    const x = Math.random() * pbrRes;
+    const y = Math.random() * pbrRes;
+    barkCtx.fillStyle = i % 2 === 0 ? 'rgba(34,24,14,0.28)' : 'rgba(210,192,165,0.12)';
+    barkCtx.fillRect(x, y, 1.5, 6 + Math.random() * 14);
+    barkHCtx.fillStyle = i % 2 === 0 ? 'rgba(40,40,40,0.4)' : 'rgba(210,210,210,0.25)';
+    barkHCtx.fillRect(x, y, 1.5, 6 + Math.random() * 14);
+  }
+  const palmBarkMap = new THREE.CanvasTexture(barkC);
+  palmBarkMap.colorSpace = THREE.SRGBColorSpace;
+  palmBarkMap.wrapS = palmBarkMap.wrapT = THREE.RepeatWrapping;
+  palmBarkMap.repeat.set(1, 3);
+  palmBarkMap.anisotropy = aniso;
+  const palmBarkNormal = heightCanvasToNormalTexture(barkHC, 3.6, 1, 3, aniso);
+
+  // 9g. Tropical Pinnate Coconut Palm Frond Cutout Albedo + Normal (512x512 RGBA, dense slender feather leaflets)
   const [frondC, frondCtx] = makeCanvas(pbrRes, pbrRes);
   const [frondHC, frondHCtx] = makeCanvas(pbrRes, pbrRes);
   frondCtx.clearRect(0, 0, pbrRes, pbrRes);
   frondHCtx.fillStyle = '#808080';
   frondHCtx.fillRect(0, 0, pbrRes, pbrRes);
 
-  // Central rachis rib
-  frondCtx.fillStyle = '#5d8a32';
-  frondCtx.fillRect(pbrRes * 0.48, 0, pbrRes * 0.04, pbrRes);
-  frondHCtx.fillStyle = '#dcdcdc';
-  frondHCtx.fillRect(pbrRes * 0.48, 0, pbrRes * 0.04, pbrRes);
+  // Central tapered woody rachis rib
+  const ribGrad = frondCtx.createLinearGradient(0, 0, 0, pbrRes);
+  ribGrad.addColorStop(0, '#6e7f34');
+  ribGrad.addColorStop(0.5, '#5b8a2f');
+  ribGrad.addColorStop(1, '#79a63c');
+  frondCtx.fillStyle = ribGrad;
+  frondCtx.beginPath();
+  frondCtx.moveTo(pbrRes * 0.482, 0);
+  frondCtx.lineTo(pbrRes * 0.518, 0);
+  frondCtx.lineTo(pbrRes * 0.506, pbrRes);
+  frondCtx.lineTo(pbrRes * 0.494, pbrRes);
+  frondCtx.closePath();
+  frondCtx.fill();
 
-  // Swept individual tropical feather leaflets along both sides
-  const leaflets = 26;
+  frondHCtx.fillStyle = '#e5e5e5';
+  frondHCtx.fillRect(pbrRes * 0.485, 0, pbrRes * 0.03, pbrRes);
+
+  // 42 pairs of long slender drooping coconut pinnae leaflets with sunlit tips
+  const leaflets = 42;
   for (let i = 0; i < leaflets; i++) {
     const t = i / (leaflets - 1);
-    const y = t * pbrRes * 0.94 + pbrRes * 0.02;
-    const span = Math.sin(t * Math.PI * 0.92 + 0.14) * (pbrRes * 0.47);
+    const y = t * pbrRes * 0.93 + pbrRes * 0.02;
+    const span = Math.pow(Math.sin(t * Math.PI * 0.88 + 0.18), 0.72) * (pbrRes * 0.48);
     [-1, 1].forEach((side) => {
       const tipX = pbrRes * 0.5 + side * span;
-      const tipY = Math.min(pbrRes - 2, y + 34 + (1 - t) * 18);
-      const greenG = Math.round(108 + Math.sin(i * 1.4) * 18 + t * 24);
-      frondCtx.fillStyle = `rgb(${44 + Math.round(t * 22)}, ${greenG}, ${34})`;
+      const droop = 22 + Math.sin(t * Math.PI) * 28;
+      const tipY = Math.min(pbrRes - 1, y + droop);
+
+      const leafGrad = frondCtx.createLinearGradient(pbrRes * 0.5, y, tipX, tipY);
+      const baseG = Math.round(92 + (i % 3) * 8);
+      const tipG = Math.round(138 + t * 28);
+      leafGrad.addColorStop(0, `rgb(38, ${baseG}, 26)`);
+      leafGrad.addColorStop(0.7, `rgb(68, ${tipG}, 38)`);
+      leafGrad.addColorStop(1, `rgb(108, ${Math.min(182, tipG + 20)}, 46)`);
+
+      frondCtx.fillStyle = leafGrad;
       frondCtx.beginPath();
-      frondCtx.moveTo(pbrRes * 0.5, y - 5);
-      frondCtx.quadraticCurveTo(pbrRes * 0.5 + side * span * 0.55, y + 2, tipX, tipY);
-      frondCtx.quadraticCurveTo(pbrRes * 0.5 + side * span * 0.48, y + 16, pbrRes * 0.5, y + 10);
+      frondCtx.moveTo(pbrRes * 0.5, y - 3.2);
+      frondCtx.quadraticCurveTo(pbrRes * 0.5 + side * span * 0.55, y - 1, tipX, tipY);
+      frondCtx.quadraticCurveTo(pbrRes * 0.5 + side * span * 0.48, y + 9, pbrRes * 0.5, y + 5.2);
       frondCtx.closePath();
       frondCtx.fill();
 
-      frondHCtx.fillStyle = '#b6b6b6';
+      frondHCtx.fillStyle = '#c4c4c4';
       frondHCtx.beginPath();
-      frondHCtx.moveTo(pbrRes * 0.5, y - 4);
+      frondHCtx.moveTo(pbrRes * 0.5, y - 2.5);
       frondHCtx.lineTo(tipX, tipY);
-      frondHCtx.lineTo(pbrRes * 0.5, y + 9);
+      frondHCtx.lineTo(pbrRes * 0.5, y + 4.5);
       frondHCtx.closePath();
       frondHCtx.fill();
     });
@@ -823,7 +1205,7 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   const palmFrondMap = new THREE.CanvasTexture(frondC);
   palmFrondMap.colorSpace = THREE.SRGBColorSpace;
   palmFrondMap.anisotropy = aniso;
-  const palmFrondNormal = heightCanvasToNormalTexture(frondHC, 2.2, 1, 1, aniso);
+  const palmFrondNormal = heightCanvasToNormalTexture(frondHC, 2.6, 1, 1, aniso);
 
   return {
     woodDeckMap,
@@ -842,16 +1224,22 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     terrainDetailMap,
     terrainBumpMap,
     terrainCliffNormal,
+    rockMap,
     stoneBlockMap,
     stoneBlockNormal,
     stuccoWallMap,
     stuccoWallNormal,
+    colonialFacadeMap,
+    colonialFacadeNormal,
+    colonialFacadeEmissiveMap,
     roofTileMap,
     roofTileNormal,
     metalNormalMap,
     metalRoughnessMap,
     mastWoodMap,
     mastWoodNormal,
+    palmBarkMap,
+    palmBarkNormal,
     palmFrondMap,
     palmFrondNormal,
     foamSprite,

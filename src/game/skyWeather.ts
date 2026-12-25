@@ -305,30 +305,30 @@ export class SkyWeatherSystem {
     scene.add(this.skyDome);
 
     // Key Directional Sun/Moon Light
-    this.sunLight = new THREE.DirectionalLight(0xfff3dd, 2.55);
+    this.sunLight = new THREE.DirectionalLight(0xfff1d6, 2.75);
     this.sunLight.castShadow = !isLowSpec;
     this.sunLight.shadow.mapSize.width = isLowSpec ? 512 : 2048;
     this.sunLight.shadow.mapSize.height = isLowSpec ? 512 : 2048;
-    const d = 48;
+    const d = 64;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 175;
-    this.sunLight.shadow.bias = -0.00045;
-    this.sunLight.shadow.normalBias = 0.025;
-    this.sunLight.shadow.radius = 2.6;
+    this.sunLight.shadow.camera.far = 205;
+    this.sunLight.shadow.bias = -0.00035;
+    this.sunLight.shadow.normalBias = 0.022;
+    this.sunLight.shadow.radius = 2.0;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    // Rim Backlight for Unity HDRP-style ship & sail silhouette separation
-    this.rimLight = new THREE.DirectionalLight(0x7cc4fa, 0.88);
+    // Rim Backlight for crisp ship, sail & colonial skyline silhouette separation
+    this.rimLight = new THREE.DirectionalLight(0x7ac5fb, 0.96);
     scene.add(this.rimLight);
     scene.add(this.rimLight.target);
 
     // Sky/Water Bounce Hemisphere Fill
-    this.hemiLight = new THREE.HemisphereLight(0x9bd3f5, 0x1c3144, 1.0);
+    this.hemiLight = new THREE.HemisphereLight(0xa3d8f7, 0x1a3044, 1.06);
     scene.add(this.hemiLight);
 
     // 3D Rain Streaks
