@@ -7,11 +7,20 @@ import {
   createSailEmblemTexture,
 } from './textures';
 
+export interface ClothWindUniforms {
+  uTime: { value: number };
+  uWindStrength: { value: number };
+  uShipSpeedRatio: { value: number };
+  uSunDir: { value: THREE.Vector3 };
+  uSunIntensity: { value: number };
+}
+
 export interface BuiltShipModel {
   root: THREE.Group;
   sails: { mesh: THREE.Mesh; furledMesh?: THREE.Mesh; baseScaleY: number; baseZ: number }[];
   flagMesh: THREE.Mesh;
   sternFlagMesh?: THREE.Mesh;
+  clothUniforms: ClothWindUniforms;
   lanternMats: THREE.MeshStandardMaterial[];
   lanternLight: THREE.PointLight | null;
   portMuzzles: THREE.Vector3[];
@@ -163,17 +172,18 @@ function createLoftedHullGeometry(
   const positions: number[] = [];
   const uvs: number[] = [];
   const colors: number[] = [];
+  const hullZones: number[] = [];
   const indices: number[] = [];
 
   const hullBaseCol = new THREE.Color(hullColorHex);
   const trimCol = new THREE.Color(trimColorHex);
-  const copperCol = new THREE.Color(0x5b3c2c).lerp(new THREE.Color(0x3f5e50), 0.42);
-  const pitchCol = new THREE.Color(isJackdaw ? 0x110d0b : 0x14100e);
-  const mahoganyCol = new THREE.Color(0x442718);
-  const ebonyBeltCol = new THREE.Color(0x1b130f);
-  const ochreStripeCol = new THREE.Color(0xc4943c);
-  const caprailCol = new THREE.Color(0x17110d);
-  const upperOakCol = hullBaseCol.clone().multiplyScalar(1.18);
+  const copperCol = new THREE.Color(0x6b4531).lerp(new THREE.Color(0x3f6152), 0.42);
+  const pitchCol = new THREE.Color(isJackdaw ? 0x1b1410 : 0x1d1612);
+  const mahoganyCol = new THREE.Color(0x5c3622);
+  const ebonyBeltCol = new THREE.Color(0x2b1e16);
+  const ochreStripeCol = new THREE.Color(0xc8983f);
+  const caprailCol = new THREE.Color(0x261a12);
+  const upperOakCol = hullBaseCol.clone().multiplyScalar(1.22);
   const stripeCol = trimCol.clone().lerp(new THREE.Color(0xcfa14c), 0.28);
 
   for (let iz = 0; iz <= zSegs; iz++) {
@@ -199,6 +209,7 @@ function createLoftedHullGeometry(
 
       positions.push(x, y, sec.z + rakeZ);
       uvs.push(t * 3.6, u * 1.6);
+      hullZones.push(heightRatio);
 
       let c = upperOakCol;
       if (isJackdaw) {
@@ -250,6 +261,7 @@ function createLoftedHullGeometry(
   const sternCenterIdx = positions.length / 3;
   positions.push(0, sternCenterY, sternCenterZ);
   uvs.push(1.0, 0.5);
+  hullZones.push(0.55);
   colors.push(upperOakCol.r, upperOakCol.g, upperOakCol.b);
 
   for (let iu = 0; iu < uSegs; iu++) {
@@ -260,6 +272,7 @@ function createLoftedHullGeometry(
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.setAttribute('aHullZone', new THREE.Float32BufferAttribute(hullZones, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -472,6 +485,7 @@ function createFurledSailGeometry(width: number, radius = 0.24): THREE.BufferGeo
   const geo = new THREE.CylinderGeometry(radius * 0.65, radius * 0.65, width * 0.94, 8, 8);
   geo.rotateZ(Math.PI / 2);
   const pos = geo.attributes.position;
+  const clothPins = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const nx = x / (width * 0.47);
@@ -479,7 +493,9 @@ function createFurledSailGeometry(width: number, radius = 0.24): THREE.BufferGeo
     const pinch = 1.0 - Math.pow(Math.abs(nx), 2.2) * 0.52 - Math.abs(Math.sin(nx * Math.PI * 3.0)) * 0.14;
     pos.setY(i, pos.getY(i) * pinch - 0.12);
     pos.setZ(i, pos.getZ(i) * pinch);
+    clothPins[i] = 0.0;
   }
+  geo.setAttribute('aClothPin', new THREE.Float32BufferAttribute(clothPins, 1));
   geo.computeVertexNormals();
   return geo;
 }
@@ -492,6 +508,7 @@ function createBillowingSailGeometry(width: number, height: number): THREE.Buffe
   const geo = new THREE.PlaneGeometry(width, height, 20, 14);
   geo.translate(0, -height * 0.5, 0);
   const pos = geo.attributes.position;
+  const clothPins = new Float32Array(pos.count);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
     const y = pos.getY(i);
@@ -506,7 +523,10 @@ function createBillowingSailGeometry(width: number, height: number): THREE.Buffe
     const belly = (1 - nx * nx * 0.68) * Math.sin(ny * Math.PI * 0.92);
     const clothFold = Math.sin(nx * Math.PI * 4.0) * Math.sin(ny * Math.PI) * 0.065;
     pos.setZ(i, -(belly * (width * 0.24) + clothFold));
+    // Pinned strictly at top yardarm (ny=0 -> 0.0), billowing freely in belly & bottom clews
+    clothPins[i] = THREE.MathUtils.clamp(ny * (0.76 + 0.24 * (1 - nx * nx * 0.5)), 0, 1);
   }
+  geo.setAttribute('aClothPin', new THREE.Float32BufferAttribute(clothPins, 1));
   geo.computeVertexNormals();
   return geo;
 }
@@ -526,6 +546,7 @@ function createExactTriangularSail(
   const segsV = 10;
   const positions: number[] = [];
   const uvs: number[] = [];
+  const clothPins: number[] = [];
   const indices: number[] = [];
 
   for (let iv = 0; iv <= segsV; iv++) {
@@ -544,6 +565,9 @@ function createExactTriangularSail(
       }
       positions.push(pt.x, pt.y, pt.z);
       uvs.push(u, v);
+      // Pinned along forestay luff (u=0) and peak (v=1), free across belly & leech
+      const pin = THREE.MathUtils.clamp(Math.sin(u * Math.PI * 0.58) * (1 - Math.pow(v, 2.2)), 0, 1);
+      clothPins.push(pin);
     }
   }
 
@@ -562,6 +586,7 @@ function createExactTriangularSail(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aClothPin', new THREE.Float32BufferAttribute(clothPins, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -581,6 +606,7 @@ function createGaffSailGeometry(
   const segsV = 10;
   const positions: number[] = [];
   const uvs: number[] = [];
+  const clothPins: number[] = [];
   const indices: number[] = [];
 
   for (let iv = 0; iv <= segsV; iv++) {
@@ -594,6 +620,9 @@ function createGaffSailGeometry(
       pt.x += env * bellyAmount + Math.sin(v * Math.PI * 3.0) * env * 0.04;
       positions.push(pt.x, pt.y, pt.z);
       uvs.push(u, v);
+      // Pinned to mast (u=0), boom (v=0), and gaff (v=1); free along belly & aft leech
+      const pin = THREE.MathUtils.clamp((0.7 * Math.sin(u * Math.PI * 0.6) + 0.3 * u) * Math.sin(v * Math.PI), 0, 1);
+      clothPins.push(pin);
     }
   }
 
@@ -612,9 +641,97 @@ function createGaffSailGeometry(
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('aClothPin', new THREE.Float32BufferAttribute(clothPins, 1));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
+}
+
+/**
+ * Attaches GPU cloth wave & wind-billow vertex animation + backlit canvas translucency
+ * onto PBR sail and flag materials without adding extra draw calls.
+ */
+function applyClothWindShader(
+  material: THREE.MeshPhysicalMaterial | THREE.MeshStandardMaterial,
+  uniforms: ClothWindUniforms,
+  isFlag: boolean
+): void {
+  material.customProgramCacheKey = () => (isFlag ? 'pirate-cloth-flag-v1' : 'pirate-cloth-sail-v1');
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = uniforms.uTime;
+    shader.uniforms.uWindStrength = uniforms.uWindStrength;
+    shader.uniforms.uShipSpeedRatio = uniforms.uShipSpeedRatio;
+    shader.uniforms.uSunDir = uniforms.uSunDir;
+    shader.uniforms.uSunIntensity = uniforms.uSunIntensity;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        attribute float aClothPin;
+        uniform float uTime;
+        uniform float uWindStrength;
+        uniform float uShipSpeedRatio;
+        uniform vec3 uSunDir;
+        varying float vClothPin;
+        varying vec3 vViewSunDir;
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        isFlag
+          ? /* glsl */ `
+            #include <begin_vertex>
+            vClothPin = aClothPin;
+            vViewSunDir = normalize(mat3(viewMatrix) * uSunDir);
+            float fRate = uTime * (6.2 + uWindStrength * 7.8);
+            float fWave = sin(transformed.x * 2.4 - fRate) * 0.24
+                        + sin(transformed.x * 4.5 - fRate * 1.42 + transformed.y * 1.8) * 0.095;
+            float fSnap = cos(transformed.x * 1.8 - fRate * 0.85) * 0.075;
+            float fScale = (0.38 + uWindStrength * 0.92) * aClothPin;
+            transformed.z += fWave * fScale;
+            transformed.y += fSnap * fScale;
+          `
+          : /* glsl */ `
+            #include <begin_vertex>
+            vClothPin = aClothPin;
+            vViewSunDir = normalize(mat3(viewMatrix) * uSunDir);
+            float sWind = 0.28 + uWindStrength * 0.92;
+            float billow = sin(aClothPin * 2.65) * (0.24 * uWindStrength + 0.26 * uShipSpeedRatio) * aClothPin;
+            float w1 = sin(transformed.x * 1.35 - uTime * (2.5 + uWindStrength * 3.6) + transformed.y * 0.65) * 0.17;
+            float w2 = cos(transformed.y * 1.85 + uTime * (3.2 + uWindStrength * 4.2) + transformed.x * 0.85) * 0.11;
+            float wSway = (w1 + w2) * sWind * aClothPin;
+            transformed.z += -billow + wSway;
+            transformed.x += sin(transformed.y * 1.55 + uTime * 2.35) * 0.055 * sWind * aClothPin;
+          `
+      );
+
+    if (!isFlag) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          uniform float uSunIntensity;
+          varying float vClothPin;
+          varying vec3 vViewSunDir;
+          `
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          /* glsl */ `
+          #include <emissivemap_fragment>
+          vec3 clothViewDir = normalize(vViewPosition);
+          vec3 clothSunV = normalize(vViewSunDir);
+          float backLight = pow(clamp(dot(clothViewDir, -clothSunV), 0.0, 1.0), 2.4);
+          float wrapGlow = 0.35 + 0.65 * abs(dot(normalize(normal), clothSunV));
+          float translucency = backLight * wrapGlow * (0.3 + 0.7 * vClothPin) * uSunIntensity;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.86, 0.62) * (translucency * 0.44);
+          `
+        );
+    }
+  };
 }
 
 export function buildCompositeShip(
@@ -648,39 +765,92 @@ export function buildCompositeShip(
   const poopStartT = isGalleonOrLeg ? 0.65 : isSchooner ? 0.72 : isJackdaw ? 0.67 : 0.68;
   const poopRise = H * (isGalleonOrLeg ? 0.44 : isSchooner ? 0.24 : isJackdaw ? 0.33 : 0.30);
 
-  // Calibrated AC4 Black Flag Physical PBR Materials (wet sea-varnish sheen, zero blown-out neon white!)
+  // Calibrated Photorealistic Oak, Teak, Copper-Sheathed & Sea-Varnished PBR Materials
   const hullMat = regMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
       map: textures.hullPlankMap,
       normalMap: textures.hullPlankNormal,
-      normalScale: new THREE.Vector2(1.15, 1.15),
+      normalScale: new THREE.Vector2(1.3, 1.3),
       roughnessMap: textures.hullRoughnessMap,
+      aoMap: textures.hullAoMap,
+      aoMapIntensity: 0.72,
       roughness: 0.72,
       metalness: 0.08,
-      clearcoat: 0.30,
-      clearcoatRoughness: 0.44,
+      clearcoat: 0.36,
+      clearcoatRoughness: 0.38,
       vertexColors: true,
       side: THREE.DoubleSide,
     })
   );
+  hullMat.customProgramCacheKey = () => 'pirate-oak-copper-hull-v1';
+  hullMat.onBeforeCompile = (shader) => {
+    shader.vertexShader =
+      'attribute float aHullZone;\nvarying float vHullZone;\nvarying vec2 vHullWorldUV;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvHullZone = aHullZone;\nvHullWorldUV = position.zx;'
+      );
+    shader.fragmentShader =
+      'varying float vHullZone;\nvarying vec2 vHullWorldUV;\n' +
+      shader.fragmentShader
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+          float copperMask = 1.0 - smoothstep(0.30, 0.35, vHullZone);
+          if (copperMask > 0.001) {
+            vec2 plateUV = vHullWorldUV * vec2(1.35, 3.2);
+            float rowIdx = floor(plateUV.y);
+            plateUV.x += mod(rowIdx, 2.0) * 0.5;
+            vec2 cell = fract(plateUV);
+            float seam = step(cell.x, 0.045) + step(0.955, cell.x) + step(cell.y, 0.06) + step(0.94, cell.y);
+            seam = clamp(seam, 0.0, 1.0);
+            float patVar = fract(sin(dot(floor(plateUV), vec2(127.1, 311.7))) * 43758.5453);
+            vec3 copperBase = mix(vec3(0.34, 0.23, 0.17), vec3(0.22, 0.35, 0.29), patVar * 0.62);
+            copperBase *= (1.0 - seam * 0.28);
+            diffuseColor.rgb = mix(diffuseColor.rgb, copperBase, copperMask * 0.58);
+          }
+          float splashZone = (1.0 - smoothstep(0.35, 0.49, vHullZone)) * smoothstep(0.28, 0.34, vHullZone);
+          diffuseColor.rgb *= (1.0 - splashZone * 0.24);`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+          float wetBottom = 1.0 - smoothstep(0.32, 0.48, vHullZone);
+          roughnessFactor = mix(roughnessFactor, 0.34, wetBottom * 0.72);`
+        )
+        .replace(
+          '#include <metalnessmap_fragment>',
+          `#include <metalnessmap_fragment>
+          float copperMetal = 1.0 - smoothstep(0.30, 0.35, vHullZone);
+          metalnessFactor = mix(metalnessFactor, 0.56, copperMetal);`
+        );
+  };
 
   const darkOakMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x261810,
+      color: 0x6f4a2b,
       map: textures.hullPlankMap,
       normalMap: textures.hullPlankNormal,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      roughness: 0.80,
+      normalScale: new THREE.Vector2(1.05, 1.05),
+      roughnessMap: textures.hullRoughnessMap,
+      aoMap: textures.hullAoMap,
+      aoMapIntensity: 0.65,
+      roughness: 0.70,
       metalness: 0.04,
     })
   );
 
-  // Signature AC4 blood-red inner gunport wood
+  // Signature AC4 blood-red inner gunport wood with oak grain & AO
   const crimsonWoodMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x6e1a18,
-      roughness: 0.82,
+      color: 0x8b2420,
+      map: textures.hullPlankMap,
+      normalMap: textures.hullPlankNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      aoMap: textures.hullAoMap,
+      aoMapIntensity: 0.60,
+      roughness: 0.74,
       metalness: 0.04,
     })
   );
@@ -689,9 +859,12 @@ export function buildCompositeShip(
     new THREE.MeshStandardMaterial({
       map: textures.woodDeckMap,
       normalMap: textures.woodDeckNormal,
-      normalScale: new THREE.Vector2(1.05, 1.05),
-      roughness: 0.78,
-      metalness: 0.03,
+      normalScale: new THREE.Vector2(1.25, 1.25),
+      roughnessMap: textures.woodDeckRoughness,
+      aoMap: textures.woodDeckAoMap,
+      aoMapIntensity: 0.75,
+      roughness: 0.85,
+      metalness: 0.04,
       side: THREE.DoubleSide,
     })
   );
@@ -699,18 +872,24 @@ export function buildCompositeShip(
   const trimMat = regMat(
     new THREE.MeshPhysicalMaterial({
       color: spec.trimColor,
-      roughness: 0.30,
-      metalness: 0.84,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.45, 0.45),
+      roughnessMap: textures.metalRoughnessMap,
+      roughness: 0.34,
+      metalness: 0.85,
       clearcoat: 0.45,
       clearcoatRoughness: 0.25,
     })
   );
 
-  // Blackened cast iron for authentic cannons, anchors, iron rams & strakes
+  // Blackened forged cast iron for authentic cannons, anchors, iron rams & strakes
   const ironMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1e2226,
-      roughness: 0.42,
+      color: 0x212529,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughnessMap: textures.metalRoughnessMap,
+      roughness: 0.46,
       metalness: 0.88,
     })
   );
@@ -718,7 +897,10 @@ export function buildCompositeShip(
   const brassMat = regMat(
     new THREE.MeshPhysicalMaterial({
       color: 0xb88b35,
-      roughness: 0.28,
+      normalMap: textures.metalNormalMap,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughnessMap: textures.metalRoughnessMap,
+      roughness: 0.30,
       metalness: 0.90,
       clearcoat: 0.40,
       clearcoatRoughness: 0.22,
@@ -727,17 +909,20 @@ export function buildCompositeShip(
 
   const mastWoodMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x4d311b,
-      normalMap: textures.hullPlankNormal,
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughness: 0.78,
-      metalness: 0.03,
+      color: 0x5c3b20,
+      map: textures.mastWoodMap,
+      normalMap: textures.mastWoodNormal,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.74,
+      metalness: 0.04,
     })
   );
 
   const ropeMat = regMat(
     new THREE.MeshStandardMaterial({
-      color: 0x382819,
+      color: 0x453220,
+      normalMap: textures.mastWoodNormal,
+      normalScale: new THREE.Vector2(0.65, 0.65),
       roughness: 0.94,
       metalness: 0.01,
     })
@@ -753,7 +938,15 @@ export function buildCompositeShip(
       );
   localTextures.push(sailTex);
 
-  // Physical woven canvas — subtle cloth sheen, ZERO emissive so sails never glow neon under Bloom!
+  const clothUniforms: ClothWindUniforms = {
+    uTime: { value: 0 },
+    uWindStrength: { value: 0.45 },
+    uShipSpeedRatio: { value: 0.5 },
+    uSunDir: { value: new THREE.Vector3(0.5, 0.7, 0.4) },
+    uSunIntensity: { value: 1.0 },
+  };
+
+  // Physical woven canvas — subtle cloth sheen + GPU wind cloth shader + sunlit subsurface translucency
   const emblemSailMat = regMat(
     new THREE.MeshPhysicalMaterial({
       map: sailTex,
@@ -767,6 +960,7 @@ export function buildCompositeShip(
       side: THREE.DoubleSide,
     })
   );
+  applyClothWindShader(emblemSailMat, clothUniforms, false);
 
   const plainSailMat = regMat(
     new THREE.MeshPhysicalMaterial({
@@ -782,6 +976,7 @@ export function buildCompositeShip(
       side: THREE.DoubleSide,
     })
   );
+  applyClothWindShader(plainSailMat, clothUniforms, false);
 
   // Batch arrays to keep Android/mobile draw calls minimal
   const oakParts: THREE.BufferGeometry[] = [];
@@ -902,6 +1097,29 @@ export function buildCompositeShip(
         [sx, qFrontSec.deckY + 0.14 + f * (qWallH - 0.22), qFrontSec.z - 0.78 + f * 0.62]
       );
     }
+  });
+
+  // Handcrafted poop-deck break turned oak balustrade & planked sea-chest lockers
+  const qBreakSpan = qFrontSec.halfW * 0.58;
+  const qRailY = qFrontSec.gunwaleY + 0.54;
+  pushTransformed(oakParts, new THREE.BoxGeometry(qBreakSpan, 0.09, 0.13), [0, qRailY, qFrontSec.z]);
+  const qBalProto = new THREE.CylinderGeometry(0.036, 0.046, 0.54, 6);
+  for (let b = -2; b <= 2; b++) {
+    pushTransformed(oakParts, qBalProto, [(b / 2.2) * (qBreakSpan * 0.44), qFrontSec.gunwaleY + 0.27, qFrontSec.z]);
+  }
+  qBalProto.dispose();
+  [-1, 1].forEach((side) => {
+    pushTransformed(oakParts, new THREE.BoxGeometry(0.14, 0.62, 0.14), [side * (qBreakSpan * 0.52), qFrontSec.gunwaleY + 0.31, qFrontSec.z]);
+    const wingW = qFrontSec.halfW * 0.22;
+    const wingX = side * (qFrontSec.halfW * 0.76);
+    pushTransformed(oakParts, new THREE.BoxGeometry(wingW, 0.09, 0.12), [wingX, qRailY, qFrontSec.z]);
+    pushTransformed(oakParts, new THREE.BoxGeometry(0.10, 0.56, 0.10), [wingX, qFrontSec.gunwaleY + 0.28, qFrontSec.z]);
+    // Iron-strapped oak sea chest tucked neatly along quarterdeck wings
+    const chestSec = sampleHullSection(poopStartT + 0.11, L, W, H, poopStartT, poopRise);
+    const chestX = side * (chestSec.halfW * 0.64);
+    const chestY = chestSec.gunwaleY + 0.18;
+    pushTransformed(oakParts, new THREE.BoxGeometry(0.46, 0.38, 0.84), [chestX, chestY, chestSec.z]);
+    pushTransformed(ironParts, new THREE.BoxGeometry(0.48, 0.05, 0.86), [chestX, chestY + 0.08, chestSec.z]);
   });
 
   // 4. Curved Gunwale Caprails, Blood-Red Inner Bulwark Strakes, Hammock Nettings & Wales
@@ -1096,6 +1314,15 @@ export function buildCompositeShip(
           );
         }
       }
+      // Carved oak transom pilasters flanking outer stern window bays
+      [-1, 1].forEach((side) => {
+        pushTransformed(
+          oakParts,
+          new THREE.BoxGeometry(0.16, winH + 0.28, 0.22),
+          [side * (sternSpanW * 0.425), wy, wz + 0.03],
+          [sternRake * 0.65, 0, 0]
+        );
+      });
       winGeoProto.dispose();
     });
 
@@ -1869,22 +2096,38 @@ export function buildCompositeShip(
   const rigMat = regMat(new THREE.LineBasicMaterial({ color: 0x3b2a1c, transparent: true, opacity: 0.85 }));
   root.add(new THREE.LineSegments(rigGeo, rigMat));
 
-  // 10. Masthead Battle Pennant + Angled Stern Ensign Flag
-  let flagGeo: THREE.BufferGeometry;
-  if (isJackdaw) {
-    // Crimson-black swallowtail royal pennant on the mainmast top
-    const pShape = new THREE.Shape();
-    pShape.moveTo(0, -0.58);
-    pShape.lineTo(3.9, -0.34);
-    pShape.lineTo(3.15, 0);
-    pShape.lineTo(3.9, 0.34);
-    pShape.lineTo(0, 0.58);
-    pShape.closePath();
-    flagGeo = regGeo(new THREE.ShapeGeometry(pShape, 6));
-  } else {
-    flagGeo = regGeo(new THREE.PlaneGeometry(3.2, 1.25, 8, 2));
-    flagGeo.translate(1.6, 0, 0);
-  }
+  // 10. Masthead Battle Pennant + Angled Stern Ensign Flag (subdivided for smooth GPU wind waves!)
+  const createClothFlagGeo = (len: number, height: number, swallowtail: boolean): THREE.BufferGeometry => {
+    const segsX = 14;
+    const segsY = 4;
+    const geo = new THREE.PlaneGeometry(len, height, segsX, segsY);
+    geo.translate(len * 0.5, 0, 0);
+    const pos = geo.attributes.position;
+    const pins = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const t = THREE.MathUtils.clamp(x / len, 0, 1);
+      if (swallowtail) {
+        const taper = THREE.MathUtils.lerp(1.0, 0.58, t);
+        pos.setY(i, y * taper);
+        // Carve crisp swallowtail V-notch toward the fly end
+        const ny = Math.abs(y) / (height * 0.5);
+        if (t > 0.78) {
+          const notch = (1 - ny) * (t - 0.78) / 0.22;
+          pos.setX(i, x - notch * len * 0.19);
+        }
+      }
+      pins[i] = t;
+    }
+    geo.setAttribute('aClothPin', new THREE.Float32BufferAttribute(pins, 1));
+    geo.computeVertexNormals();
+    return geo;
+  };
+
+  const flagGeo = regGeo(
+    isJackdaw ? createClothFlagGeo(3.9, 1.16, true) : createClothFlagGeo(3.2, 1.25, false)
+  );
   const flagMat = regMat(
     new THREE.MeshStandardMaterial({
       color: isJackdaw ? 0x8e1e1a : spec.isLegendary ? spec.trimColor : spec.emblemColor,
@@ -1894,6 +2137,7 @@ export function buildCompositeShip(
       side: THREE.DoubleSide,
     })
   );
+  applyClothWindShader(flagMat, clothUniforms, true);
   const flagMesh = new THREE.Mesh(flagGeo, flagMat);
   flagMesh.position.copy(highestMastTop).add(new THREE.Vector3(0, -0.45, 0));
   flagMesh.rotation.y = Math.PI * 0.5;
@@ -1906,8 +2150,8 @@ export function buildCompositeShip(
   const ensignStaffMesh = new THREE.Mesh(regGeo(ensignStaffGeo), mastWoodMat);
   root.add(ensignStaffMesh);
 
-  const sternFlagGeo = regGeo(new THREE.PlaneGeometry(isJackdaw ? 3.0 : 2.6, isJackdaw ? 1.68 : 1.45, 6, 2));
-  sternFlagGeo.translate(isJackdaw ? 1.5 : 1.3, 0, 0);
+  const sternFlagLen = isJackdaw ? 3.0 : 2.6;
+  const sternFlagGeo = regGeo(createClothFlagGeo(sternFlagLen, isJackdaw ? 1.68 : 1.45, false));
   const sternFlagMesh = new THREE.Mesh(sternFlagGeo, emblemSailMat);
   sternFlagMesh.position.set(0, sternTopY + (isJackdaw ? 2.95 : 2.75), sternTopZ + (isJackdaw ? 1.52 : 1.42));
   sternFlagMesh.rotation.y = Math.PI * 0.5;
@@ -1918,6 +2162,7 @@ export function buildCompositeShip(
     sails,
     flagMesh,
     sternFlagMesh,
+    clothUniforms,
     lanternMats,
     lanternLight,
     portMuzzles,

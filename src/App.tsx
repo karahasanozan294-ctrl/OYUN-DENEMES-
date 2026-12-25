@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { CrewModal } from './components/CrewModal';
 import { GameHUD } from './components/GameHUD';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ShipyardModal } from './components/ShipyardModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { GameHudSnapshot, NavalEngine } from './game/NavalEngine';
+import { CaptainSpec, CrewMemberSpec, CrewRole } from './game/crewData';
 import { WorldRegionId, getRegionById } from './game/regions';
 import {
   GraphicsSettings,
@@ -38,10 +40,29 @@ const INITIAL_HUD: GameHudSnapshot = {
   heavyMaxCd: 5.8,
   mortarCd: 0,
   mortarMaxCd: 7.8,
+  chainCd: 0,
+  chainMaxCd: 5.2,
+  braceCd: 0,
+  braceMaxCd: 4.6,
+  braceActive: false,
+  braceTimeLeft: 0,
+  shipAbilityName: 'Jackdaw Ateş Çemberi',
+  shipAbilitySummary: '6 sn boyunca tüm toplarda +%35 hasar ve %45 daha seri dolum açar.',
+  shipAbilityCd: 0,
+  shipAbilityMaxCd: 18,
+  shipAbilityActive: false,
+  shipAbilityTimeLeft: 0,
+  activeCaptainName: 'Alonzo Batilla',
+  synergyNote: null,
   lockedTargetName: null,
+  lockedTargetClass: '',
+  lockedTargetIsBoss: false,
   lockedTargetHp: 0,
   lockedTargetMaxHp: 1,
   lockedTargetDist: 0,
+  lockedTargetWeakPoint: 0,
+  lockedTargetSlowed: 0,
+  incomingAttack: null,
   timeOfDay: 0.42,
   weather: 'clear',
   enemies: [],
@@ -60,6 +81,7 @@ export function App() {
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
   const [hud, setHud] = useState<GameHudSnapshot>(INITIAL_HUD);
   const [shipyardOpen, setShipyardOpen] = useState(false);
+  const [crewOpen, setCrewOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [contextLost, setContextLost] = useState(false);
 
@@ -88,6 +110,8 @@ export function App() {
         autoTimeCycle: initial.autoTimeCycle,
         weather: initial.weather,
         soundEnabled: initial.soundEnabled,
+        captainId: initial.selectedCaptainId,
+        assignedCrew: initial.assignedCrew,
       },
       {
         onHudUpdate: (snapshot) => setHud(snapshot),
@@ -232,18 +256,72 @@ export function App() {
     }));
   }, []);
 
+  const handleSelectCaptain = useCallback((captainId: string) => {
+    setProgress((prev) => {
+      const next: PlayerProgress = { ...prev, selectedCaptainId: captainId };
+      engineRef.current?.setCrewLoadout(captainId, next.assignedCrew);
+      engineRef.current?.audio.playGoldChime();
+      return next;
+    });
+  }, []);
+
+  const handleBuyCaptain = useCallback((captain: CaptainSpec) => {
+    setProgress((prev) => {
+      const effectiveCost = isDevBuild() ? 0 : captain.cost;
+      if (prev.gold < effectiveCost || prev.unlockedCaptains.includes(captain.id)) return prev;
+      const next: PlayerProgress = {
+        ...prev,
+        gold: prev.gold - effectiveCost,
+        unlockedCaptains: [...prev.unlockedCaptains, captain.id],
+        selectedCaptainId: captain.id,
+      };
+      engineRef.current?.setCrewLoadout(captain.id, next.assignedCrew);
+      engineRef.current?.audio.playGoldChime();
+      return next;
+    });
+  }, []);
+
+  const handleAssignCrew = useCallback((role: CrewRole, memberId: string | null) => {
+    setProgress((prev) => {
+      const updatedCrew = { ...prev.assignedCrew, [role]: memberId };
+      const next: PlayerProgress = { ...prev, assignedCrew: updatedCrew };
+      engineRef.current?.setCrewLoadout(next.selectedCaptainId, updatedCrew);
+      engineRef.current?.audio.playGoldChime();
+      return next;
+    });
+  }, []);
+
+  const handleBuyCrew = useCallback((member: CrewMemberSpec) => {
+    setProgress((prev) => {
+      const effectiveCost = isDevBuild() ? 0 : member.cost;
+      if (prev.gold < effectiveCost || prev.unlockedCrew.includes(member.id)) return prev;
+      const updatedCrew = { ...prev.assignedCrew, [member.role]: member.id };
+      const next: PlayerProgress = {
+        ...prev,
+        gold: prev.gold - effectiveCost,
+        unlockedCrew: [...prev.unlockedCrew, member.id],
+        assignedCrew: updatedCrew,
+      };
+      engineRef.current?.setCrewLoadout(next.selectedCaptainId, updatedCrew);
+      engineRef.current?.audio.playGoldChime();
+      return next;
+    });
+  }, []);
+
   // Keyboard shortcut: M toggles World Map
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyM' && !shipyardOpen) {
+      if (e.code === 'KeyM' && !shipyardOpen && !crewOpen) {
         setMapOpen((v) => !v);
       } else if (e.code === 'Escape') {
         setMapOpen(false);
+        setShipyardOpen(false);
+        setCrewOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shipyardOpen]);
+  }, [shipyardOpen, crewOpen]);
 
   const handleToggleSound = useCallback(() => {
     setProgress((prev) => {
@@ -282,6 +360,10 @@ export function App() {
           engineRef.current?.unlockAudio();
           setShipyardOpen(true);
         }}
+        onOpenCrew={() => {
+          engineRef.current?.unlockAudio();
+          setCrewOpen(true);
+        }}
         onOpenMap={() => {
           engineRef.current?.unlockAudio();
           setMapOpen(true);
@@ -289,6 +371,9 @@ export function App() {
         onFireBroadside={(side) => engineRef.current?.fireBroadside(side)}
         onFireHeavy={() => engineRef.current?.fireHeavyCannons()}
         onFireMortar={() => engineRef.current?.fireMortar()}
+        onFireChain={() => engineRef.current?.fireChainShot()}
+        onActivateBrace={() => engineRef.current?.activateBrace()}
+        onActivateAbility={() => engineRef.current?.activateShipAbility()}
         onCycleSail={() => engineRef.current?.cycleSailLevel()}
         onSetSailLevel={(lvl) => engineRef.current?.setSailLevel(lvl)}
         onTouchControls={(steer, throttle) => engineRef.current?.setTouchControls(steer, throttle)}
@@ -312,6 +397,18 @@ export function App() {
           currentRegionId={progress.regionId}
           onClose={() => setMapOpen(false)}
           onTravelRegion={handleTravelRegion}
+        />
+      )}
+
+      {/* Legendary Captains & Crew Assignment Modal */}
+      {crewOpen && (
+        <CrewModal
+          progress={progress}
+          onClose={() => setCrewOpen(false)}
+          onSelectCaptain={handleSelectCaptain}
+          onBuyCaptain={handleBuyCaptain}
+          onAssignCrew={handleAssignCrew}
+          onBuyCrew={handleBuyCrew}
         />
       )}
 

@@ -225,12 +225,13 @@ export class SkyWeatherSystem {
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 175;
     this.sunLight.shadow.bias = -0.00045;
-    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.normalBias = 0.025;
+    this.sunLight.shadow.radius = 2.6;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
-    // Rim Backlight for cinematic UE5 silhouette separation
-    this.rimLight = new THREE.DirectionalLight(0x7cc4fa, 0.75);
+    // Rim Backlight for Unity HDRP-style ship & sail silhouette separation
+    this.rimLight = new THREE.DirectionalLight(0x7cc4fa, 0.88);
     scene.add(this.rimLight);
     scene.add(this.rimLight.target);
 

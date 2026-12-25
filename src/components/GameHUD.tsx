@@ -7,19 +7,24 @@ import {
   CloudRain,
   Compass,
   Crosshair,
+  Crown,
   Eye,
   EyeOff,
   Flame,
+  Link2,
   Map as MapIcon,
   Maximize2,
   Minimize2,
+  Shield,
   Ship,
   SlidersHorizontal,
   Sparkles,
   Sun,
+  Users,
   Volume2,
   VolumeX,
   Waves,
+  Zap,
 } from 'lucide-react';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { GameHudSnapshot } from '../game/NavalEngine';
@@ -42,10 +47,14 @@ interface GameHUDProps {
   hud: GameHudSnapshot;
   progress: PlayerProgress;
   onOpenShipyard: () => void;
+  onOpenCrew: () => void;
   onOpenMap: () => void;
   onFireBroadside: (side?: 'auto' | 'port' | 'starboard') => void;
   onFireHeavy: () => void;
   onFireMortar: () => void;
+  onFireChain: () => void;
+  onActivateBrace: () => void;
+  onActivateAbility: () => void;
   onCycleSail: () => void;
   onSetSailLevel: (level: number) => void;
   onTouchControls: (steer: number, throttle: number) => void;
@@ -73,10 +82,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   hud,
   progress,
   onOpenShipyard,
+  onOpenCrew,
   onOpenMap,
   onFireBroadside,
   onFireHeavy,
   onFireMortar,
+  onFireChain,
+  onActivateBrace,
+  onActivateAbility,
   onCycleSail,
   onSetSailLevel,
   onTouchControls,
@@ -268,7 +281,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   </span>
                 </div>
                 <div className="mt-0.5 text-[10px] text-amber-300/85 font-semibold truncate">
-                  {getRegionById(hud.regionId).name}
+                  {getRegionById(hud.regionId).name} · {hud.activeCaptainName}
                 </div>
               </div>
             </div>
@@ -276,26 +289,77 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <div />
           )}
 
-          {/* Desktop Center Target */}
+          {/* Desktop Center AC Pirates Duel Target & Telegraph */}
           <div className="hidden lg:flex flex-col items-center gap-1.5">
             {!zenMode && hud.lockedTargetName && (
-              <div className="rounded-xl border border-rose-500/35 bg-[#07131e]/88 px-4 py-1.5 text-center shadow-lg min-w-[220px]">
+              <div
+                className={`rounded-xl border bg-[#07131e]/90 px-4 py-1.5 text-center shadow-lg min-w-[260px] ${
+                  hud.lockedTargetWeakPoint > 0
+                    ? 'border-yellow-400/75'
+                    : hud.lockedTargetIsBoss
+                    ? 'border-amber-500/60'
+                    : 'border-rose-500/35'
+                }`}
+              >
                 <div className="flex items-center justify-between gap-3 text-xs">
-                  <span className="font-display font-bold text-rose-200 truncate">
+                  <span className="flex items-center gap-1 font-display font-bold text-rose-100 truncate">
+                    {hud.lockedTargetIsBoss && <Crown className="h-3.5 w-3.5 text-amber-400 shrink-0" />}
                     {hud.lockedTargetName}
                   </span>
                   <span className="font-mono-num text-slate-300">{hud.lockedTargetDist}m</span>
                 </div>
                 <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
-                    className="h-full bg-rose-500"
+                    className={`h-full transition-all duration-100 ${
+                      hud.lockedTargetWeakPoint > 0 ? 'bg-yellow-400' : 'bg-rose-500'
+                    }`}
                     style={{
                       width: `${Math.max(0, Math.min(100, (hud.lockedTargetHp / hud.lockedTargetMaxHp) * 100))}%`,
                     }}
                   />
                 </div>
+                {(hud.lockedTargetWeakPoint > 0 || hud.lockedTargetSlowed > 0) && (
+                  <div className="mt-1 flex items-center justify-center gap-2 text-[10px] font-bold">
+                    {hud.lockedTargetWeakPoint > 0 && (
+                      <span className="text-yellow-300">Zayıf Nokta Açık · Kritik ×2.2</span>
+                    )}
+                    {hud.lockedTargetSlowed > 0 && (
+                      <span className="text-sky-300">Yelken Hasarlı</span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
+
+            {!zenMode && hud.incomingAttack && (
+              <div className="rounded-lg border border-rose-500/75 bg-rose-950/92 px-3.5 py-1 text-center shadow-lg min-w-[240px]">
+                <div className="flex items-center justify-between gap-3 text-[11px] font-bold text-rose-100">
+                  <span>
+                    TEHLİKE: {hud.incomingAttack.attackerName} ·{' '}
+                    {hud.incomingAttack.kind === 'mortar'
+                      ? 'Havan Yağmuru'
+                      : hud.incomingAttack.kind === 'ram'
+                      ? 'Koçbaşı Hücumu'
+                      : 'Borda Ateşi'}
+                  </span>
+                  <span className="font-mono-num text-amber-300">
+                    {hud.incomingAttack.timeLeft.toFixed(1)}s
+                  </span>
+                </div>
+                <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-rose-900">
+                  <div
+                    className="h-full bg-amber-400"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (hud.incomingAttack.timeLeft / Math.max(0.1, hud.incomingAttack.totalTime)) * 100)
+                      )}%`,
+                    }}
+                  />
+                </div>
+              </div>
+            )}
+
             {hud.nearbyEvent && (
               <div className="rounded-lg border border-amber-400/40 bg-[#0b1b2b]/92 px-3.5 py-1 text-xs font-semibold text-amber-200 shadow-lg">
                 {hud.nearbyEvent}
@@ -315,6 +379,16 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 >
                   <MapIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-sky-300" />
                   <span className="hidden sm:inline">Harita</span>
+                </button>
+
+                <button
+                  onClick={onOpenCrew}
+                  className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-amber-400/45 bg-[#0a1b2b]/92 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-amber-100 hover:bg-[#11273d] transition-colors whitespace-nowrap"
+                  title="Kaptanlar & Mürettebat"
+                  aria-label="Mürettebat"
+                >
+                  <Users className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-amber-300" />
+                  <span className="hidden sm:inline">Mürettebat</span>
                 </button>
 
                 <button
@@ -393,29 +467,52 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </header>
 
-        {/* Mobile Target Strip right under top bar (never covers the center ship!) */}
-        {!zenMode && (hud.lockedTargetName || hud.nearbyEvent) && (
-          <div className="flex lg:hidden items-center justify-between gap-2 px-0.5">
-            {hud.lockedTargetName ? (
-              <div className="rounded-lg border border-rose-500/35 bg-[#07131e]/88 px-2.5 py-1 w-44">
-                <div className="flex justify-between text-[10px] font-semibold text-rose-200">
-                  <span className="truncate">{hud.lockedTargetName}</span>
-                  <span className="font-mono-num ml-1">{hud.lockedTargetDist}m</span>
+        {/* Mobile Target & Telegraph Strip right under top bar (never covers center ship) */}
+        {!zenMode && (hud.lockedTargetName || hud.incomingAttack || hud.nearbyEvent) && (
+          <div className="flex lg:hidden flex-col gap-1 px-0.5">
+            <div className="flex items-center justify-between gap-2">
+              {hud.lockedTargetName ? (
+                <div
+                  className={`rounded-lg border bg-[#07131e]/90 px-2.5 py-1 w-48 ${
+                    hud.lockedTargetWeakPoint > 0 ? 'border-yellow-400/75' : 'border-rose-500/35'
+                  }`}
+                >
+                  <div className="flex justify-between text-[10px] font-semibold text-rose-100">
+                    <span className="truncate">{hud.lockedTargetName}</span>
+                    <span className="font-mono-num ml-1">{hud.lockedTargetDist}m</span>
+                  </div>
+                  <div className="mt-0.5 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className={hud.lockedTargetWeakPoint > 0 ? 'h-full bg-yellow-400' : 'h-full bg-rose-500'}
+                      style={{ width: `${(hud.lockedTargetHp / hud.lockedTargetMaxHp) * 100}%` }}
+                    />
+                  </div>
+                  {hud.lockedTargetWeakPoint > 0 && (
+                    <div className="mt-0.5 text-[9px] font-bold text-yellow-300">
+                      Zayıf Nokta · Kritik ×2.2
+                    </div>
+                  )}
                 </div>
-                <div className="mt-0.5 h-1 w-full rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full bg-rose-500"
-                    style={{ width: `${(hud.lockedTargetHp / hud.lockedTargetMaxHp) * 100}%` }}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div />
-            )}
+              ) : (
+                <div />
+              )}
 
-            {hud.nearbyEvent && (
-              <div className="rounded-lg border border-amber-400/40 bg-[#0b1b2b]/92 px-2.5 py-1 text-[10px] font-semibold text-amber-200 truncate max-w-[180px]">
-                {hud.nearbyEvent}
+              {hud.nearbyEvent && (
+                <div className="rounded-lg border border-amber-400/40 bg-[#0b1b2b]/92 px-2.5 py-1 text-[10px] font-semibold text-amber-200 truncate max-w-[175px]">
+                  {hud.nearbyEvent}
+                </div>
+              )}
+            </div>
+
+            {hud.incomingAttack && (
+              <div className="self-start rounded-lg border border-rose-500/75 bg-rose-950/92 px-2.5 py-0.5 text-[10px] font-bold text-rose-100 shadow">
+                SİPER AL! {hud.incomingAttack.attackerName} ·{' '}
+                {hud.incomingAttack.kind === 'mortar'
+                  ? 'Havan'
+                  : hud.incomingAttack.kind === 'ram'
+                  ? 'Koçbaşı'
+                  : 'Borda'}{' '}
+                ({hud.incomingAttack.timeLeft.toFixed(1)}s)
               </div>
             )}
           </div>
@@ -1038,46 +1135,129 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
 
               <div className="hidden lg:block text-[11px] text-slate-300/85 px-1.5">
-                WASD / Oklar: Dümen · Space/Q/E: Borda · F: Ağır · R: Havan · M: Harita
+                WASD/Oklar: Dümen · Space/Q/E: Borda · F: Ağır · C: Zincir · R: Havan · B: Siper · V: Yetenek · M: Harita
               </div>
             </div>
           </div>
 
-          {/* Bottom-Right: Compact Weapon Arsenal (Fits 360px portrait cleanly) */}
-          <div className="pointer-events-auto flex items-end gap-1.5 sm:gap-3">
-            <WeaponButton
-              label="Havan"
-              shortcut="R"
-              cooldown={hud.mortarCd}
-              maxCooldown={hud.mortarMaxCd}
-              accentClass="border-orange-500/60 bg-orange-950/88 text-orange-100"
-              fillClass="bg-orange-500/30"
-              Icon={Flame}
-              onClick={() => onFireMortar()}
-            />
+          {/* Bottom-Right: Signature Ship Ability + AC Pirates Weapon & Brace Arsenal */}
+          <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2">
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onUnlockAudio();
+                onActivateAbility();
+              }}
+              title={hud.shipAbilitySummary}
+              className={`relative overflow-hidden flex min-h-[36px] sm:min-h-[42px] items-center gap-2 rounded-xl border px-3 py-1 text-[11px] sm:text-xs font-bold shadow-xl transition-transform active:scale-95 ${
+                hud.shipAbilityActive
+                  ? 'border-amber-300 bg-amber-500/35 text-amber-100'
+                  : hud.shipAbilityCd <= 0.05
+                  ? 'border-amber-400/80 bg-[#1a1409]/92 text-amber-200 hover:bg-[#261d0d]'
+                  : 'border-slate-700 bg-[#08131f]/88 text-slate-400'
+              }`}
+            >
+              {!hud.shipAbilityActive && hud.shipAbilityCd > 0.05 && (
+                <div
+                  className="absolute inset-y-0 left-0 bg-amber-500/20 transition-all duration-100"
+                  style={{
+                    width: `${Math.max(
+                      0,
+                      Math.min(100, (1 - hud.shipAbilityCd / Math.max(0.1, hud.shipAbilityMaxCd)) * 100)
+                    )}%`,
+                  }}
+                />
+              )}
+              <Zap
+                className={`relative z-10 h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 ${
+                  hud.shipAbilityActive || hud.shipAbilityCd <= 0.05
+                    ? 'text-amber-300'
+                    : 'text-slate-500'
+                }`}
+              />
+              <span className="relative z-10 max-w-[145px] sm:max-w-none truncate">
+                {hud.shipAbilityName}
+              </span>
+              <span className="relative z-10 font-mono-num text-[10px] sm:text-xs">
+                {hud.shipAbilityActive
+                  ? `${hud.shipAbilityTimeLeft.toFixed(1)}s`
+                  : hud.shipAbilityCd <= 0.05
+                  ? 'HAZIR (V)'
+                  : `${hud.shipAbilityCd.toFixed(1)}s`}
+              </span>
+            </button>
 
-            <WeaponButton
-              label="Ağır"
-              shortcut="F"
-              cooldown={hud.heavyCd}
-              maxCooldown={hud.heavyMaxCd}
-              accentClass="border-rose-500/60 bg-rose-950/88 text-rose-100"
-              fillClass="bg-rose-500/30"
-              Icon={Crosshair}
-              onClick={() => onFireHeavy()}
-            />
+            <div className="flex items-end gap-1 sm:gap-2.5">
+              <WeaponButton
+                label={hud.braceActive ? 'SİPER!' : 'Siper'}
+                shortcut="B"
+                cooldown={hud.braceActive ? 0 : hud.braceCd}
+                maxCooldown={hud.braceMaxCd}
+                accentClass={
+                  hud.braceActive
+                    ? 'border-sky-300 bg-sky-500/40 text-white'
+                    : hud.incomingAttack
+                    ? 'border-rose-400 bg-rose-900/90 text-rose-100 animate-pulse'
+                    : 'border-sky-500/60 bg-sky-950/88 text-sky-100'
+                }
+                fillClass="bg-sky-500/30"
+                Icon={Shield}
+                compact
+                onClick={() => onActivateBrace()}
+              />
 
-            <WeaponButton
-              label="Borda"
-              shortcut="Space"
-              cooldown={hud.broadsideCd}
-              maxCooldown={hud.broadsideMaxCd}
-              accentClass="border-amber-400/80 bg-[#1a1409]/92 text-amber-100"
-              fillClass="bg-amber-400/25"
-              Icon={Anchor}
-              large
-              onClick={() => onFireBroadside('auto')}
-            />
+              <WeaponButton
+                label="Zincir"
+                shortcut="C"
+                cooldown={hud.chainCd}
+                maxCooldown={hud.chainMaxCd}
+                accentClass="border-cyan-400/65 bg-cyan-950/88 text-cyan-100"
+                fillClass="bg-cyan-500/30"
+                Icon={Link2}
+                compact
+                onClick={() => onFireChain()}
+              />
+
+              <WeaponButton
+                label="Havan"
+                shortcut="R"
+                cooldown={hud.mortarCd}
+                maxCooldown={hud.mortarMaxCd}
+                accentClass="border-orange-500/60 bg-orange-950/88 text-orange-100"
+                fillClass="bg-orange-500/30"
+                Icon={Flame}
+                compact
+                onClick={() => onFireMortar()}
+              />
+
+              <WeaponButton
+                label="Ağır"
+                shortcut="F"
+                cooldown={hud.heavyCd}
+                maxCooldown={hud.heavyMaxCd}
+                accentClass="border-rose-500/60 bg-rose-950/88 text-rose-100"
+                fillClass="bg-rose-500/30"
+                Icon={Crosshair}
+                compact
+                onClick={() => onFireHeavy()}
+              />
+
+              <WeaponButton
+                label={hud.lockedTargetWeakPoint > 0 ? 'KRİTİK!' : 'Borda'}
+                shortcut="Space"
+                cooldown={hud.broadsideCd}
+                maxCooldown={hud.broadsideMaxCd}
+                accentClass={
+                  hud.lockedTargetWeakPoint > 0
+                    ? 'border-yellow-300 bg-yellow-600/85 text-slate-950'
+                    : 'border-amber-400/80 bg-[#1a1409]/92 text-amber-100'
+                }
+                fillClass="bg-amber-400/25"
+                Icon={Anchor}
+                large
+                onClick={() => onFireBroadside('auto')}
+              />
+            </div>
           </div>
         </footer>
       )}
@@ -1094,6 +1274,7 @@ interface WeaponButtonProps {
   fillClass: string;
   Icon: React.FC<{ className?: string }>;
   large?: boolean;
+  compact?: boolean;
   onClick: () => void;
 }
 
@@ -1106,6 +1287,7 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
   fillClass,
   Icon,
   large,
+  compact,
   onClick,
 }) => {
   const ready = cooldown <= 0.05;
@@ -1118,7 +1300,11 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
         onClick();
       }}
       className={`relative overflow-hidden flex flex-col items-center justify-center rounded-2xl border shadow-xl transition-transform active:scale-95 ${
-        large ? 'h-16 w-16 sm:h-20 sm:w-24' : 'h-14 w-14 sm:h-16 sm:w-20'
+        large
+          ? 'h-14 w-13 sm:h-20 sm:w-24'
+          : compact
+          ? 'h-12 w-10 sm:h-16 sm:w-16'
+          : 'h-14 w-14 sm:h-16 sm:w-20'
       } ${ready ? accentClass : 'border-slate-700 bg-[#08131f]/85 text-slate-400'}`}
     >
       {!ready && (
@@ -1127,8 +1313,8 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
           style={{ height: `${pct}%` }}
         />
       )}
-      <Icon className="relative z-10 h-5 w-5 sm:h-6 sm:w-6" />
-      <span className="relative z-10 mt-0.5 text-[10px] sm:text-xs font-bold whitespace-nowrap">
+      <Icon className="relative z-10 h-4 w-4 sm:h-6 sm:w-6" />
+      <span className="relative z-10 mt-0.5 text-[9px] sm:text-xs font-bold whitespace-nowrap">
         {ready ? label : `${cooldown.toFixed(1)}s`}
       </span>
       <span className="hidden sm:block relative z-10 text-[9px] text-slate-400 font-mono-num">

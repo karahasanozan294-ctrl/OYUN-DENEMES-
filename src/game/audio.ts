@@ -680,6 +680,122 @@ export class NavalAudioEngine {
     noise.start(t, 0, 3.0);
   }
 
+  public playChainShotFire(distanceAtten = 1): void {
+    if (
+      !this.enabled ||
+      !this.ctx ||
+      !this.cannonBus ||
+      !this.dryBus ||
+      !this.reverbBus ||
+      !this.whiteNoiseBuffer
+    ) {
+      return;
+    }
+    const vol = Math.min(1, Math.max(0.16, distanceAtten));
+    const t = this.ctx.currentTime;
+
+    // Punchy twin-cannon crack
+    const snap = this.ctx.createBufferSource();
+    snap.buffer = this.whiteNoiseBuffer;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1450, t);
+    bp.Q.value = 1.0;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.62 * vol, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    snap.connect(bp);
+    bp.connect(g);
+    g.connect(this.cannonBus);
+    g.connect(this.reverbBus);
+    snap.start(t, 0.1, 0.16);
+
+    // Spinning iron chain rattle-whirl through the air
+    for (let i = 0; i < 4; i++) {
+      const wt = t + i * 0.095;
+      const osc = this.ctx.createOscillator();
+      const og = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(640 + i * 65, wt);
+      osc.frequency.exponentialRampToValueAtTime(290, wt + 0.085);
+      og.gain.setValueAtTime(0.19 * vol, wt);
+      og.gain.exponentialRampToValueAtTime(0.001, wt + 0.09);
+      osc.connect(og);
+      this.connectPanned(og, (i % 2 === 0 ? -0.3 : 0.3), this.dryBus);
+      osc.start(wt);
+      osc.stop(wt + 0.1);
+    }
+  }
+
+  public playBraceDeflect(perfect = false): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
+    const t = this.ctx.currentTime;
+    const freqs = perfect ? [523.25, 783.99, 1046.5] : [293.66, 392.0];
+    freqs.forEach((f, idx) => {
+      if (!this.ctx || !this.dryBus || !this.reverbBus) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = perfect ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(f, t + idx * 0.03);
+      g.gain.setValueAtTime((perfect ? 0.22 : 0.16), t + idx * 0.03);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.03 + (perfect ? 0.38 : 0.22));
+      osc.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbBus);
+      osc.start(t + idx * 0.03);
+      osc.stop(t + idx * 0.03 + 0.42);
+    });
+  }
+
+  public playCriticalHit(): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
+    const t = this.ctx.currentTime;
+    [659.25, 987.77].forEach((f, idx) => {
+      if (!this.ctx || !this.dryBus || !this.reverbBus) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f, t + idx * 0.045);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, t + idx * 0.045 + 0.28);
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 2400;
+      g.gain.setValueAtTime(0.18, t + idx * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.3);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbBus);
+      osc.start(t + idx * 0.045);
+      osc.stop(t + idx * 0.045 + 0.32);
+    });
+  }
+
+  public playAbilityActivate(): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
+    const t = this.ctx.currentTime;
+    // Commanding brass horn + harmonic fifth chord
+    [220, 329.63, 440, 659.25].forEach((freq, idx) => {
+      if (!this.ctx || !this.dryBus || !this.reverbBus) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx < 2 ? 'sawtooth' : 'triangle';
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(1600, t);
+      osc.frequency.setValueAtTime(freq, t + idx * 0.045);
+      g.gain.setValueAtTime(0.001, t + idx * 0.045);
+      g.gain.linearRampToValueAtTime(idx < 2 ? 0.14 : 0.12, t + idx * 0.045 + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.65);
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbBus);
+      osc.start(t + idx * 0.045);
+      osc.stop(t + idx * 0.045 + 0.7);
+    });
+  }
+
   public playGoldChime(): void {
     if (!this.enabled || !this.ctx || !this.dryBus) return;
     const t = this.ctx.currentTime;

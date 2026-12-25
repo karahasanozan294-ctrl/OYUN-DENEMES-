@@ -6,6 +6,14 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { NavalAudioEngine } from './audio';
+import {
+  ComputedCrewBonuses,
+  CrewAssignment,
+  ShipAbilitySpec,
+  computeCrewBonuses,
+  getCaptainById,
+  getShipAbility,
+} from './crewData';
 import { OceanSystem, sampleGerstnerWave } from './ocean';
 import { RegionConfig, WorldRegionId, getRegionById } from './regions';
 import { BuiltShipModel, buildCompositeShip } from './shipBuilder';
@@ -23,7 +31,8 @@ import {
   getShipById,
 } from './shipsData';
 import { SkyWeatherSystem } from './skyWeather';
-import { ProceduralTextureSet, createProceduralTextureSet } from './textures';
+import { ProceduralTextureSet, createProceduralTextureSet, disposeProceduralTextureSet } from './textures';
+import { WindVisualSystem } from './windSystem';
 import { IslandBiome, IslandCollider, LootDrop, WorldEnvironment, buildOpenWorldArchipelago, computeArcticFactor, createLootCrateMesh } from './worldBuilder';
 
 export interface HudShipBlip {
@@ -44,6 +53,13 @@ export interface HudIslandBlip {
   hasCity?: boolean;
 }
 
+export interface IncomingAttackHud {
+  attackerName: string;
+  kind: 'broadside' | 'mortar' | 'ram';
+  timeLeft: number;
+  totalTime: number;
+}
+
 export interface GameHudSnapshot {
   hp: number;
   maxHp: number;
@@ -58,10 +74,29 @@ export interface GameHudSnapshot {
   heavyMaxCd: number;
   mortarCd: number;
   mortarMaxCd: number;
+  chainCd: number;
+  chainMaxCd: number;
+  braceCd: number;
+  braceMaxCd: number;
+  braceActive: boolean;
+  braceTimeLeft: number;
+  shipAbilityName: string;
+  shipAbilitySummary: string;
+  shipAbilityCd: number;
+  shipAbilityMaxCd: number;
+  shipAbilityActive: boolean;
+  shipAbilityTimeLeft: number;
+  activeCaptainName: string;
+  synergyNote: string | null;
   lockedTargetName: string | null;
+  lockedTargetClass: string;
+  lockedTargetIsBoss: boolean;
   lockedTargetHp: number;
   lockedTargetMaxHp: number;
   lockedTargetDist: number;
+  lockedTargetWeakPoint: number;
+  lockedTargetSlowed: number;
+  incomingAttack: IncomingAttackHud | null;
   timeOfDay: number;
   weather: WeatherType;
   enemies: HudShipBlip[];
@@ -71,6 +106,15 @@ export interface GameHudSnapshot {
   inIceZone: boolean;
   regionId: WorldRegionId;
   rudderSteer: number;
+}
+
+interface ChargingAttack {
+  kind: 'broadside' | 'mortar' | 'ram';
+  timer: number;
+  totalTime: number;
+  targetX?: number;
+  targetZ?: number;
+  side?: 'port' | 'starboard';
 }
 
 interface ActiveShip {
@@ -87,6 +131,10 @@ interface ActiveShip {
   broadsideTimer: number;
   heavyTimer: number;
   mortarTimer: number;
+  chainTimer: number;
+  weakPointTimer: number;
+  slowTimer: number;
+  chargingAttack: ChargingAttack | null;
   isPlayer: boolean;
   isBoss: boolean;
   aiStateTimer: number;
@@ -98,7 +146,7 @@ interface ActiveShip {
 
 interface Projectile {
   mesh: THREE.Mesh;
-  kind: 'broadside' | 'heavy' | 'mortar';
+  kind: 'broadside' | 'heavy' | 'mortar' | 'chain';
   fromPlayer: boolean;
   damage: number;
   pos: THREE.Vector3;
@@ -163,6 +211,7 @@ export class NavalEngine {
   private textures!: ProceduralTextureSet;
   private ocean!: OceanSystem;
   private skyWeather!: SkyWeatherSystem;
+  private windSystem!: WindVisualSystem;
   private world!: WorldEnvironment;
 
   private playerShip!: ActiveShip;
@@ -173,6 +222,31 @@ export class NavalEngine {
 
   private mortarRing!: THREE.Mesh;
   private aimLine!: THREE.Line;
+  private broadsideFanMesh!: THREE.Mesh;
+  private weakPointMesh!: THREE.Mesh;
+  private enemyDangerRingMesh!: THREE.Mesh;
+  private enemyMortarWarnMesh!: THREE.Mesh;
+  private braceShieldMesh!: THREE.Mesh;
+  private abilityAuraMesh!: THREE.Mesh;
+
+  private playerBraceTimer = 0;
+  private playerBraceCd = 0;
+  private playerBraceMaxCd = 4.6;
+  private playerBraceStartedAt = -99;
+
+  private currentUpgrades: UpgradeLevels;
+  private captainId = 'captain_alonzo';
+  private assignedCrew: CrewAssignment = {
+    gunner: null,
+    helmsman: null,
+    quartermaster: null,
+    carpenter: null,
+  };
+  private crewBonuses: ComputedCrewBonuses;
+  private currentShipAbility: ShipAbilitySpec;
+  private abilityActiveTimer = 0;
+  private abilityCd = 0;
+  private regenAccum = 0;
 
   private keys = new Set<string>();
   private touchSteer = 0;
@@ -206,6 +280,7 @@ export class NavalEngine {
   private ballGeo = new THREE.SphereGeometry(0.32, 8, 8);
   private heavyBallGeo = new THREE.SphereGeometry(0.48, 8, 8);
   private mortarShellGeo = new THREE.SphereGeometry(0.55, 10, 10);
+  private chainGeo = new THREE.CylinderGeometry(0.16, 0.16, 2.3, 8);
   private ballMat = new THREE.MeshStandardMaterial({ color: 0x1e2024, metalness: 0.85, roughness: 0.3 });
   private heavyMat = new THREE.MeshStandardMaterial({
     color: 0xff6b24,
@@ -219,6 +294,13 @@ export class NavalEngine {
     emissive: 0xe64900,
     emissiveIntensity: 1.8,
     roughness: 0.4,
+  });
+  private chainMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 2.0,
+    metalness: 0.8,
+    roughness: 0.2,
   });
 
   private boundOnResize: () => void;
@@ -237,11 +319,19 @@ export class NavalEngine {
       autoTimeCycle: boolean;
       weather: WeatherType;
       soundEnabled: boolean;
+      captainId?: string;
+      assignedCrew?: CrewAssignment;
     },
     callbacks: EngineCallbacks
   ) {
     this.container = container;
     this.callbacks = callbacks;
+    this.currentUpgrades = { ...initialUpgrades };
+    if (initialSettings.captainId) this.captainId = initialSettings.captainId;
+    if (initialSettings.assignedCrew) this.assignedCrew = { ...initialSettings.assignedCrew };
+    this.crewBonuses = computeCrewBonuses(initialShipId, this.captainId, this.assignedCrew);
+    this.currentShipAbility = getShipAbility(initialShipId);
+
     this.quality = initialSettings.quality;
     this.graphics = initialSettings.graphics ? { ...initialSettings.graphics } : { ...DEFAULT_GRAPHICS };
     this.currentRegion = getRegionById(initialSettings.regionId);
@@ -287,7 +377,7 @@ export class NavalEngine {
     this.renderer.setSize(w, h);
     this.applyQualityPixelRatio();
     this.renderer.shadowMap.enabled = !this.isLowSpec;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const canvas = this.renderer.domElement;
     canvas.style.display = 'block';
@@ -371,6 +461,12 @@ export class NavalEngine {
 
           // Contrast pivot around perceptual mid-grey
           col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+
+          // Subtle Unity ACES warm highlight / cool deep-shadow split toning
+          float lumaTon = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          vec3 shadowTint = vec3(0.95, 0.98, 1.04);
+          vec3 hiTint = vec3(1.03, 1.00, 0.96);
+          col = clamp(col * mix(shadowTint, hiTint, smoothstep(0.18, 0.85, lumaTon)), 0.0, 1.0);
 
           // Vibrance (boosts muted tones slightly more than already-saturated colors)
           float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -463,6 +559,7 @@ export class NavalEngine {
     this.textures = createProceduralTextureSet(maxAniso);
 
     this.skyWeather = new SkyWeatherSystem(this.scene, this.isLowSpec);
+    this.windSystem = new WindVisualSystem(this.scene, this.isLowSpec);
 
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     const initProfile = getQualityProfile(this.quality, isTouch);
@@ -508,12 +605,133 @@ export class NavalEngine {
     this.aimLine.renderOrder = 3;
     this.scene.add(this.aimLine);
 
+    // AC Pirates 3D Broadside Water Aim Fan
+    const fanGeo = new THREE.CircleGeometry(56, 20, -Math.PI * 0.14, Math.PI * 0.28);
+    fanGeo.rotateX(-Math.PI / 2);
+    const fanMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.11,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.broadsideFanMesh = new THREE.Mesh(fanGeo, fanMat);
+    this.broadsideFanMesh.renderOrder = 2;
+    this.scene.add(this.broadsideFanMesh);
+
+    // Golden Weak-Point Halo over exposed enemy hull
+    const wpGeo = new THREE.TorusGeometry(4.6, 0.28, 8, 28);
+    wpGeo.rotateX(Math.PI / 2);
+    const wpMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+    });
+    this.weakPointMesh = new THREE.Mesh(wpGeo, wpMat);
+    this.weakPointMesh.visible = false;
+    this.weakPointMesh.renderOrder = 4;
+    this.scene.add(this.weakPointMesh);
+
+    // Crimson Danger Telegraph Ring on enemy ship charging an attack
+    const dangerGeo = new THREE.RingGeometry(6.8, 8.6, 28);
+    dangerGeo.rotateX(-Math.PI / 2);
+    const dangerMat = new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.enemyDangerRingMesh = new THREE.Mesh(dangerGeo, dangerMat);
+    this.enemyDangerRingMesh.visible = false;
+    this.enemyDangerRingMesh.renderOrder = 3;
+    this.scene.add(this.enemyDangerRingMesh);
+
+    // Incoming Enemy Mortar Landing Danger Ring on water
+    const warnGeo = new THREE.RingGeometry(8.5, 11.2, 28);
+    warnGeo.rotateX(-Math.PI / 2);
+    const warnMat = new THREE.MeshBasicMaterial({
+      color: 0xef4444,
+      transparent: true,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.enemyMortarWarnMesh = new THREE.Mesh(warnGeo, warnMat);
+    this.enemyMortarWarnMesh.visible = false;
+    this.enemyMortarWarnMesh.renderOrder = 3;
+    this.scene.add(this.enemyMortarWarnMesh);
+
+    // Player Brace Defensive Shield Halo
+    const braceGeo = new THREE.TorusGeometry(9.8, 0.32, 8, 32);
+    braceGeo.rotateX(Math.PI / 2);
+    const braceMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.braceShieldMesh = new THREE.Mesh(braceGeo, braceMat);
+    this.braceShieldMesh.visible = false;
+    this.braceShieldMesh.renderOrder = 4;
+    this.scene.add(this.braceShieldMesh);
+
+    // Ship Signature Ability Golden/Emerald Aura Ring
+    const abilityGeo = new THREE.RingGeometry(10.5, 12.6, 36);
+    abilityGeo.rotateX(-Math.PI / 2);
+    const abilityMat = new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.abilityAuraMesh = new THREE.Mesh(abilityGeo, abilityMat);
+    this.abilityAuraMesh.visible = false;
+    this.abilityAuraMesh.renderOrder = 4;
+    this.scene.add(this.abilityAuraMesh);
+
     this.spawnPlayerShip(shipId, upgrades, true);
     this.ensureEnemyFleet();
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
     }
+  }
+
+  private computeEffectivePlayerStats(spec: ShipSpec, upgrades: UpgradeLevels): ComputedShipStats {
+    const base = computeShipStats(spec, upgrades);
+    const b = this.crewBonuses;
+    return {
+      maxHp: Math.round(base.maxHp * b.hpMult),
+      maxSpeed: Number((base.maxSpeed * b.speedMult).toFixed(1)),
+      turnSpeed: Number((base.turnSpeed * b.turnMult).toFixed(2)),
+      broadsideDmg: Math.round(base.broadsideDmg * b.broadsideMult),
+      heavyDmg: Math.round(base.heavyDmg * b.heavyMult),
+      mortarDmg: Math.round(base.mortarDmg * b.mortarMult),
+      chainDmg: Math.round(base.chainDmg * b.chainMult),
+      broadsideReload: Math.max(0.85, Number((base.broadsideReload * b.reloadMult).toFixed(2))),
+      heavyReload: Math.max(1.9, Number((base.heavyReload * b.reloadMult).toFixed(2))),
+      mortarReload: Math.max(2.6, Number((base.mortarReload * b.reloadMult).toFixed(2))),
+      chainReload: Math.max(2.2, Number((base.chainReload * b.reloadMult).toFixed(2))),
+    };
+  }
+
+  public setCrewLoadout(captainId: string, assignedCrew: CrewAssignment): void {
+    this.captainId = captainId;
+    this.assignedCrew = { ...assignedCrew };
+    if (!this.playerShip) return;
+    this.crewBonuses = computeCrewBonuses(this.playerShip.spec.id, this.captainId, this.assignedCrew);
+    const prevRatio = this.playerShip.hp / Math.max(1, this.playerShip.maxHp);
+    const nextStats = this.computeEffectivePlayerStats(this.playerShip.spec, this.currentUpgrades);
+    this.playerShip.stats = nextStats;
+    this.playerShip.maxHp = nextStats.maxHp;
+    this.playerShip.hp = this.playerShip.sinking ? 0 : Math.max(1, Math.round(nextStats.maxHp * prevRatio));
+    if (this.crewBonuses.synergyNote) {
+      this.showBanner(this.crewBonuses.synergyNote);
+    }
+    this.emitHudSnapshot();
   }
 
   public spawnPlayerShip(shipId: string, upgrades: UpgradeLevels, resetPos = false): void {
@@ -525,8 +743,14 @@ export class NavalEngine {
       this.disposeShipModel(this.playerShip);
     }
 
+    this.currentUpgrades = { ...upgrades };
+    this.crewBonuses = computeCrewBonuses(shipId, this.captainId, this.assignedCrew);
+    this.currentShipAbility = getShipAbility(shipId);
+    this.abilityActiveTimer = 0;
+    this.abilityCd = 0;
+
     const spec = getShipById(shipId);
-    const stats = computeShipStats(spec, upgrades);
+    const stats = this.computeEffectivePlayerStats(spec, upgrades);
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const model = buildCompositeShip(spec, this.textures, maxAniso, {
       isPlayer: true,
@@ -549,6 +773,10 @@ export class NavalEngine {
       broadsideTimer: 0,
       heavyTimer: 0,
       mortarTimer: 0,
+      chainTimer: 0,
+      weakPointTimer: 0,
+      slowTimer: 0,
+      chargingAttack: null,
       isPlayer: true,
       isBoss: false,
       aiStateTimer: 0,
@@ -583,7 +811,7 @@ export class NavalEngine {
     const desiredCount = this.isLowSpec ? 5 : 7;
     while (this.enemies.length < desiredCount) {
       const hasBoss = this.enemies.some((e) => e.isBoss);
-      const spawnBoss = !hasBoss && Math.random() < 0.25;
+      const spawnBoss = !hasBoss && Math.random() < 0.45;
 
       let spec: ShipSpec;
       if (spawnBoss) {
@@ -628,9 +856,13 @@ export class NavalEngine {
         speed: stats.maxSpeed * 0.55,
         hp: enemyHp,
         maxHp: enemyHp,
-        broadsideTimer: 1.5 + Math.random() * 2,
-        heavyTimer: 3 + Math.random() * 3,
-        mortarTimer: 5 + Math.random() * 4,
+        broadsideTimer: 2.0 + Math.random() * 2.5,
+        heavyTimer: 4 + Math.random() * 3,
+        mortarTimer: 6 + Math.random() * 4,
+        chainTimer: 0,
+        weakPointTimer: 0,
+        slowTimer: 0,
+        chargingAttack: null,
         isPlayer: false,
         isBoss: spawnBoss,
         aiStateTimer: 2 + Math.random() * 4,
@@ -852,8 +1084,11 @@ export class NavalEngine {
       aimDir = { x: camLook.x, z: camLook.z };
     }
 
+    const reloadScale = this.abilityActiveTimer > 0
+      ? Math.max(0.4, 1 - this.currentShipAbility.reloadHastePct / 100)
+      : 1;
     this.launchBroadsideVolley(ship, chosenSide, aimDir);
-    ship.broadsideTimer = ship.stats.broadsideReload;
+    ship.broadsideTimer = ship.stats.broadsideReload * reloadScale;
     this.camShake = Math.max(this.camShake, 0.45);
   }
 
@@ -876,8 +1111,12 @@ export class NavalEngine {
     const activeMuzzles = targetBehind && ship.model.sternMuzzles.length > 0
       ? ship.model.sternMuzzles
       : ship.model.bowMuzzles;
+    const dmgScale = this.abilityActiveTimer > 0 ? 1 + this.currentShipAbility.damageBoostPct / 100 : 1;
+    const reloadScale = this.abilityActiveTimer > 0
+      ? Math.max(0.4, 1 - this.currentShipAbility.reloadHastePct / 100)
+      : 1;
     const heavyPerBallDmg = Math.round(
-      ship.stats.heavyDmg * (2 / Math.max(2, activeMuzzles.length))
+      ship.stats.heavyDmg * dmgScale * (2 / Math.max(2, activeMuzzles.length))
     );
 
     activeMuzzles.forEach((localPos, idx) => {
@@ -902,7 +1141,7 @@ export class NavalEngine {
     });
 
     this.audio.playHeavyCannonFire(1.0);
-    ship.heavyTimer = ship.stats.heavyReload;
+    ship.heavyTimer = ship.stats.heavyReload * reloadScale;
     this.camShake = Math.max(this.camShake, 0.78);
   }
 
@@ -917,7 +1156,11 @@ export class NavalEngine {
     const mortars = ship.model.mortarMuzzles.length > 0 ? ship.model.mortarMuzzles : [ship.model.mortarMuzzle];
     const flightTime = 1.65;
     const gravity = 28;
-    const perMortarDmg = Math.round(ship.stats.mortarDmg / mortars.length);
+    const dmgScale = this.abilityActiveTimer > 0 ? 1 + this.currentShipAbility.damageBoostPct / 100 : 1;
+    const reloadScale = this.abilityActiveTimer > 0
+      ? Math.max(0.4, 1 - this.currentShipAbility.reloadHastePct / 100)
+      : 1;
+    const perMortarDmg = Math.round((ship.stats.mortarDmg * dmgScale) / mortars.length);
 
     mortars.forEach((localOrigin, idx) => {
       const origin = localOrigin.clone().applyMatrix4(ship.model.root.matrixWorld);
@@ -941,8 +1184,121 @@ export class NavalEngine {
     });
 
     this.audio.playMortarFire(flightTime, 1.0, mortars.length);
-    ship.mortarTimer = ship.stats.mortarReload;
+    ship.mortarTimer = ship.stats.mortarReload * reloadScale;
     this.camShake = Math.max(this.camShake, 0.72);
+  }
+
+  public fireChainShot(): void {
+    if (!this.playerShip || this.playerShip.sinking || this.playerShip.chainTimer > 0) return;
+    this.audio.unlock();
+
+    const ship = this.playerShip;
+    const camLook = this.getCameraLookDirXZ();
+    const elevationY = THREE.MathUtils.clamp(4.0 + camLook.pitch * 8.0, 2.0, 7.6);
+    ship.model.root.updateMatrixWorld();
+
+    const muzzles = ship.model.bowMuzzles.length > 0
+      ? ship.model.bowMuzzles.slice(0, 2)
+      : [new THREE.Vector3(-0.8, 2.5, -ship.spec.hullLength * 0.35), new THREE.Vector3(0.8, 2.5, -ship.spec.hullLength * 0.35)];
+    const dmgScale = this.abilityActiveTimer > 0 ? 1 + this.currentShipAbility.damageBoostPct / 100 : 1;
+    const reloadScale = this.abilityActiveTimer > 0
+      ? Math.max(0.4, 1 - this.currentShipAbility.reloadHastePct / 100)
+      : 1;
+    const perChainDmg = Math.round(ship.stats.chainDmg * dmgScale * 0.6);
+
+    muzzles.forEach((localPos, idx) => {
+      const worldPos = localPos.clone().applyMatrix4(ship.model.root.matrixWorld);
+      const spread = (idx === 0 ? -0.025 : 0.025);
+      const cosS = Math.cos(spread);
+      const sinS = Math.sin(spread);
+      const dirX = camLook.x * cosS - camLook.z * sinS;
+      const dirZ = camLook.x * sinS + camLook.z * cosS;
+
+      this.spawnProjectile({
+        kind: 'chain',
+        fromPlayer: true,
+        damage: perChainDmg,
+        origin: worldPos,
+        vel: new THREE.Vector3(dirX * 88, elevationY, dirZ * 88),
+        gravity: 7.4,
+        aoeRadius: 3.2,
+      });
+      this.spawnMuzzleFlash(worldPos, 1.5);
+    });
+
+    this.audio.playChainShotFire(1.0);
+    ship.chainTimer = ship.stats.chainReload * reloadScale;
+    this.camShake = Math.max(this.camShake, 0.35);
+  }
+
+  public activateBrace(): void {
+    if (!this.playerShip || this.playerShip.sinking || this.playerBraceCd > 0 || this.playerBraceTimer > 0) return;
+    this.audio.unlock();
+    this.playerBraceTimer = 1.5;
+    this.playerBraceCd = this.playerBraceMaxCd;
+    this.playerBraceStartedAt = this.clock.elapsedTime;
+    this.audio.playWoodImpact(false, 0.45);
+  }
+
+  public activateShipAbility(): void {
+    if (!this.playerShip || this.playerShip.sinking || this.abilityCd > 0 || this.abilityActiveTimer > 0) return;
+    this.audio.unlock();
+
+    const ship = this.playerShip;
+    const ability = this.currentShipAbility;
+    this.abilityActiveTimer = ability.duration;
+    this.abilityCd = Number((ability.cooldown * this.crewBonuses.skillCdMult).toFixed(2));
+    this.audio.playAbilityActivate();
+
+    if (ability.instantHealPct > 0) {
+      const healAmt = Math.round(ship.maxHp * (ability.instantHealPct / 100));
+      ship.hp = Math.min(ship.maxHp, ship.hp + healAmt);
+    }
+    if (ability.resetWeaponCooldowns) {
+      ship.broadsideTimer = 0;
+      ship.heavyTimer = 0;
+      ship.mortarTimer = 0;
+      ship.chainTimer = 0;
+    }
+    if (ability.revealWeakPoints) {
+      this.enemies.forEach((e) => {
+        if (!e.sinking && Math.hypot(e.x - ship.x, e.z - ship.z) <= 190) {
+          e.weakPointTimer = Math.max(e.weakPointTimer, 5.5);
+        }
+      });
+    }
+    if (ability.mortarStormCount > 0) {
+      ship.model.root.updateMatrixWorld();
+      const origin = ship.model.mortarMuzzle.clone().applyMatrix4(ship.model.root.matrixWorld);
+      const nearby = this.enemies
+        .filter((e) => !e.sinking && Math.hypot(e.x - ship.x, e.z - ship.z) <= 195)
+        .sort((a, b) => Math.hypot(a.x - ship.x, a.z - ship.z) - Math.hypot(b.x - ship.x, b.z - ship.z));
+      const fallbackTarget = this.computeMortarTargetPosition();
+      const flightTime = 1.45;
+      const gravity = 28;
+      for (let m = 0; m < ability.mortarStormCount; m++) {
+        const target = nearby.length > 0 ? nearby[m % nearby.length] : null;
+        const tx = target ? target.x + (Math.random() - 0.5) * 6 : fallbackTarget.x + (m - 1) * 9;
+        const tz = target ? target.z + (Math.random() - 0.5) * 6 : fallbackTarget.z + (Math.random() - 0.5) * 8;
+        this.spawnProjectile({
+          kind: 'mortar',
+          fromPlayer: true,
+          damage: Math.round(ship.stats.mortarDmg * 0.8),
+          origin: origin.clone(),
+          vel: new THREE.Vector3(
+            (tx - origin.x) / flightTime,
+            (0.3 - origin.y + 0.5 * gravity * flightTime * flightTime) / flightTime,
+            (tz - origin.z) / flightTime
+          ),
+          gravity,
+          aoeRadius: 15,
+        });
+      }
+      this.audio.playMortarFire(flightTime, 1.0, Math.min(2, ability.mortarStormCount));
+    }
+
+    this.camShake = Math.max(this.camShake, 0.55);
+    this.showBanner(`${ability.name} Etkin!`);
   }
 
   private computeMortarTargetPosition(): THREE.Vector3 {
@@ -966,9 +1322,17 @@ export class NavalEngine {
       ? 0
       : Math.hypot(ship.x - this.playerShip.x, ship.z - this.playerShip.z);
     const atten = ship.isPlayer ? 1 : Math.max(0.15, 1 - distToPlayer / 240);
+    const dmgScale =
+      ship.isPlayer && this.abilityActiveTimer > 0
+        ? 1 + this.currentShipAbility.damageBoostPct / 100
+        : 1;
     const perBallDmg = Math.max(
       14,
-      Math.round(ship.stats.broadsideDmg * (ship.spec.cannonPairsPerSide / Math.max(1, muzzles.length)))
+      Math.round(
+        ship.stats.broadsideDmg *
+          dmgScale *
+          (ship.spec.cannonPairsPerSide / Math.max(1, muzzles.length))
+      )
     );
 
     muzzles.forEach((localMuzzle) => {
@@ -1020,7 +1384,7 @@ export class NavalEngine {
   }
 
   private spawnProjectile(cfg: {
-    kind: 'broadside' | 'heavy' | 'mortar';
+    kind: 'broadside' | 'heavy' | 'mortar' | 'chain';
     fromPlayer: boolean;
     damage: number;
     origin: THREE.Vector3;
@@ -1033,14 +1397,21 @@ export class NavalEngine {
         ? this.mortarShellGeo
         : cfg.kind === 'heavy'
         ? this.heavyBallGeo
+        : cfg.kind === 'chain'
+        ? this.chainGeo
         : this.ballGeo;
     const mat =
       cfg.kind === 'mortar'
         ? this.mortarMat
         : cfg.kind === 'heavy'
         ? this.heavyMat
+        : cfg.kind === 'chain'
+        ? this.chainMat
         : this.ballMat;
     const mesh = new THREE.Mesh(geo, mat);
+    if (cfg.kind === 'chain') {
+      mesh.rotation.z = Math.PI * 0.5;
+    }
     mesh.position.copy(cfg.origin);
     this.scene.add(mesh);
 
@@ -1228,6 +1599,12 @@ export class NavalEngine {
       this.fireHeavyCannons();
     } else if (code === 'Digit3' || code === 'KeyR') {
       this.fireMortar();
+    } else if (code === 'Digit4' || code === 'KeyC') {
+      this.fireChainShot();
+    } else if (code === 'KeyB' || code === 'ShiftLeft') {
+      this.activateBrace();
+    } else if (code === 'Digit5' || code === 'KeyV') {
+      this.activateShipAbility();
     } else if (code === 'KeyW' || code === 'ArrowUp') {
       if (this.sailLevel < 2) this.sailLevel = Math.min(2, this.sailLevel + 1);
     } else if (code === 'KeyS' || code === 'ArrowDown') {
@@ -1298,6 +1675,7 @@ export class NavalEngine {
     if (this.world.update(this.playerShip.x, this.playerShip.z)) {
       this.ocean.setIslands(this.world.islands, this.playerShip.x, this.playerShip.z);
     }
+    this.world.updateWind(elapsed, atm.stormFactor);
 
     const playerFwdX = -Math.sin(this.playerShip.heading);
     const playerFwdZ = -Math.cos(this.playerShip.heading);
@@ -1330,6 +1708,23 @@ export class NavalEngine {
     this.updateCamera(dt);
 
     const speedRatio = this.playerShip.speed / Math.max(1, this.playerShip.stats.maxSpeed);
+    this.windSystem.update(
+      elapsed,
+      this.playerShip.x,
+      this.playerShip.model.root.position.y,
+      this.playerShip.z,
+      this.playerShip.heading,
+      THREE.MathUtils.clamp(speedRatio, 0, 1.4),
+      this.currentSteer,
+      this.playerShip.spec.hullWidth,
+      this.playerShip.spec.hullLength,
+      atm.stormFactor,
+      atm.nightFactor,
+      atm.coldFactor,
+      atm.sunDir.y,
+      this.abilityActiveTimer > 0
+    );
+
     this.audio.updateAmbience(speedRatio, this.weather, elapsed);
 
     if (this.composer && !this.isSoftwareGl) {
@@ -1377,12 +1772,27 @@ export class NavalEngine {
     ship.broadsideTimer = Math.max(0, ship.broadsideTimer - dt);
     ship.heavyTimer = Math.max(0, ship.heavyTimer - dt);
     ship.mortarTimer = Math.max(0, ship.mortarTimer - dt);
+    ship.chainTimer = Math.max(0, ship.chainTimer - dt);
+    this.playerBraceTimer = Math.max(0, this.playerBraceTimer - dt);
+    this.playerBraceCd = Math.max(0, this.playerBraceCd - dt);
+    this.abilityActiveTimer = Math.max(0, this.abilityActiveTimer - dt);
+    this.abilityCd = Math.max(0, this.abilityCd - dt);
 
     if (ship.sinking) {
       ship.sinkProgress += dt * 0.35;
       ship.model.root.position.y -= dt * 2.2;
       ship.model.root.rotation.z += dt * 0.25;
       return;
+    }
+
+    // Passive Carpenter hull regeneration
+    if (this.crewBonuses.passiveRegenPerSec > 0 && ship.hp < ship.maxHp) {
+      this.regenAccum += this.crewBonuses.passiveRegenPerSec * dt;
+      if (this.regenAccum >= 1) {
+        const healInt = Math.floor(this.regenAccum);
+        this.regenAccum -= healInt;
+        ship.hp = Math.min(ship.maxHp, ship.hp + healInt);
+      }
     }
 
     let steerInput = this.touchSteer;
@@ -1397,10 +1807,20 @@ export class NavalEngine {
       targetSpeedRatio = Math.max(0, this.touchThrottle);
     }
 
-    const targetSpeed = ship.stats.maxSpeed * targetSpeedRatio;
+    const abilitySpeedMult = this.abilityActiveTimer > 0
+      ? 1 + this.currentShipAbility.speedBoostPct / 100
+      : 1;
+    const abilityTurnMult = this.abilityActiveTimer > 0
+      ? 1 + this.currentShipAbility.speedBoostPct / 150
+      : 1;
+
+    const targetSpeed = ship.stats.maxSpeed * abilitySpeedMult * targetSpeedRatio;
     ship.speed = THREE.MathUtils.damp(ship.speed, targetSpeed, 1.8, dt);
 
-    const turnRate = ship.stats.turnSpeed * (0.45 + 0.55 * (ship.speed / ship.stats.maxSpeed));
+    const turnRate =
+      ship.stats.turnSpeed *
+      abilityTurnMult *
+      (0.45 + 0.55 * (ship.speed / Math.max(1, ship.stats.maxSpeed)));
     ship.heading -= steerInput * turnRate * dt;
 
     ship.x -= Math.sin(ship.heading) * ship.speed * dt;
@@ -1421,9 +1841,21 @@ export class NavalEngine {
         e.z += (dz / dist) * push;
         ship.x -= (dx / dist) * push;
         ship.z -= (dz / dist) * push;
-        if (ship.speed > 14) {
-          const ramDmg = (ship.spec.hasRam ? 110 : 45) * (ship.speed / ship.stats.maxSpeed);
-          this.damageShip(e, ramDmg, true);
+        if (ship.speed > 14 || e.chargingAttack?.kind === 'ram') {
+          const abilityRam = this.abilityActiveTimer > 0 ? this.currentShipAbility.ramMultiplier : 1;
+          const ramDmg =
+            (ship.spec.hasRam ? 115 : 48) *
+            this.crewBonuses.ramMult *
+            abilityRam *
+            (ship.speed / Math.max(1, ship.stats.maxSpeed));
+          if (ramDmg > 15) {
+            this.damageShip(e, ramDmg, true, 'heavy');
+          }
+          if (e.chargingAttack?.kind === 'ram') {
+            const bossRamDmg = e.isBoss ? 190 : 105;
+            this.damageShip(ship, bossRamDmg, true, 'heavy');
+            e.chargingAttack = null;
+          }
           this.audio.playWoodImpact(true, 1.0);
           ship.speed *= 0.45;
         }
@@ -1492,19 +1924,37 @@ export class NavalEngine {
         s.furledMesh.visible = isFurled;
         if (!isFurled) {
           s.mesh.scale.y = THREE.MathUtils.damp(s.mesh.scale.y, sailScaleY, 3.8, dt);
-          s.mesh.scale.z = 0.72 + 0.34 * speedRatio + Math.sin(elapsed * 2.2 + idx) * 0.03;
+          s.mesh.scale.z = 0.78 + 0.28 * speedRatio + Math.sin(elapsed * 2.2 + idx) * 0.02;
         }
       } else {
         // Triangular jibs, staysails & gaff spankers always stay pinned to exact 3D spar corners
         s.mesh.visible = !isFurled || !ship.isPlayer || this.sailLevel > 0;
-        s.mesh.scale.x = 0.9 + 0.18 * speedRatio + Math.sin(elapsed * 2.6 + idx) * 0.025;
+        s.mesh.scale.x = 0.94 + 0.12 * speedRatio + Math.sin(elapsed * 2.4 + idx) * 0.015;
       }
     });
 
-    const flagWave = Math.sin(elapsed * 7.5 + ship.id) * 0.24;
-    ship.model.flagMesh.rotation.y = Math.PI * 0.5 + flagWave;
+    // Update GPU cloth vertex wave, wind billow & backlit canvas translucency uniforms
+    const cu = ship.model.clothUniforms;
+    const atmState = this.skyWeather.state;
+    const abilityWindBoost = ship.isPlayer && this.abilityActiveTimer > 0 ? 0.28 : 0;
+    cu.uTime.value = elapsed + ship.id * 1.73;
+    cu.uWindStrength.value = THREE.MathUtils.clamp(
+      0.26 + speedRatio * 0.68 + atmState.stormFactor * 0.42 + abilityWindBoost,
+      0.22,
+      1.45
+    );
+    cu.uShipSpeedRatio.value = speedRatio;
+    cu.uSunDir.value.copy(atmState.sunDir);
+    cu.uSunIntensity.value = THREE.MathUtils.clamp(
+      (1.0 - nightFactor) * (1.0 - atmState.stormFactor * 0.65),
+      0.08,
+      1.15
+    );
+
+    const flagSway = Math.sin(elapsed * 5.2 + ship.id) * 0.085;
+    ship.model.flagMesh.rotation.y = Math.PI * 0.5 + flagSway;
     if (ship.model.sternFlagMesh) {
-      ship.model.sternFlagMesh.rotation.y = Math.PI * 0.5 + Math.sin(elapsed * 6.2 + ship.id + 1.1) * 0.20;
+      ship.model.sternFlagMesh.rotation.y = Math.PI * 0.5 + Math.sin(elapsed * 4.5 + ship.id + 1.1) * 0.075;
     }
 
     const lanternIntensity = THREE.MathUtils.lerp(0.45, 2.5, nightFactor);
@@ -1533,6 +1983,8 @@ export class NavalEngine {
       e.broadsideTimer = Math.max(0, e.broadsideTimer - dt);
       e.heavyTimer = Math.max(0, e.heavyTimer - dt);
       e.mortarTimer = Math.max(0, e.mortarTimer - dt);
+      e.weakPointTimer = Math.max(0, e.weakPointTimer - dt);
+      e.slowTimer = Math.max(0, e.slowTimer - dt);
       e.aiStateTimer -= dt;
       if (e.aiStateTimer <= 0) {
         e.aiStateTimer = 4 + Math.random() * 5;
@@ -1550,9 +2002,10 @@ export class NavalEngine {
         continue;
       }
 
+      const isRamCharging = e.chargingAttack?.kind === 'ram';
       const angleToPlayer = Math.atan2(-dx, -dz);
       let desiredHeading = angleToPlayer;
-      if (dist < 72) {
+      if (!isRamCharging && dist < 72) {
         desiredHeading = angleToPlayer + e.aiCircleDir * (Math.PI * 0.48);
       }
 
@@ -1565,9 +2018,11 @@ export class NavalEngine {
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       const steer = THREE.MathUtils.clamp(diff * 1.4, -1, 1);
-      e.heading += steer * e.stats.turnSpeed * 0.72 * dt;
+      e.heading += steer * e.stats.turnSpeed * (isRamCharging ? 0.95 : 0.72) * dt;
 
-      const targetSpd = e.stats.maxSpeed * (dist > 110 ? 0.85 : 0.65);
+      const slowMult = e.slowTimer > 0 ? 0.45 : 1.0;
+      const ramBoost = isRamCharging ? 1.42 : 1.0;
+      const targetSpd = e.stats.maxSpeed * (dist > 110 ? 0.85 : 0.65) * slowMult * ramBoost;
       e.speed = THREE.MathUtils.damp(e.speed, targetSpd, 1.5, dt);
 
       e.x -= Math.sin(e.heading) * e.speed * dt;
@@ -1576,38 +2031,71 @@ export class NavalEngine {
 
       this.applyShipWavePhysics(e, dt, elapsed, stormScale, nightFactor, steer);
 
-      if (!this.playerShip.sinking && dist < 135) {
+      // AC Pirates Telegraph & Attack Execution
+      if (e.chargingAttack) {
+        e.chargingAttack.timer -= dt;
+        if (e.chargingAttack.timer <= 0) {
+          const atk = e.chargingAttack;
+          e.chargingAttack = null;
+          if (!this.playerShip.sinking && dist < 175) {
+            if (atk.kind === 'broadside') {
+              this.launchBroadsideVolley(e, atk.side || 'starboard');
+            } else if (atk.kind === 'mortar') {
+              e.model.root.updateMatrixWorld();
+              const origin = e.model.mortarMuzzle.clone().applyMatrix4(e.model.root.matrixWorld);
+              const flightTime = 1.65;
+              const gravity = 28;
+              const targetX = atk.targetX ?? this.playerShip.x;
+              const targetZ = atk.targetZ ?? this.playerShip.z;
+              this.spawnProjectile({
+                kind: 'mortar',
+                fromPlayer: false,
+                damage: e.isBoss ? 155 : 110,
+                origin,
+                vel: new THREE.Vector3(
+                  (targetX - origin.x) / flightTime,
+                  (0.3 - origin.y + 0.5 * gravity * flightTime * flightTime) / flightTime,
+                  (targetZ - origin.z) / flightTime
+                ),
+                gravity,
+                aoeRadius: 11.5,
+              });
+              this.audio.playMortarFire(flightTime, Math.max(0.2, 1 - dist / 200));
+            }
+          }
+        }
+      } else if (!this.playerShip.sinking && dist < 145) {
         if (e.broadsideTimer <= 0 && dist < 95) {
           const rightX = Math.cos(e.heading);
           const rightZ = -Math.sin(e.heading);
           const sideDot = dx * rightX + dz * rightZ;
           if (Math.abs(sideDot) > dist * 0.45) {
-            this.launchBroadsideVolley(e, sideDot >= 0 ? 'starboard' : 'port');
-            e.broadsideTimer = e.stats.broadsideReload * (e.isBoss ? 1.2 : 1.75);
+            e.chargingAttack = {
+              kind: 'broadside',
+              timer: 1.75,
+              totalTime: 1.75,
+              side: sideDot >= 0 ? 'starboard' : 'port',
+            };
+            e.broadsideTimer = e.stats.broadsideReload * (e.isBoss ? 1.35 : 2.0) + 1.75;
           }
-        }
-        if (e.isBoss && e.mortarTimer <= 0 && dist > 45 && dist < 145) {
-          e.model.root.updateMatrixWorld();
-          const origin = e.model.mortarMuzzle.clone().applyMatrix4(e.model.root.matrixWorld);
-          const flightTime = 1.7;
-          const gravity = 28;
-          const targetX = this.playerShip.x + (Math.random() - 0.5) * 14;
-          const targetZ = this.playerShip.z + (Math.random() - 0.5) * 14;
-          this.spawnProjectile({
+        } else if (e.isBoss && e.spec.hasRam && e.heavyTimer <= 0 && dist > 30 && dist < 85 && e.slowTimer <= 0) {
+          e.chargingAttack = {
+            kind: 'ram',
+            timer: 1.85,
+            totalTime: 1.85,
+          };
+          e.heavyTimer = 11.0;
+        } else if (e.isBoss && e.mortarTimer <= 0 && dist > 45 && dist < 145) {
+          const targetX = this.playerShip.x + (Math.random() - 0.5) * 10;
+          const targetZ = this.playerShip.z + (Math.random() - 0.5) * 10;
+          e.chargingAttack = {
             kind: 'mortar',
-            fromPlayer: false,
-            damage: 140,
-            origin,
-            vel: new THREE.Vector3(
-              (targetX - origin.x) / flightTime,
-              (0.3 - origin.y + 0.5 * gravity * flightTime * flightTime) / flightTime,
-              (targetZ - origin.z) / flightTime
-            ),
-            gravity,
-            aoeRadius: 11,
-          });
-          this.audio.playMortarFire(flightTime, Math.max(0.2, 1 - dist / 200));
-          e.mortarTimer = 9.5;
+            timer: 2.0,
+            totalTime: 2.0,
+            targetX,
+            targetZ,
+          };
+          e.mortarTimer = 10.5;
         }
       }
     }
@@ -1621,11 +2109,15 @@ export class NavalEngine {
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.position.copy(p.pos);
 
-      if ((p.kind === 'heavy' || p.kind === 'mortar') && Math.random() < 0.45) {
+      if (p.kind === 'chain') {
+        p.mesh.rotation.y += dt * 18;
+      }
+
+      if ((p.kind === 'heavy' || p.kind === 'mortar' || p.kind === 'chain') && Math.random() < 0.45) {
         this.spawnSpriteParticle(
           p.pos.clone(),
           new THREE.Vector3(0, 0.8, 0),
-          p.kind === 'heavy' ? 0xff7b29 : 0xcbd5e1,
+          p.kind === 'heavy' ? 0xff7b29 : p.kind === 'chain' ? 0x38bdf8 : 0xcbd5e1,
           0.7,
           2.2,
           0.35,
@@ -1644,12 +2136,12 @@ export class NavalEngine {
         const dz = p.pos.z - ship.z;
         const hitR = ship.spec.hullWidth * 0.95;
         if (dx * dx + dz * dz < hitR * hitR && p.pos.y < ship.spec.hullHeight + 5.5 && p.pos.y > -2.5) {
-          this.damageShip(ship, p.damage, p.kind !== 'broadside');
+          this.damageShip(ship, p.damage, p.kind !== 'broadside', p.kind);
           this.spawnExplosion(p.pos, p.kind !== 'broadside');
           const distToCam = p.pos.distanceTo(this.camera.position);
           const atten = Math.max(0.18, 1 - distToCam / 220);
           if (p.kind === 'mortar') this.audio.playMortarExplosion(atten);
-          else this.audio.playWoodImpact(p.kind === 'heavy', atten);
+          else this.audio.playWoodImpact(p.kind === 'heavy' || p.kind === 'chain', atten);
           impacted = true;
           break;
         }
@@ -1671,7 +2163,7 @@ export class NavalEngine {
             const d = Math.hypot(p.pos.x - ship.x, p.pos.z - ship.z);
             if (d <= p.aoeRadius) {
               const falloff = 1 - (d / p.aoeRadius) * 0.55;
-              this.damageShip(ship, Math.round(p.damage * falloff), true);
+              this.damageShip(ship, Math.round(p.damage * falloff), true, 'mortar');
             }
           }
           if (p.fromPlayer) this.camShake = Math.max(this.camShake, 0.35);
@@ -1688,15 +2180,67 @@ export class NavalEngine {
     }
   }
 
-  private damageShip(ship: ActiveShip, dmg: number, heavyHit: boolean): void {
+  private damageShip(
+    ship: ActiveShip,
+    dmg: number,
+    heavyHit: boolean,
+    kind: 'broadside' | 'heavy' | 'mortar' | 'chain' = 'broadside'
+  ): void {
     if (ship.sinking) return;
-    ship.hp = Math.max(0, ship.hp - dmg);
+
+    let finalDmg = dmg;
+
+    if (ship.isPlayer && this.abilityActiveTimer > 0 && this.currentShipAbility.armorReductionPct > 0) {
+      finalDmg = Math.max(1, Math.round(finalDmg * (1 - this.currentShipAbility.armorReductionPct / 100)));
+    }
+
+    if (ship.isPlayer && this.playerBraceTimer > 0) {
+      const braceAge = this.clock.elapsedTime - this.playerBraceStartedAt;
+      const isPerfect = braceAge <= 0.75 + this.crewBonuses.braceExtraWindowSec;
+      finalDmg = Math.max(1, Math.round(finalDmg * (isPerfect ? 0.1 : 0.3)));
+      this.audio.playBraceDeflect(isPerfect);
+      if (isPerfect) {
+        this.playerShip.broadsideTimer *= 0.6;
+        this.playerShip.heavyTimer *= 0.6;
+        this.playerShip.chainTimer *= 0.6;
+        const nearestAttacker = this.findNearestEnemy(150);
+        if (nearestAttacker) {
+          nearestAttacker.weakPointTimer = Math.max(nearestAttacker.weakPointTimer, 4.5);
+        }
+        this.showBanner('MÜKEMMEL SAVUNMA! Zayıf nokta açıldı!');
+      } else {
+        this.showBanner('Siper alındı! Hasar %70 azaltıldı');
+      }
+    } else if (!ship.isPlayer) {
+      if (kind === 'chain') {
+        ship.slowTimer = 6.0 + this.crewBonuses.chainSlowExtraSec;
+        ship.weakPointTimer = Math.max(ship.weakPointTimer, 4.5);
+        if (ship.chargingAttack) {
+          ship.chargingAttack = null;
+          this.showBanner(`${ship.spec.name} saldırısı zincirle kesildi! Zayıf nokta açık!`);
+        } else {
+          this.showBanner(`${ship.spec.name} yelkenleri parçalandı! Zayıf nokta açık!`);
+        }
+      } else if (ship.weakPointTimer > 0) {
+        const critMult = 2.2 + this.crewBonuses.critMultiplierBonus;
+        finalDmg = Math.round(dmg * critMult);
+        ship.weakPointTimer = Math.max(0, ship.weakPointTimer - 1.2);
+        this.audio.playCriticalHit();
+        this.spawnExplosion(new THREE.Vector3(ship.x, 3.2, ship.z), true);
+        this.showBanner(`KRİTİK VURUŞ! (Zayıf Nokta ×${critMult.toFixed(1)})`);
+      } else if (kind === 'heavy') {
+        ship.weakPointTimer = 4.0;
+      }
+    }
+
+    ship.hp = Math.max(0, ship.hp - finalDmg);
     if (ship.isPlayer && heavyHit) {
       this.camShake = Math.max(this.camShake, 0.5);
     }
 
     if (ship.hp <= 0) {
       ship.sinking = true;
+      ship.chargingAttack = null;
       this.audio.playShipSink();
       this.spawnExplosion(new THREE.Vector3(ship.x, 2.5, ship.z), true);
 
@@ -1704,14 +2248,19 @@ export class NavalEngine {
         this.showBanner('Gemin battı! Tersanede yeniden donatabilirsin.');
         this.callbacks.onPlayerSunk();
       } else {
-        const goldReward = ship.isBoss
+        const baseGold = ship.isBoss
           ? 750
           : ship.spec.shipClass === 'galleon'
           ? 340
           : ship.spec.shipClass === 'frigate'
           ? 240
           : 150;
+        const goldReward = Math.round(baseGold * this.crewBonuses.goldMult);
         const infamyReward = ship.isBoss ? 500 : 120;
+        if (this.crewBonuses.killHealPct > 0 && !this.playerShip.sinking) {
+          const healGain = Math.round(this.playerShip.maxHp * (this.crewBonuses.killHealPct / 100));
+          this.playerShip.hp = Math.min(this.playerShip.maxHp, this.playerShip.hp + healGain);
+        }
         this.callbacks.onKillReward(goldReward, infamyReward, ship.spec.name, ship.isBoss);
         this.showBanner(`${ship.spec.name} batırıldı! +${goldReward} Altın`);
 
@@ -1724,7 +2273,7 @@ export class NavalEngine {
           x: ship.x,
           z: ship.z,
           gold: Math.round(goldReward * 0.5),
-          heal: Math.round(this.playerShip.maxHp * 0.22),
+          heal: Math.round(this.playerShip.maxHp * 0.22 * this.crewBonuses.lootHealMult),
           phase: Math.random() * Math.PI * 2,
         });
       }
@@ -1778,6 +2327,7 @@ export class NavalEngine {
 
   private updateAimIndicators(elapsed: number, stormScale: number): void {
     const camLook = this.getCameraLookDirXZ();
+    const target = this.findNearestEnemy(230);
     if (!this.playerShip.sinking) {
       const mPos = this.computeMortarTargetPosition();
       const wy = sampleGerstnerWave(mPos.x, mPos.z, elapsed, stormScale).height;
@@ -1785,9 +2335,74 @@ export class NavalEngine {
       this.mortarRing.rotation.z = elapsed * 1.4;
       this.mortarRing.visible = true;
       this.aimLine.visible = true;
+
+      // Orient 3D broadside aim fan along camera look direction
+      const py = sampleGerstnerWave(this.playerShip.x, this.playerShip.z, elapsed, stormScale).height;
+      this.broadsideFanMesh.position.set(this.playerShip.x, py + 0.28, this.playerShip.z);
+      this.broadsideFanMesh.rotation.y = Math.atan2(camLook.x, camLook.z) - Math.PI * 0.5;
+      this.broadsideFanMesh.visible = Boolean(target);
+
+      // Player Brace shield visual
+      if (this.playerBraceTimer > 0) {
+        this.braceShieldMesh.position.set(this.playerShip.x, py + 1.8, this.playerShip.z);
+        const s = 1.0 + Math.sin(elapsed * 12) * 0.04;
+        this.braceShieldMesh.scale.setScalar(s);
+        this.braceShieldMesh.visible = true;
+      } else {
+        this.braceShieldMesh.visible = false;
+      }
+
+      // Ship Signature Ability Golden Aura Ring
+      if (this.abilityActiveTimer > 0) {
+        this.abilityAuraMesh.position.set(this.playerShip.x, py + 0.4, this.playerShip.z);
+        this.abilityAuraMesh.rotation.z = elapsed * 2.2;
+        this.abilityAuraMesh.scale.setScalar(1.0 + Math.sin(elapsed * 8) * 0.06);
+        this.abilityAuraMesh.visible = true;
+      } else {
+        this.abilityAuraMesh.visible = false;
+      }
     } else {
       this.mortarRing.visible = false;
       this.aimLine.visible = false;
+      this.broadsideFanMesh.visible = false;
+      this.braceShieldMesh.visible = false;
+      this.abilityAuraMesh.visible = false;
+    }
+
+    // Weak Point & Telegraph Danger Rings
+    if (target && target.weakPointTimer > 0) {
+      const ty = sampleGerstnerWave(target.x, target.z, elapsed, stormScale).height;
+      this.weakPointMesh.position.set(target.x, ty + 4.8 + Math.sin(elapsed * 6) * 0.5, target.z);
+      this.weakPointMesh.scale.setScalar(1.0 + Math.sin(elapsed * 8) * 0.1);
+      this.weakPointMesh.visible = true;
+    } else {
+      this.weakPointMesh.visible = false;
+    }
+
+    const chargingEnemy = this.enemies.find((e) => !e.sinking && e.chargingAttack !== null);
+    if (chargingEnemy && chargingEnemy.chargingAttack) {
+      const cy = sampleGerstnerWave(chargingEnemy.x, chargingEnemy.z, elapsed, stormScale).height;
+      this.enemyDangerRingMesh.position.set(chargingEnemy.x, cy + 0.35, chargingEnemy.z);
+      this.enemyDangerRingMesh.scale.setScalar(1.0 + Math.sin(elapsed * 14) * 0.12);
+      this.enemyDangerRingMesh.visible = true;
+
+      if (
+        chargingEnemy.chargingAttack.kind === 'mortar' &&
+        chargingEnemy.chargingAttack.targetX !== undefined &&
+        chargingEnemy.chargingAttack.targetZ !== undefined
+      ) {
+        const mx = chargingEnemy.chargingAttack.targetX;
+        const mz = chargingEnemy.chargingAttack.targetZ;
+        const my = sampleGerstnerWave(mx, mz, elapsed, stormScale).height;
+        this.enemyMortarWarnMesh.position.set(mx, my + 0.35, mz);
+        this.enemyMortarWarnMesh.scale.setScalar(0.92 + Math.sin(elapsed * 12) * 0.08);
+        this.enemyMortarWarnMesh.visible = true;
+      } else {
+        this.enemyMortarWarnMesh.visible = false;
+      }
+    } else {
+      this.enemyDangerRingMesh.visible = false;
+      this.enemyMortarWarnMesh.visible = false;
     }
 
     const p0 = _v1.set(this.playerShip.x + camLook.x * 12, 0.9, this.playerShip.z + camLook.z * 12);
@@ -1837,6 +2452,8 @@ export class NavalEngine {
   private emitHudSnapshot(): void {
     const target = this.findNearestEnemy(230);
     const deg = (((-this.playerShip.heading * 180) / Math.PI) % 360 + 360) % 360;
+    const attacker = this.enemies.find((e) => !e.sinking && e.chargingAttack !== null);
+    const activeCaptain = getCaptainById(this.captainId);
 
     this.callbacks.onHudUpdate({
       hp: Math.round(this.playerShip.hp),
@@ -1852,10 +2469,37 @@ export class NavalEngine {
       heavyMaxCd: this.playerShip.stats.heavyReload,
       mortarCd: this.playerShip.mortarTimer,
       mortarMaxCd: this.playerShip.stats.mortarReload,
+      chainCd: this.playerShip.chainTimer,
+      chainMaxCd: this.playerShip.stats.chainReload,
+      braceCd: this.playerBraceCd,
+      braceMaxCd: this.playerBraceMaxCd,
+      braceActive: this.playerBraceTimer > 0,
+      braceTimeLeft: this.playerBraceTimer,
+      shipAbilityName: this.currentShipAbility.name,
+      shipAbilitySummary: this.currentShipAbility.summary,
+      shipAbilityCd: this.abilityCd,
+      shipAbilityMaxCd: Number((this.currentShipAbility.cooldown * this.crewBonuses.skillCdMult).toFixed(2)),
+      shipAbilityActive: this.abilityActiveTimer > 0,
+      shipAbilityTimeLeft: this.abilityActiveTimer,
+      activeCaptainName: activeCaptain.name,
+      synergyNote: this.crewBonuses.synergyNote,
       lockedTargetName: target ? (target.isBoss ? `★ ${target.spec.name}` : target.spec.name) : null,
+      lockedTargetClass: target ? target.spec.className : '',
+      lockedTargetIsBoss: target ? target.isBoss : false,
       lockedTargetHp: target ? Math.round(target.hp) : 0,
       lockedTargetMaxHp: target ? target.maxHp : 1,
       lockedTargetDist: target ? Math.round(Math.hypot(target.x - this.playerShip.x, target.z - this.playerShip.z)) : 0,
+      lockedTargetWeakPoint: target ? target.weakPointTimer : 0,
+      lockedTargetSlowed: target ? target.slowTimer : 0,
+      incomingAttack:
+        attacker && attacker.chargingAttack
+          ? {
+              attackerName: attacker.spec.name,
+              kind: attacker.chargingAttack.kind,
+              timeLeft: attacker.chargingAttack.timer,
+              totalTime: attacker.chargingAttack.totalTime,
+            }
+          : null,
       timeOfDay: this.timeOfDay,
       weather: this.weather,
       enemies: this.enemies
@@ -1897,14 +2541,18 @@ export class NavalEngine {
     this.enemies.forEach((e) => this.disposeShipModel(e));
     this.ocean.dispose();
     this.skyWeather.dispose();
+    this.windSystem.dispose();
     this.world.dispose();
+    disposeProceduralTextureSet(this.textures);
 
     this.ballGeo.dispose();
     this.heavyBallGeo.dispose();
     this.mortarShellGeo.dispose();
+    this.chainGeo.dispose();
     this.ballMat.dispose();
     this.heavyMat.dispose();
     this.mortarMat.dispose();
+    this.chainMat.dispose();
 
     this.composer?.dispose();
     this.renderer.dispose();

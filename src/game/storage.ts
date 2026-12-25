@@ -1,3 +1,4 @@
+import { CrewAssignment } from './crewData';
 import { WorldRegionId } from './regions';
 import { DEFAULT_GRAPHICS, GraphicsSettings, QualityPreset, UpgradeLevels, WeatherType, normalizeQualityPreset } from './shipsData';
 
@@ -12,6 +13,10 @@ export interface PlayerProgress {
   selectedShipId: string;
   unlockedShips: string[];
   upgrades: Record<string, UpgradeLevels>;
+  selectedCaptainId: string;
+  unlockedCaptains: string[];
+  assignedCrew: CrewAssignment;
+  unlockedCrew: string[];
   quality: QualityPreset;
   graphics: GraphicsSettings;
   regionId: WorldRegionId;
@@ -30,6 +35,13 @@ const DEFAULT_UPGRADES: UpgradeLevels = {
   sails: 1,
 };
 
+const DEFAULT_CREW_ASSIGNMENT: CrewAssignment = {
+  gunner: 'crew_gunner_vasco',
+  helmsman: 'crew_helm_anne',
+  quartermaster: 'crew_qm_adewale',
+  carpenter: 'crew_carp_morgan',
+};
+
 export const DEFAULT_PROGRESS: PlayerProgress = {
   gold: 1000,
   infamy: 0,
@@ -42,6 +54,15 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
     brig_jackdaw: { ...DEFAULT_UPGRADES },
     legendary_impoluto: { ...DEFAULT_UPGRADES },
   },
+  selectedCaptainId: 'captain_alonzo',
+  unlockedCaptains: ['captain_alonzo', 'captain_kenway'],
+  assignedCrew: { ...DEFAULT_CREW_ASSIGNMENT },
+  unlockedCrew: [
+    'crew_gunner_vasco',
+    'crew_helm_anne',
+    'crew_qm_adewale',
+    'crew_carp_morgan',
+  ],
   quality: 'auto',
   graphics: { ...DEFAULT_GRAPHICS },
   regionId: 'caribbean',
@@ -64,6 +85,16 @@ export function loadProgress(): PlayerProgress {
       unlockedShips: Array.from(
         new Set([...DEFAULT_PROGRESS.unlockedShips, ...(parsed.unlockedShips || [])])
       ),
+      unlockedCaptains: Array.from(
+        new Set([...DEFAULT_PROGRESS.unlockedCaptains, ...(parsed.unlockedCaptains || [])])
+      ),
+      unlockedCrew: Array.from(
+        new Set([...DEFAULT_PROGRESS.unlockedCrew, ...(parsed.unlockedCrew || [])])
+      ),
+      assignedCrew: {
+        ...DEFAULT_CREW_ASSIGNMENT,
+        ...(parsed.assignedCrew || {}),
+      },
       upgrades: {
         ...DEFAULT_PROGRESS.upgrades,
         ...(parsed.upgrades || {}),

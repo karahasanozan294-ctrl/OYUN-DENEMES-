@@ -41,6 +41,7 @@ export interface WorldEnvironment {
   beaconMats: THREE.MeshStandardMaterial[];
   /** Streams procedural island sectors seamlessly around the player for an infinite open ocean. Returns true if active islands changed. */
   update: (playerX: number, playerZ: number) => boolean;
+  updateWind: (elapsed: number, stormFactor: number) => void;
   dispose: () => void;
 }
 
@@ -342,18 +343,18 @@ function createCurvedPalmTrunkGeo(): THREE.BufferGeometry {
 
 function createPalmCrownGeo(): THREE.BufferGeometry {
   const fronds: THREE.BufferGeometry[] = [];
-  const count = 7;
+  const count = 8;
   for (let i = 0; i < count; i++) {
     const yaw = (i / count) * Math.PI * 2 + (i % 2) * 0.22;
-    const blade = new THREE.PlaneGeometry(0.95, 3.6, 2, 5);
+    const blade = new THREE.PlaneGeometry(1.58, 3.8, 3, 6);
     const pos = blade.attributes.position;
     for (let v = 0; v < pos.count; v++) {
       const lx = pos.getX(v);
-      const ly = pos.getY(v) + 1.8;
-      const t = ly / 3.6;
-      const widthScale = Math.sin(t * Math.PI) * 1.15;
-      const droopY = Math.sin(t * Math.PI * 0.72) * 1.2 - t * t * 1.65;
-      const archZ = t * 3.5;
+      const ly = pos.getY(v) + 1.9;
+      const t = ly / 3.8;
+      const widthScale = 0.72 + Math.sin(t * Math.PI) * 0.45;
+      const droopY = Math.sin(t * Math.PI * 0.72) * 1.25 - t * t * 1.72;
+      const archZ = t * 3.6;
       pos.setXYZ(v, lx * widthScale, droopY, archZ);
     }
     blade.rotateY(yaw);
@@ -481,43 +482,157 @@ export function buildOpenWorldArchipelago(
   const beaconMats: THREE.MeshStandardMaterial[] = [];
   const islands: IslandCollider[] = [];
 
+  const worldWindUniforms = {
+    uTime: { value: 0 },
+    uWindStrength: { value: 0.45 },
+  };
+
   const islandMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: textures.terrainDetailMap,
     bumpMap: textures.terrainBumpMap,
-    bumpScale: 0.35,
-    roughness: 0.86,
-    metalness: 0.04,
+    bumpScale: 0.38,
+    roughness: 0.88,
+    metalness: 0.03,
   });
+  islandMat.customProgramCacheKey = () => 'pirate-island-terrain-v1';
+  islandMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = worldWindUniforms.uTime;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        varying vec3 vWorldPosTerrain;
+        varying float vSlopeTerrain;
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        vWorldPosTerrain = (modelMatrix * vec4(transformed, 1.0)).xyz;
+        vSlopeTerrain = 1.0 - clamp(abs(normalize(mat3(modelMatrix) * objectNormal).y), 0.0, 1.0);
+        `
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uTime;
+        varying vec3 vWorldPosTerrain;
+        varying float vSlopeTerrain;
+        `
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        #include <color_fragment>
+        float washLevel = 1.25 + sin(uTime * 1.55 + vWorldPosTerrain.x * 0.14) * 0.22;
+        float wetShore = 1.0 - smoothstep(0.15, washLevel, vWorldPosTerrain.y);
+        float cliffStrata = sin(vWorldPosTerrain.y * 2.4 + sin(vWorldPosTerrain.x * 0.25 + vWorldPosTerrain.z * 0.25) * 1.5) * 0.5 + 0.5;
+        float cliffMask = smoothstep(0.24, 0.58, vSlopeTerrain);
+        diffuseColor.rgb *= mix(1.0, 0.62, wetShore);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.72 + cliffStrata * 0.34), cliffMask * 0.85);
+        `
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `
+        #include <roughnessmap_fragment>
+        float washRough = 1.0 - smoothstep(0.15, 1.25 + sin(uTime * 1.55 + vWorldPosTerrain.x * 0.14) * 0.22, vWorldPosTerrain.y);
+        roughnessFactor = mix(roughnessFactor, 0.22, washRough * 0.88);
+        `
+      );
+  };
+
   const stoneMat = new THREE.MeshStandardMaterial({
-    color: 0x7a756c,
-    bumpMap: textures.terrainBumpMap,
-    bumpScale: 0.22,
-    roughness: 0.9,
+    color: 0xa8a194,
+    map: textures.stoneBlockMap,
+    normalMap: textures.stoneBlockNormal,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughness: 0.88,
     metalness: 0.04,
   });
   const wallMat = new THREE.MeshStandardMaterial({
-    color: 0xe6dcc8,
-    bumpMap: textures.terrainBumpMap,
-    bumpScale: 0.14,
-    roughness: 0.88,
+    color: 0xf4ecdd,
+    map: textures.stuccoWallMap,
+    normalMap: textures.stuccoWallNormal,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    roughness: 0.86,
     metalness: 0.02,
   });
   const ruinStoneMat = new THREE.MeshStandardMaterial({
-    color: 0x8d8571,
-    bumpMap: textures.terrainBumpMap,
-    bumpScale: 0.25,
+    color: 0x99907a,
+    map: textures.stoneBlockMap,
+    normalMap: textures.stoneBlockNormal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughness: 0.92,
     metalness: 0.03,
   });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0x9b3c22, roughness: 0.8 });
-  const houseRoofMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
-  const dockWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c3d22, roughness: 0.88 });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0xc25434,
+    map: textures.roofTileMap,
+    normalMap: textures.roofTileNormal,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughness: 0.78,
+  });
+  const houseRoofMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: textures.roofTileMap,
+    normalMap: textures.roofTileNormal,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughness: 0.80,
+  });
+  const dockWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x825a37,
+    map: textures.woodDeckMap,
+    normalMap: textures.woodDeckNormal,
+    normalScale: new THREE.Vector2(0.9, 0.9),
+    roughness: 0.84,
+  });
   const awningMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, side: THREE.DoubleSide });
-  const goldMat = new THREE.MeshStandardMaterial({ color: 0xeab308, metalness: 0.82, roughness: 0.28 });
-  const flagCrimsonMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.8, side: THREE.DoubleSide });
+  const goldMat = new THREE.MeshStandardMaterial({
+    color: 0xeab308,
+    normalMap: textures.metalNormalMap,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    metalness: 0.85,
+    roughness: 0.26,
+  });
+  const flagCrimsonMat = new THREE.MeshStandardMaterial({
+    color: 0xb91c1c,
+    roughness: 0.78,
+    side: THREE.DoubleSide,
+  });
+  flagCrimsonMat.customProgramCacheKey = () => 'pirate-fort-flag-v1';
+  flagCrimsonMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = worldWindUniforms.uTime;
+    shader.uniforms.uWindStrength = worldWindUniforms.uWindStrength;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uTime;
+        uniform float uWindStrength;
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        float pin = clamp((transformed.x + 1.4) / 2.8, 0.0, 1.0);
+        float fT = uTime * (5.5 + uWindStrength * 6.5);
+        transformed.z += sin(transformed.x * 2.8 - fT) * 0.26 * (0.45 + uWindStrength) * pin;
+        transformed.y += cos(transformed.x * 2.2 - fT * 0.9) * 0.08 * (0.4 + uWindStrength) * pin;
+        `
+      );
+  };
   const iceCrystalMat = new THREE.MeshStandardMaterial({
     color: 0xbbe8ff,
+    normalMap: textures.terrainCliffNormal,
+    normalScale: new THREE.Vector2(0.35, 0.35),
     roughness: 0.18,
     metalness: 0.12,
     transparent: true,
@@ -541,21 +656,60 @@ export function buildOpenWorldArchipelago(
     roughness: 0.45,
   });
   const rockMat = new THREE.MeshStandardMaterial({
-    color: 0x4b4946,
-    bumpMap: textures.terrainBumpMap,
-    bumpScale: 0.28,
-    roughness: 0.92,
+    color: 0x5c5852,
+    normalMap: textures.terrainCliffNormal,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.90,
     metalness: 0.05,
   });
 
   const trunkGeo = createCurvedPalmTrunkGeo();
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x61432b, roughness: 0.92 });
+  const trunkMat = new THREE.MeshStandardMaterial({
+    color: 0x735235,
+    map: textures.mastWoodMap,
+    normalMap: textures.mastWoodNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.90,
+  });
   const crownGeo = createPalmCrownGeo();
   const crownMat = new THREE.MeshStandardMaterial({
-    color: 0x2c6e30,
-    roughness: 0.72,
+    color: 0x6ea854,
+    map: textures.palmFrondMap,
+    normalMap: textures.palmFrondNormal,
+    normalScale: new THREE.Vector2(0.65, 0.65),
+    alphaTest: 0.36,
+    roughness: 0.68,
     side: THREE.DoubleSide,
   });
+  crownMat.customProgramCacheKey = () => 'pirate-palm-sway-v1';
+  crownMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = worldWindUniforms.uTime;
+    shader.uniforms.uWindStrength = worldWindUniforms.uWindStrength;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uTime;
+        uniform float uWindStrength;
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        float palmPhase = 0.0;
+        #ifdef USE_INSTANCING
+          palmPhase = instanceMatrix[3].x * 0.17 + instanceMatrix[3].z * 0.13;
+        #endif
+        float tipMask = clamp(length(transformed.xz - vec2(0.95, 0.0)) / 3.4, 0.0, 1.0);
+        float pRate = uTime * (2.1 + uWindStrength * 2.4) + palmPhase;
+        float sway = sin(pRate + transformed.x * 0.7) * (0.18 + uWindStrength * 0.28) * tipMask;
+        transformed.x += sway;
+        transformed.y += cos(pRate * 1.35 + transformed.z * 0.8) * (0.10 + uWindStrength * 0.16) * tipMask;
+        `
+      );
+  };
   const rockGeo = new THREE.DodecahedronGeometry(1.4, 1);
 
   // Shared fort & bastion citadel geometries
@@ -568,7 +722,7 @@ export function buildOpenWorldArchipelago(
   const citadelCornerGeo = new THREE.CylinderGeometry(2.3, 2.6, 6.2, 8);
   const citadelKeepGeo = new THREE.BoxGeometry(6.8, 7.6, 6.8);
   const flagPoleGeo = new THREE.CylinderGeometry(0.08, 0.1, 5.5, 5);
-  const flagBannerGeo = new THREE.PlaneGeometry(2.8, 1.35);
+  const flagBannerGeo = new THREE.PlaneGeometry(2.8, 1.35, 10, 2);
 
   // Shared colonial city instanced geometries
   const houseBodyGeo = new THREE.BoxGeometry(1, 1, 1);
@@ -1314,6 +1468,10 @@ export function buildOpenWorldArchipelago(
     beaconLights,
     beaconMats,
     update,
+    updateWind: (elapsed: number, stormFactor: number) => {
+      worldWindUniforms.uTime.value = elapsed;
+      worldWindUniforms.uWindStrength.value = 0.35 + stormFactor * 0.75;
+    },
     dispose: () => {
       homeChunk.geometries.forEach((g) => g.dispose());
       loadedChunks.forEach((ch) => ch.geometries.forEach((g) => g.dispose()));

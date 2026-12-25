@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Anchor, ArrowUpCircle, Check, Crown, Flame, Shield, Ship, Wind, X } from 'lucide-react';
+import { Anchor, ArrowUpCircle, Check, Crown, Flame, Shield, Ship, Wind, X, Zap } from 'lucide-react';
+import { getShipAbility } from '../game/crewData';
 import {
   SHIPS_CATALOG,
   ShipSpec,
@@ -38,6 +39,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
   const isSelected = progress.selectedShipId === inspectedShip.id;
   const upgrades = getShipUpgrades(progress, inspectedShip.id);
   const stats = computeShipStats(inspectedShip, upgrades);
+  const shipAbility = getShipAbility(inspectedShip.id);
 
   const filteredShips = SHIPS_CATALOG.filter((s) => {
     if (filter === 'standard') return !s.isLegendary;
@@ -244,10 +246,26 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
               <div className="rounded-xl border border-slate-800 bg-[#0d1c2d] p-3">
                 <div className="flex items-center gap-1.5 text-xs text-slate-400">
                   <Flame className="h-3.5 w-3.5 text-orange-400" />
-                  <span>Havan Hasarı</span>
+                  <span>Havan / Zincir</span>
                 </div>
-                <div className="mt-1 font-mono-num text-lg font-bold text-white">{stats.mortarDmg}</div>
+                <div className="mt-1 font-mono-num text-lg font-bold text-white">
+                  {stats.mortarDmg} / {stats.chainDmg}
+                </div>
               </div>
+            </div>
+
+            {/* Ship Signature Active Ability */}
+            <div className="rounded-xl border border-amber-500/25 bg-[#0d1c2d] p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-amber-300">
+                  <Zap className="h-4 w-4 shrink-0" />
+                  <span>Gemiye Özel Yetenek (V): {shipAbility.name}</span>
+                </div>
+                <span className="font-mono-num text-xs text-slate-400">
+                  {shipAbility.duration}s Etki · {shipAbility.cooldown}s Bekleme
+                </span>
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-300">{shipAbility.summary}</p>
             </div>
 
             {/* Upgrades Section */}
