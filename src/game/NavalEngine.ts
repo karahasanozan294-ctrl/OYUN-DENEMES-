@@ -41,6 +41,7 @@ export interface HudShipBlip {
   z: number;
   hpRatio: number;
   isBoss: boolean;
+  isHostile?: boolean;
   name: string;
 }
 
@@ -137,6 +138,8 @@ interface ActiveShip {
   chargingAttack: ChargingAttack | null;
   isPlayer: boolean;
   isBoss: boolean;
+  isHostile: boolean;
+  patrolHeading: number;
   aiStateTimer: number;
   aiCircleDir: number;
   sinking: boolean;
@@ -174,6 +177,7 @@ export interface EngineCallbacks {
   onLootCollected: (gold: number, heal: number) => void;
   onPlayerSunk: () => void;
   onContextLost: (lost: boolean) => void;
+  onWeatherAutoChange?: (weather: WeatherType) => void;
 }
 
 const _v1 = new THREE.Vector3();
@@ -253,6 +257,9 @@ export class NavalEngine {
   private touchThrottle = 0;
   private currentSteer = 0;
   private sailLevel = 2;
+  private anchorStopPending = false;
+  private anchorMinDelay = 0;
+  private anchorSplashTimer = 0;
   private camYawOffset = 0;
   private camPitch = 0.34;
   private camDistance = 36;
@@ -263,6 +270,9 @@ export class NavalEngine {
   private timeOfDay = 0.64;
   private autoTimeCycle = true;
   private weather: WeatherType = 'clear';
+  private autoWeather = true;
+  private weatherFrontTimer = 42;
+  private bowSprayTimer = 0;
   private quality: QualityPreset = 'auto';
   private graphics: GraphicsSettings = { ...DEFAULT_GRAPHICS };
   private currentRegion: RegionConfig = getRegionById('caribbean');
@@ -318,6 +328,7 @@ export class NavalEngine {
       timeOfDay: number;
       autoTimeCycle: boolean;
       weather: WeatherType;
+      autoWeather?: boolean;
       soundEnabled: boolean;
       captainId?: string;
       assignedCrew?: CrewAssignment;
@@ -338,6 +349,7 @@ export class NavalEngine {
     this.timeOfDay = initialSettings.timeOfDay;
     this.autoTimeCycle = initialSettings.autoTimeCycle;
     this.weather = initialSettings.weather;
+    this.autoWeather = initialSettings.autoWeather ?? true;
 
     this.audio = new NavalAudioEngine();
     this.audio.setEnabled(initialSettings.soundEnabled);
@@ -779,6 +791,8 @@ export class NavalEngine {
       chargingAttack: null,
       isPlayer: true,
       isBoss: false,
+      isHostile: false,
+      patrolHeading: 0,
       aiStateTimer: 0,
       aiCircleDir: 1,
       sinking: false,
@@ -790,6 +804,10 @@ export class NavalEngine {
       this.currentCamPos.set(prevX, 16, prevZ + 38);
       this.currentLookAt.set(prevX, 4, prevZ);
     }
+    this.enemies.forEach((e) => {
+      e.isHostile = false;
+      e.chargingAttack = null;
+    });
   }
 
   public repairPlayerShip(): void {
@@ -797,6 +815,10 @@ export class NavalEngine {
     this.playerShip.hp = this.playerShip.maxHp;
     this.playerShip.sinking = false;
     this.playerShip.sinkProgress = 0;
+    this.enemies.forEach((e) => {
+      e.isHostile = false;
+      e.chargingAttack = null;
+    });
     this.showBanner('Gemi onarıldı, yelkenler fora!');
   }
 
@@ -805,6 +827,49 @@ export class NavalEngine {
     ship.model.disposables.geometries.forEach((g) => g.dispose());
     ship.model.disposables.materials.forEach((m) => m.dispose());
     ship.model.disposables.textures.forEach((t) => t.dispose());
+  }
+
+  private spawnAiShip(spec: ShipSpec, isBoss: boolean, x: number, z: number, heading?: number): void {
+    const baseUpgrades: UpgradeLevels = { hull: 1, broadside: 1, heavy: 1, mortar: 1, sails: 1 };
+    const stats = computeShipStats(spec, baseUpgrades);
+    const enemyHp = Math.round(stats.maxHp * (isBoss ? 0.95 : 0.62));
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const model = buildCompositeShip(spec, this.textures, maxAniso, {
+      isPlayer: false,
+      armorLevel: isBoss ? 3 : 1,
+      isLowSpec: this.isLowSpec,
+    });
+
+    const spawnHeading = heading ?? Math.random() * Math.PI * 2;
+    this.scene.add(model.root);
+    this.enemies.push({
+      id: this.nextEntityId++,
+      spec,
+      stats,
+      model,
+      x,
+      z,
+      heading: spawnHeading,
+      speed: stats.maxSpeed * 0.45,
+      hp: enemyHp,
+      maxHp: enemyHp,
+      broadsideTimer: 2.0 + Math.random() * 2.5,
+      heavyTimer: 4 + Math.random() * 3,
+      mortarTimer: 6 + Math.random() * 4,
+      chainTimer: 0,
+      weakPointTimer: 0,
+      slowTimer: 0,
+      chargingAttack: null,
+      isPlayer: false,
+      isBoss,
+      isHostile: false,
+      patrolHeading: spawnHeading,
+      aiStateTimer: 3 + Math.random() * 5,
+      aiCircleDir: Math.random() < 0.5 ? 1 : -1,
+      sinking: false,
+      sinkProgress: 0,
+      bankAngle: 0,
+    });
   }
 
   private ensureEnemyFleet(): void {
@@ -834,43 +899,28 @@ export class NavalEngine {
         }
       }
 
-      const baseUpgrades: UpgradeLevels = { hull: 1, broadside: 1, heavy: 1, mortar: 1, sails: 1 };
-      const stats = computeShipStats(spec, baseUpgrades);
-      const enemyHp = Math.round(stats.maxHp * (spawnBoss ? 0.95 : 0.62));
-      const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
-      const model = buildCompositeShip(spec, this.textures, maxAniso, {
-        isPlayer: false,
-        armorLevel: spawnBoss ? 3 : 1,
-        isLowSpec: this.isLowSpec,
-      });
+      const spawnHeading = Math.random() * Math.PI * 2;
+      this.spawnAiShip(spec, spawnBoss, sx, sz, spawnHeading);
 
-      this.scene.add(model.root);
-      this.enemies.push({
-        id: this.nextEntityId++,
-        spec,
-        stats,
-        model,
-        x: sx,
-        z: sz,
-        heading: Math.random() * Math.PI * 2,
-        speed: stats.maxSpeed * 0.55,
-        hp: enemyHp,
-        maxHp: enemyHp,
-        broadsideTimer: 2.0 + Math.random() * 2.5,
-        heavyTimer: 4 + Math.random() * 3,
-        mortarTimer: 6 + Math.random() * 4,
-        chainTimer: 0,
-        weakPointTimer: 0,
-        slowTimer: 0,
-        chargingAttack: null,
-        isPlayer: false,
-        isBoss: spawnBoss,
-        aiStateTimer: 2 + Math.random() * 4,
-        aiCircleDir: Math.random() < 0.5 ? 1 : -1,
-        sinking: false,
-        sinkProgress: 0,
-        bankAngle: 0,
-      });
+      // Iconic AC4 Black Flag / Resynced Twin Encounter: Royal Sovereign & HMS Fearless sail in tandem
+      if (
+        spawnBoss &&
+        this.enemies.length < desiredCount &&
+        (spec.id === 'legendary_royal_sovereign' || spec.id === 'legendary_hms_fearless')
+      ) {
+        const twinId =
+          spec.id === 'legendary_royal_sovereign'
+            ? 'legendary_hms_fearless'
+            : 'legendary_royal_sovereign';
+        const twinSpec = SHIPS_CATALOG.find((s) => s.id === twinId);
+        if (twinSpec) {
+          const tx = sx + Math.cos(spawnHeading) * 34;
+          const tz = sz - Math.sin(spawnHeading) * 34;
+          if (!this.isInsideIsland(tx, tz, 24)) {
+            this.spawnAiShip(twinSpec, true, tx, tz, spawnHeading);
+          }
+        }
+      }
     }
   }
 
@@ -889,9 +939,9 @@ export class NavalEngine {
   public setTouchControls(steer: number, throttle: number): void {
     this.touchSteer = THREE.MathUtils.clamp(steer, -1, 1);
     this.touchThrottle = THREE.MathUtils.clamp(throttle, -1, 1);
-    if (throttle > 0.45) this.sailLevel = 2;
-    else if (throttle > 0.1) this.sailLevel = 1;
-    else if (throttle < -0.35) this.sailLevel = 0;
+    if (throttle > 0.45) this.applySailLevelChange(2);
+    else if (throttle > 0.1) this.applySailLevelChange(1);
+    else if (throttle < -0.35) this.applySailLevelChange(0);
   }
 
   public setRudderSteer(steer: number): void {
@@ -900,11 +950,34 @@ export class NavalEngine {
   }
 
   public cycleSailLevel(): void {
-    this.sailLevel = (this.sailLevel + 1) % 3;
+    this.applySailLevelChange((this.sailLevel + 1) % 3);
   }
 
   public setSailLevel(level: number): void {
-    this.sailLevel = THREE.MathUtils.clamp(level, 0, 2);
+    this.applySailLevelChange(THREE.MathUtils.clamp(level, 0, 2));
+  }
+
+  private applySailLevelChange(nextLevel: number): void {
+    const clamped = THREE.MathUtils.clamp(nextLevel, 0, 2);
+    if (clamped === this.sailLevel) return;
+    const prev = this.sailLevel;
+    this.sailLevel = clamped;
+    this.audio.unlock();
+
+    if (clamped === 0 && prev > 0) {
+      this.audio.playAnchorDrop();
+      this.anchorStopPending = true;
+      this.anchorMinDelay = 0.85;
+      this.anchorSplashTimer = 0.41;
+      this.showBanner('Demir bırakılıyor...');
+    } else if (clamped > 0) {
+      this.anchorStopPending = false;
+      this.anchorSplashTimer = 0;
+      this.audio.playSailSet(clamped, prev === 0);
+      if (prev === 0) {
+        this.showBanner(clamped === 2 ? 'Demir alındı — Tam yelken!' : 'Demir alındı — Yarım yelken');
+      }
+    }
   }
 
   public orbitCamera(deltaYaw: number, deltaPitch: number): void {
@@ -916,8 +989,19 @@ export class NavalEngine {
     this.camDistance = THREE.MathUtils.clamp(this.camDistance + delta, 20, 68);
   }
 
-  public setWeather(weather: WeatherType): void {
+  public setWeather(weather: WeatherType, autoWeather?: boolean): void {
     this.weather = weather;
+    if (autoWeather !== undefined) {
+      this.autoWeather = autoWeather;
+    }
+    this.weatherFrontTimer = 44 + Math.random() * 28;
+  }
+
+  public setAutoWeather(autoWeather: boolean): void {
+    this.autoWeather = autoWeather;
+    if (autoWeather) {
+      this.weatherFrontTimer = Math.min(this.weatherFrontTimer, 22);
+    }
   }
 
   public setTimeOfDay(time: number, autoCycle: boolean): void {
@@ -994,6 +1078,7 @@ export class NavalEngine {
     );
     this.ocean.setIslands(this.world.islands, nextRegion.spawnX, nextRegion.spawnZ);
     this.weather = nextRegion.defaultWeather;
+    this.weatherFrontTimer = 40 + Math.random() * 26;
     this.timeOfDay = nextRegion.defaultTimeOfDay;
     this.inIceZone = nextRegion.forcedCold >= 0.45;
     this.ensureEnemyFleet();
@@ -1606,9 +1691,9 @@ export class NavalEngine {
     } else if (code === 'Digit5' || code === 'KeyV') {
       this.activateShipAbility();
     } else if (code === 'KeyW' || code === 'ArrowUp') {
-      if (this.sailLevel < 2) this.sailLevel = Math.min(2, this.sailLevel + 1);
+      if (this.sailLevel < 2) this.applySailLevelChange(this.sailLevel + 1);
     } else if (code === 'KeyS' || code === 'ArrowDown') {
-      if (this.sailLevel > 0) this.sailLevel = Math.max(0, this.sailLevel - 1);
+      if (this.sailLevel > 0) this.applySailLevelChange(this.sailLevel - 1);
     }
   }
 
@@ -1626,6 +1711,7 @@ export class NavalEngine {
     if (this.autoTimeCycle) {
       this.timeOfDay = (this.timeOfDay + dt / 150) % 1;
     }
+    this.updateDynamicWeatherFront(dt);
 
     const coldTarget = computeArcticFactor(
       this.playerShip.x,
@@ -1653,7 +1739,7 @@ export class NavalEngine {
       this.weather,
       _v1,
       this.scene,
-      () => this.audio.playThunder(),
+      (pan: number) => this.audio.playThunder(pan),
       coldTarget,
       {
         skyHex: this.currentRegion.skyTintHex,
@@ -1663,6 +1749,8 @@ export class NavalEngine {
     );
 
     const atm = this.skyWeather.state;
+    const baseExposure = THREE.MathUtils.clamp(this.graphics.exposure, 0.75, 1.6);
+    this.renderer.toneMappingExposure = baseExposure + atm.lightningFlash * 0.24;
 
     const lanternGlow = THREE.MathUtils.lerp(0.45, 2.8, atm.nightFactor);
     this.world.beaconMats.forEach((m) => {
@@ -1675,7 +1763,7 @@ export class NavalEngine {
     if (this.world.update(this.playerShip.x, this.playerShip.z)) {
       this.ocean.setIslands(this.world.islands, this.playerShip.x, this.playerShip.z);
     }
-    this.world.updateWind(elapsed, atm.stormFactor);
+    this.world.updateWind(elapsed, Math.min(1.4, atm.stormFactor * atm.windGust));
 
     const playerFwdX = -Math.sin(this.playerShip.heading);
     const playerFwdZ = -Math.cos(this.playerShip.heading);
@@ -1695,7 +1783,8 @@ export class NavalEngine {
       atm.fogColor,
       atm.fogDensity,
       atm.nightFactor,
-      atm.stormFactor
+      atm.stormFactor,
+      atm.rainFactor
     );
 
     this.updateEnemies(dt, elapsed, atm.stormWaveScale, atm.nightFactor);
@@ -1708,6 +1797,40 @@ export class NavalEngine {
     this.updateCamera(dt);
 
     const speedRatio = this.playerShip.speed / Math.max(1, this.playerShip.stats.maxSpeed);
+    if (atm.stormFactor > 0.32 && speedRatio > 0.34 && !this.playerShip.sinking) {
+      this.bowSprayTimer -= dt;
+      if (this.bowSprayTimer <= 0) {
+        this.bowSprayTimer = 0.085 + Math.random() * 0.075;
+        const bowDist = this.playerShip.spec.hullLength * 0.48;
+        const bowX = this.playerShip.x + playerFwdX * bowDist;
+        const bowZ = this.playerShip.z + playerFwdZ * bowDist;
+        const rightX = Math.cos(this.playerShip.heading);
+        const rightZ = -Math.sin(this.playerShip.heading);
+        for (let s = -1; s <= 1; s += 2) {
+          _v2.set(
+            bowX + rightX * s * 1.4,
+            this.playerShip.model.root.position.y + 1.15,
+            bowZ + rightZ * s * 1.4
+          );
+          this.spawnSpriteParticle(
+            _v2,
+            new THREE.Vector3(
+              rightX * s * (3.2 + Math.random() * 2.2) - playerFwdX * 1.6,
+              2.6 + Math.random() * 2.0,
+              rightZ * s * (3.2 + Math.random() * 2.2) - playerFwdZ * 1.6
+            ),
+            0xe0f2fe,
+            0.9,
+            3.1,
+            0.62,
+            5.8,
+            'foam',
+            0.52 * atm.stormFactor
+          );
+        }
+      }
+    }
+
     this.windSystem.update(
       elapsed,
       this.playerShip.x,
@@ -1718,14 +1841,22 @@ export class NavalEngine {
       this.currentSteer,
       this.playerShip.spec.hullWidth,
       this.playerShip.spec.hullLength,
-      atm.stormFactor,
+      THREE.MathUtils.clamp(atm.stormFactor * atm.windGust, 0, 1.45),
       atm.nightFactor,
       atm.coldFactor,
       atm.sunDir.y,
       this.abilityActiveTimer > 0
     );
 
-    this.audio.updateAmbience(speedRatio, this.weather, elapsed);
+    this.audio.updateAmbience(
+      speedRatio,
+      this.weather,
+      elapsed,
+      atm.stormFactor,
+      atm.rainFactor,
+      atm.windGust,
+      atm.coldFactor
+    );
 
     if (this.composer && !this.isSoftwareGl) {
       this.composer.render();
@@ -1765,6 +1896,40 @@ export class NavalEngine {
       }
     };
     this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private updateDynamicWeatherFront(dt: number): void {
+    if (!this.autoWeather) return;
+    this.weatherFrontTimer -= dt;
+    if (this.weatherFrontTimer > 0) return;
+
+    const pools: Record<WorldRegionId, WeatherType[]> = {
+      caribbean: ['clear', 'clear', 'rain', 'storm', 'fog'],
+      arctic: ['fog', 'rain', 'storm', 'storm', 'clear'],
+      volcanic: ['storm', 'fog', 'rain', 'clear', 'storm'],
+      ruins: ['fog', 'fog', 'rain', 'clear', 'storm'],
+      mesa: ['clear', 'clear', 'fog', 'rain', 'storm'],
+    };
+    const pool = (pools[this.currentRegion.id] || pools.caribbean).filter((w) => w !== this.weather);
+    const next = pool[Math.floor(Math.random() * pool.length)] || 'clear';
+    this.weather = next;
+    this.weatherFrontTimer = 42 + Math.random() * 34;
+
+    const label =
+      next === 'clear'
+        ? 'Açık Deniz — Rüzgâr sakinleşiyor'
+        : next === 'rain'
+        ? this.inIceZone
+          ? 'Kar Yağışı — Kuzey rüzgârı sertleşiyor'
+          : 'Sağanak Cephesi — Yağmur bastırıyor'
+        : next === 'storm'
+        ? this.inIceZone
+          ? 'Kuzey Tipisi — Dev dalgalar yükseliyor!'
+          : 'Fırtına Cephesi — Şimşekler çakıyor!'
+        : 'Yoğun Deniz Sisi — Görüş mesafesi düştü';
+
+    this.showBanner(label);
+    this.callbacks.onWeatherAutoChange?.(next);
   }
 
   private updatePlayerShip(dt: number, elapsed: number, stormScale: number, nightFactor: number): void {
@@ -1815,7 +1980,36 @@ export class NavalEngine {
       : 1;
 
     const targetSpeed = ship.stats.maxSpeed * abilitySpeedMult * targetSpeedRatio;
-    ship.speed = THREE.MathUtils.damp(ship.speed, targetSpeed, 1.8, dt);
+    const speedDampRate = this.sailLevel === 0 ? 2.45 : 1.8;
+    ship.speed = THREE.MathUtils.damp(ship.speed, targetSpeed, speedDampRate, dt);
+
+    if (this.anchorSplashTimer > 0) {
+      this.anchorSplashTimer -= dt;
+      if (this.anchorSplashTimer <= 0) {
+        const bowOffset = ship.spec.hullLength * 0.42;
+        const rightX = Math.cos(ship.heading);
+        const rightZ = -Math.sin(ship.heading);
+        const fwdX = -Math.sin(ship.heading);
+        const fwdZ = -Math.cos(ship.heading);
+        const ax = ship.x + fwdX * bowOffset + rightX * 1.6;
+        const az = ship.z + fwdZ * bowOffset + rightZ * 1.6;
+        const wy = sampleGerstnerWave(ax, az, elapsed, stormScale).height;
+        this.spawnWaterSplash(ax, wy, az, false);
+      }
+    }
+
+    if (this.anchorStopPending) {
+      this.anchorMinDelay = Math.max(0, this.anchorMinDelay - dt);
+      if (this.sailLevel > 0) {
+        this.anchorStopPending = false;
+      } else if (this.anchorMinDelay <= 0 && ship.speed <= 0.95) {
+        this.anchorStopPending = false;
+        this.audio.playAnchorSettled();
+        ship.model.root.rotation.x += 0.024;
+        this.camShake = Math.max(this.camShake, 0.16);
+        this.showBanner('Demir tuttu — Gemi durdu');
+      }
+    }
 
     const turnRate =
       ship.stats.turnSpeed *
@@ -1902,6 +2096,10 @@ export class NavalEngine {
     const targetPitch = Math.atan2(bowS.height - sternS.height, halfL * 2) * 0.85;
     const targetRoll = Math.atan2(portS.height - starS.height, halfW * 2) * 0.85;
 
+    const atmState = this.skyWeather.state;
+    const stormCrossRoll =
+      (atmState.windGust - 1.0) * atmState.stormFactor * 0.045 * Math.sin(elapsed * 1.45 + ship.id);
+
     ship.bankAngle = THREE.MathUtils.damp(ship.bankAngle, -steerInput * 0.08, 4, dt);
 
     ship.model.root.position.set(ship.x, avgY - 0.15, ship.z);
@@ -1910,7 +2108,7 @@ export class NavalEngine {
     ship.model.root.rotation.x = THREE.MathUtils.damp(ship.model.root.rotation.x, targetPitch, 5, dt);
     ship.model.root.rotation.z = THREE.MathUtils.damp(
       ship.model.root.rotation.z,
-      targetRoll + ship.bankAngle,
+      targetRoll + ship.bankAngle + stormCrossRoll,
       5,
       dt
     );
@@ -1935,13 +2133,12 @@ export class NavalEngine {
 
     // Update GPU cloth vertex wave, wind billow & backlit canvas translucency uniforms
     const cu = ship.model.clothUniforms;
-    const atmState = this.skyWeather.state;
     const abilityWindBoost = ship.isPlayer && this.abilityActiveTimer > 0 ? 0.28 : 0;
     cu.uTime.value = elapsed + ship.id * 1.73;
     cu.uWindStrength.value = THREE.MathUtils.clamp(
-      0.26 + speedRatio * 0.68 + atmState.stormFactor * 0.42 + abilityWindBoost,
+      0.26 + speedRatio * 0.68 + atmState.stormFactor * atmState.windGust * 0.44 + abilityWindBoost,
       0.22,
-      1.45
+      1.55
     );
     cu.uShipSpeedRatio.value = speedRatio;
     cu.uSunDir.value.copy(atmState.sunDir);
@@ -1951,10 +2148,13 @@ export class NavalEngine {
       1.15
     );
 
-    const flagSway = Math.sin(elapsed * 5.2 + ship.id) * 0.085;
+    const flagSpeed = 5.2 + atmState.stormFactor * 3.8;
+    const flagAmp = 0.085 + atmState.stormFactor * 0.055;
+    const flagSway = Math.sin(elapsed * flagSpeed + ship.id) * flagAmp;
     ship.model.flagMesh.rotation.y = Math.PI * 0.5 + flagSway;
     if (ship.model.sternFlagMesh) {
-      ship.model.sternFlagMesh.rotation.y = Math.PI * 0.5 + Math.sin(elapsed * 4.5 + ship.id + 1.1) * 0.075;
+      ship.model.sternFlagMesh.rotation.y =
+        Math.PI * 0.5 + Math.sin(elapsed * (flagSpeed * 0.88) + ship.id + 1.1) * (flagAmp * 0.9);
     }
 
     const lanternIntensity = THREE.MathUtils.lerp(0.45, 2.5, nightFactor);
@@ -1986,10 +2186,6 @@ export class NavalEngine {
       e.weakPointTimer = Math.max(0, e.weakPointTimer - dt);
       e.slowTimer = Math.max(0, e.slowTimer - dt);
       e.aiStateTimer -= dt;
-      if (e.aiStateTimer <= 0) {
-        e.aiStateTimer = 4 + Math.random() * 5;
-        e.aiCircleDir *= -1;
-      }
 
       const dx = this.playerShip.x - e.x;
       const dz = this.playerShip.z - e.z;
@@ -2002,27 +2198,57 @@ export class NavalEngine {
         continue;
       }
 
-      const isRamCharging = e.chargingAttack?.kind === 'ram';
+      // Lose aggro if player sails far out of combat range or is sinking
+      if (e.isHostile && (dist > 310 || this.playerShip.sinking)) {
+        e.isHostile = false;
+        e.chargingAttack = null;
+        e.patrolHeading = e.heading;
+      }
+
       const angleToPlayer = Math.atan2(-dx, -dz);
-      let desiredHeading = angleToPlayer;
-      if (!isRamCharging && dist < 72) {
-        desiredHeading = angleToPlayer + e.aiCircleDir * (Math.PI * 0.48);
+      const isRamCharging = e.isHostile && e.chargingAttack?.kind === 'ram';
+      let desiredHeading = e.patrolHeading;
+
+      if (e.isHostile) {
+        if (e.aiStateTimer <= 0) {
+          e.aiStateTimer = 4 + Math.random() * 5;
+          e.aiCircleDir *= -1;
+        }
+        desiredHeading = angleToPlayer;
+        if (!isRamCharging && dist < 72) {
+          desiredHeading = angleToPlayer + e.aiCircleDir * (Math.PI * 0.48);
+        }
+      } else {
+        if (e.aiStateTimer <= 0) {
+          e.aiStateTimer = 5 + Math.random() * 6;
+          e.patrolHeading += (Math.random() - 0.5) * 1.15;
+          e.aiCircleDir = Math.random() < 0.5 ? 1 : -1;
+        }
+        desiredHeading = e.patrolHeading;
+        // Steer politely clear of player ship while neutral so ships don't accidentally ram
+        if (dist < 42) {
+          desiredHeading = angleToPlayer + Math.PI + e.aiCircleDir * 0.55;
+        }
       }
 
       const nearIsl = this.isInsideIsland(e.x - Math.sin(e.heading) * 28, e.z - Math.cos(e.heading) * 28, 22);
       if (nearIsl) {
         desiredHeading = Math.atan2(-(e.x - nearIsl.x), -(e.z - nearIsl.z));
+        if (!e.isHostile) {
+          e.patrolHeading = desiredHeading;
+        }
       }
 
       let diff = desiredHeading - e.heading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
       const steer = THREE.MathUtils.clamp(diff * 1.4, -1, 1);
-      e.heading += steer * e.stats.turnSpeed * (isRamCharging ? 0.95 : 0.72) * dt;
+      e.heading += steer * e.stats.turnSpeed * (isRamCharging ? 0.95 : e.isHostile ? 0.72 : 0.48) * dt;
 
       const slowMult = e.slowTimer > 0 ? 0.45 : 1.0;
       const ramBoost = isRamCharging ? 1.42 : 1.0;
-      const targetSpd = e.stats.maxSpeed * (dist > 110 ? 0.85 : 0.65) * slowMult * ramBoost;
+      const baseSpdFactor = e.isHostile ? (dist > 110 ? 0.85 : 0.65) : 0.45;
+      const targetSpd = e.stats.maxSpeed * baseSpdFactor * slowMult * ramBoost;
       e.speed = THREE.MathUtils.damp(e.speed, targetSpd, 1.5, dt);
 
       e.x -= Math.sin(e.heading) * e.speed * dt;
@@ -2031,7 +2257,13 @@ export class NavalEngine {
 
       this.applyShipWavePhysics(e, dt, elapsed, stormScale, nightFactor, steer);
 
-      // AC Pirates Telegraph & Attack Execution
+      // Neutral ships never charge or fire attacks unless the player attacks them first
+      if (!e.isHostile) {
+        e.chargingAttack = null;
+        continue;
+      }
+
+      // AC Pirates Telegraph & Attack Execution (only when provoked)
       if (e.chargingAttack) {
         e.chargingAttack.timer -= dt;
         if (e.chargingAttack.timer <= 0) {
@@ -2170,6 +2402,19 @@ export class NavalEngine {
         } else {
           this.audio.playWaterSplash(p.kind === 'heavy' ? 1.2 : 0.75, atten);
         }
+        // Provoke enemy ships if a player shot lands right beside them
+        if (p.fromPlayer) {
+          const provokeR = isMortar ? p.aoeRadius + 14 : 24;
+          for (let t = 0; t < this.enemies.length; t++) {
+            const ship = this.enemies[t];
+            if (!ship || ship.sinking || ship.isHostile) continue;
+            const d = Math.hypot(p.pos.x - ship.x, p.pos.z - ship.z);
+            if (d <= provokeR) {
+              ship.isHostile = true;
+              this.showBanner(`${ship.spec.name} ateşe karşılık veriyor!`);
+            }
+          }
+        }
         impacted = true;
       }
 
@@ -2187,6 +2432,11 @@ export class NavalEngine {
     kind: 'broadside' | 'heavy' | 'mortar' | 'chain' = 'broadside'
   ): void {
     if (ship.sinking) return;
+
+    if (!ship.isPlayer && !ship.isHostile) {
+      ship.isHostile = true;
+      this.showBanner(`${ship.spec.name} ateşe karşılık veriyor!`);
+    }
 
     let finalDmg = dmg;
 
@@ -2510,6 +2760,7 @@ export class NavalEngine {
           z: e.z,
           hpRatio: e.hp / e.maxHp,
           isBoss: e.isBoss,
+          isHostile: e.isHostile,
           name: e.spec.name,
         })),
       islands: this.world.islands.map((isl) => ({

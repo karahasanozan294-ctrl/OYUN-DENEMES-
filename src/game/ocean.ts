@@ -347,6 +347,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform float uTime;
   uniform float uStormScale;
   uniform float uStormFactor;
+  uniform float uRainIntensity;
   uniform vec3 uSunDir;
   uniform vec3 uMoonDir;
   uniform vec3 uSunColor;
@@ -496,6 +497,21 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     return normalize(vec3((h0 - hx) * 2.85, 1.0, (h0 - hz) * 2.85));
   }
 
+  // Analytical expanding concentric raindrop impact ripples across near water surface
+  vec2 rainSplashRipples(vec2 p, float t) {
+    vec2 g = floor(p * 1.45);
+    vec2 f = fract(p * 1.45) - 0.5;
+    vec2 rnd = hash22(g);
+    float life = fract(t * 1.4 + rnd.x);
+    vec2 center = (rnd - 0.5) * 0.55;
+    vec2 diff = f - center;
+    float d = length(diff);
+    float radius = life * 0.45;
+    float ring = sin((d - radius) * 34.0) * exp(-abs(d - radius) * 14.0) * (1.0 - life);
+    vec2 dir = diff / max(d, 0.001);
+    return dir * ring * smoothstep(0.48, 0.05, d);
+  }
+
   float ggxD(float NdotH, float roughness) {
     float a = roughness * roughness;
     float a2 = a * a;
@@ -579,7 +595,10 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float nearFade = 1.0 - smoothstep(14.0, 130.0, dist);
     vec3 microN = waterMicroNormal(vWorldPos.xz, uTime, nearFade);
     float microStrength = (0.56 + uStormFactor * 0.18) * detailFade;
-    vec3 N = normalize(vWaveNormal + vec3(microN.x, 0.0, microN.z) * microStrength);
+    vec2 rainPerturb = uRainIntensity > 0.02
+      ? (rainSplashRipples(vWorldPos.xz, uTime) + rainSplashRipples(vWorldPos.xz * 1.65 + 7.3, uTime * 1.28)) * (uRainIntensity * 0.34 * nearFade)
+      : vec2(0.0);
+    vec3 N = normalize(vWaveNormal + vec3(microN.x * microStrength + rainPerturb.x, 0.0, microN.z * microStrength + rainPerturb.y));
 
     // Coastal shallow proximity & estimated optical water column depth
     float minShoreDist = 999.0;
@@ -754,6 +773,7 @@ export class OceanSystem {
         uTime: { value: 0 },
         uStormScale: { value: 1.0 },
         uStormFactor: { value: 0.0 },
+        uRainIntensity: { value: 0.0 },
         uSunDir: { value: new THREE.Vector3(0.5, 0.6, 0.4).normalize() },
         uMoonDir: { value: new THREE.Vector3(-0.4, 0.5, -0.5).normalize() },
         uSunColor: { value: new THREE.Color(0xfff1d6) },
@@ -815,7 +835,8 @@ export class OceanSystem {
     fogColor: THREE.Color,
     fogDensity: number,
     nightFactor: number,
-    stormFactor = 0
+    stormFactor = 0,
+    rainIntensity = 0
   ): void {
     const snapX = Math.round(playerX / 2.0) * 2.0;
     const snapZ = Math.round(playerZ / 2.0) * 2.0;
@@ -835,6 +856,7 @@ export class OceanSystem {
     u.uTime.value = elapsed;
     u.uStormScale.value = stormScale;
     u.uStormFactor.value = stormFactor;
+    u.uRainIntensity.value = rainIntensity;
     u.uSunDir.value.copy(sunDir);
     u.uMoonDir.value.copy(moonDir);
     u.uSunColor.value.copy(sunColor);

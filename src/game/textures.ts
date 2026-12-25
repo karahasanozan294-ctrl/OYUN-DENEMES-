@@ -880,86 +880,607 @@ export function createJackdawSailTexture(maxAnisotropy: number): THREE.CanvasTex
     ctx.setLineDash([]);
   });
 
-  // Twin weathered antique-gold horizontal battle stripes across top/bottom thirds
-  ctx.fillStyle = 'rgba(182, 134, 54, 0.42)';
-  ctx.fillRect(0, 26, 512, 16);
-  ctx.fillRect(0, 470, 512, 16);
+  // Ornate gilded filigree scrollwork border framing the black aft gaff spanker sail
+  ctx.strokeStyle = '#d9a434';
+  ctx.lineWidth = 18;
+  ctx.strokeRect(14, 14, 484, 484);
 
+  ctx.strokeStyle = '#8b6318';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(30, 30, 452, 452);
+
+  // Decorative golden Celtic/Baroque scrollwork loops along all 4 sail borders
+  ctx.strokeStyle = '#e5b74a';
+  ctx.lineWidth = 4.5;
+  for (let i = 44; i <= 468; i += 34) {
+    // Top & bottom border filigree
+    ctx.beginPath();
+    ctx.arc(i, 22, 9, 0, Math.PI * 1.45);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(i, 490, 9, Math.PI, Math.PI * 2.45);
+    ctx.stroke();
+    // Left (luff) & right (leech) border filigree
+    ctx.beginPath();
+    ctx.arc(22, i, 9, -Math.PI * 0.5, Math.PI * 0.95);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(490, i, 9, Math.PI * 0.5, Math.PI * 1.95);
+    ctx.stroke();
+  }
+
+  // Golden Phoenix / Jackdaw Bird Emblem in the center of the black gaff sail
   ctx.save();
-  ctx.translate(256, 256);
+  ctx.translate(256, 258);
 
-  // Swept feathered Jackdaw wings flaring outward (aged ochre-gold)
-  ctx.fillStyle = '#c89b45';
+  // Subtle dark-gold aura ring behind crest
+  const birdGlow = ctx.createRadialGradient(0, -14, 12, 0, -14, 145);
+  birdGlow.addColorStop(0, 'rgba(229, 181, 64, 0.24)');
+  birdGlow.addColorStop(1, 'rgba(229, 181, 64, 0)');
+  ctx.fillStyle = birdGlow;
+  ctx.beginPath();
+  ctx.arc(0, -14, 145, 0, Math.PI * 2);
+  ctx.fill();
+
+  const goldGrad = ctx.createLinearGradient(0, -145, 0, 145);
+  goldGrad.addColorStop(0, '#f4d06f');
+  goldGrad.addColorStop(0.5, '#dfab35');
+  goldGrad.addColorStop(1, '#a97719');
+  ctx.fillStyle = goldGrad;
+
+  // Sweeping raised Jackdaw wings (paired mirrored multi-feather silhouette)
   [-1, 1].forEach((side) => {
     ctx.save();
     ctx.scale(side, 1);
-    for (let f = 0; f < 5; f++) {
+    for (let f = 0; f < 6; f++) {
+      const topY = -132 + f * 22;
+      const tipX = 148 - f * 15;
+      const tipY = -126 + f * 28;
       ctx.beginPath();
-      ctx.moveTo(48, -10 + f * 14);
-      ctx.quadraticCurveTo(132 + f * 8, -48 + f * 18, 198 - f * 14, -18 + f * 24);
-      ctx.quadraticCurveTo(126, 4 + f * 16, 44, 16 + f * 10);
+      ctx.moveTo(14, -18 + f * 11);
+      ctx.quadraticCurveTo(68, topY + 26, tipX, tipY);
+      ctx.quadraticCurveTo(78, -8 + f * 18, 12, 18 + f * 9);
       ctx.closePath();
       ctx.fill();
     }
+    // Sharp fanned taloned leg / side plume
+    ctx.beginPath();
+    ctx.moveTo(10, 48);
+    ctx.lineTo(44, 108);
+    ctx.lineTo(24, 96);
+    ctx.lineTo(14, 68);
+    ctx.closePath();
+    ctx.fill();
     ctx.restore();
   });
 
-  // Crossed curved cutlasses behind skull (weathered ivory-bone & bronze hilts)
-  ctx.lineCap = 'round';
-  ctx.strokeStyle = '#d9ccb2';
-  ctx.lineWidth = 15;
+  // Central bird torso, proud crest head & sharp fanned tail feathers
   ctx.beginPath();
-  ctx.moveTo(-124, 118);
-  ctx.quadraticCurveTo(-8, 14, 118, -102);
-  ctx.moveTo(124, 118);
-  ctx.quadraticCurveTo(8, 14, -118, -102);
-  ctx.stroke();
-
-  ctx.strokeStyle = '#c89b45';
-  ctx.lineWidth = 13;
-  ctx.beginPath();
-  ctx.moveTo(-136, 72);
-  ctx.lineTo(-82, 126);
-  ctx.moveTo(136, 72);
-  ctx.lineTo(82, 126);
-  ctx.stroke();
-
-  // Iconic AC4 Jackdaw Skull (cream-ivory with dark weathered eye sockets)
-  ctx.fillStyle = '#dfd4bc';
-  ctx.beginPath();
-  ctx.arc(0, -24, 68, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(-40, 14);
-  ctx.lineTo(40, 14);
-  ctx.lineTo(32, 66);
-  ctx.lineTo(-32, 66);
+  ctx.moveTo(0, -96);
+  ctx.lineTo(-14, -74);
+  ctx.lineTo(-22, -82); // sharp hooked beak facing left
+  ctx.lineTo(-10, -56);
+  ctx.lineTo(-18, 12);
+  ctx.lineTo(0, 146); // long pointed tail tip
+  ctx.lineTo(18, 12);
+  ctx.lineTo(10, -56);
+  ctx.lineTo(14, -74);
   ctx.closePath();
   ctx.fill();
 
-  // Subtle brow shadow & cheek hollows
-  ctx.fillStyle = '#221c18';
+  // Inner dark feather chest etching for crisp detail
+  ctx.strokeStyle = '#18171c';
+  ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.ellipse(-25, -18, 18, 21, -0.18, 0, Math.PI * 2);
-  ctx.ellipse(25, -18, 18, 21, 0.18, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  ctx.lineTo(-10, 22);
-  ctx.lineTo(10, 22);
-  ctx.closePath();
-  ctx.fill();
-  // Teeth gaps
-  ctx.fillRect(-20, 42, 7, 26);
-  ctx.fillRect(-3.5, 42, 7, 26);
-  ctx.fillRect(13, 42, 7, 26);
+  ctx.moveTo(0, -48);
+  ctx.lineTo(0, 96);
+  ctx.moveTo(-10, -14);
+  ctx.lineTo(0, 8);
+  ctx.lineTo(10, -14);
+  ctx.stroke();
 
-  // Subtle salt/gunsmoke weathering speckles over emblem
-  ctx.fillStyle = 'rgba(34, 28, 24, 0.22)';
-  for (let i = 0; i < 36; i++) {
-    ctx.fillRect((Math.random() - 0.5) * 320, (Math.random() - 0.5) * 260, 3 + Math.random() * 18, 2 + Math.random() * 5);
-  }
   ctx.restore();
+
+  // Subtle sea-salt weathering over crest
+  ctx.fillStyle = 'rgba(20, 18, 16, 0.16)';
+  for (let i = 0; i < 24; i++) {
+    ctx.fillRect(48 + Math.random() * 416, 48 + Math.random() * 416, 3 + Math.random() * 14, 2 + Math.random() * 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+export function createJackdawTrimSailTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(512, 512);
+  drawCanvasWeaveAndSeams(ctx, '#18191e', 512, 512);
+
+  // Subtle black weathered gradient toward top & bottom clews
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
+  grad.addColorStop(0, 'rgba(10, 11, 14, 0.28)');
+  grad.addColorStop(0.5, 'rgba(34, 36, 42, 0.08)');
+  grad.addColorStop(1, 'rgba(10, 11, 14, 0.36)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Bright gold hem trim along edges & sweeping curved golden crescent arcs
+  ctx.strokeStyle = '#d9a434';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(8, 8, 496, 496);
+
+  [-1, 1].forEach((side) => {
+    ctx.save();
+    ctx.translate(256, 256);
+    ctx.scale(side, 1);
+
+    // Sweeping outer golden crescent wing arc (matches Jackdaw 4-tier square sails)
+    ctx.strokeStyle = '#e3b242';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(234, -220);
+    ctx.quadraticCurveTo(135, 36, 232, 234);
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(217, 164, 52, 0.55)';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(206, -190);
+    ctx.quadraticCurveTo(116, 40, 204, 220);
+    ctx.stroke();
+
+    ctx.restore();
+  });
+
+  // Lower golden double-chevron crest arc
+  ctx.strokeStyle = '#d9a434';
+  ctx.lineWidth = 9;
+  ctx.beginPath();
+  ctx.moveTo(96, 448);
+  ctx.quadraticCurveTo(256, 336, 416, 448);
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+export function createJackdawFlagTexture(maxAnisotropy: number): THREE.CanvasTexture {
+  const [canvas, ctx] = makeCanvas(256, 128);
+  ctx.fillStyle = '#141519';
+  ctx.fillRect(0, 0, 256, 128);
+
+  // Subtle tattered cloth sheen
+  ctx.fillStyle = 'rgba(255,255,255,0.04)';
+  for (let x = 0; x < 256; x += 8) {
+    ctx.fillRect(x, 0, 2, 128);
+  }
+
+  ctx.save();
+  ctx.translate(118, 64);
+
+  // White crossed bones
+  ctx.strokeStyle = '#e8e2d4';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-46, 34);
+  ctx.lineTo(46, -34);
+  ctx.moveTo(46, 34);
+  ctx.lineTo(-46, -34);
+  ctx.stroke();
+
+  // Crisp white skull
+  ctx.fillStyle = '#f0ebe0';
+  ctx.beginPath();
+  ctx.arc(0, -10, 24, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(-13, 6, 26, 16);
+
+  ctx.fillStyle = '#141519';
+  ctx.beginPath();
+  ctx.arc(-9, -9, 6, 0, Math.PI * 2);
+  ctx.arc(9, -9, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillRect(-7, 13, 3, 9);
+  ctx.fillRect(-1.5, 13, 3, 9);
+  ctx.fillRect(4, 13, 3, 9);
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+export function createLegendarySailTexture(
+  shipId: string,
+  baseColorHex: number,
+  emblemColorHex: number,
+  maxAnisotropy: number
+): THREE.CanvasTexture | null {
+  const supported = new Set([
+    'legendary_impoluto',
+    'legendary_dama_negra',
+    'legendary_hms_prince',
+    'legendary_royal_sovereign',
+    'legendary_hms_fearless',
+    'legendary_queen_anne',
+    'legendary_storm_fortress',
+  ]);
+  if (!supported.has(shipId)) return null;
+
+  const [canvas, ctx] = makeCanvas(512, 512);
+  const baseCol = new THREE.Color(baseColorHex);
+  const embCol = new THREE.Color(emblemColorHex);
+  const baseHex = `#${baseCol.getHexString()}`;
+  const embHex = `#${embCol.getHexString()}`;
+
+  drawCanvasWeaveAndSeams(ctx, baseHex, 512, 512);
+
+  // Authentic stitched sailcloth repair patches for battle-hardened legendary warships
+  const patches: [number, number, number, number, string][] = [
+    [54, 84, 52, 38, 'rgba(255, 240, 210, 0.08)'],
+    [392, 356, 56, 44, 'rgba(18, 12, 10, 0.24)'],
+  ];
+  patches.forEach(([x, y, pw, ph, fill]) => {
+    ctx.fillStyle = fill;
+    ctx.fillRect(x, y, pw, ph);
+    ctx.strokeStyle = 'rgba(24, 16, 10, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.strokeRect(x, y, pw, ph);
+    ctx.setLineDash([]);
+  });
+
+  if (shipId === 'legendary_impoluto') {
+    // Scorched blackened lower hem + jagged Spanish Imperial war stripes
+    const scorchGrad = ctx.createLinearGradient(0, 320, 0, 512);
+    scorchGrad.addColorStop(0, 'rgba(15, 10, 10, 0)');
+    scorchGrad.addColorStop(1, 'rgba(12, 8, 8, 0.72)');
+    ctx.fillStyle = scorchGrad;
+    ctx.fillRect(0, 320, 512, 192);
+
+    ctx.fillStyle = 'rgba(20, 12, 12, 0.78)';
+    ctx.fillRect(0, 24, 512, 22);
+    ctx.fillRect(0, 466, 512, 22);
+    ctx.fillStyle = 'rgba(218, 165, 52, 0.65)';
+    ctx.fillRect(0, 46, 512, 6);
+    ctx.fillRect(0, 460, 512, 6);
+
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Swept obsidian-black war wings behind lance
+    ctx.fillStyle = '#181111';
+    [-1, 1].forEach((side) => {
+      ctx.save();
+      ctx.scale(side, 1);
+      ctx.beginPath();
+      ctx.moveTo(16, -24);
+      ctx.quadraticCurveTo(132, -88, 196, -18);
+      ctx.lineTo(148, 22);
+      ctx.lineTo(176, 62);
+      ctx.quadraticCurveTo(88, 36, 18, 42);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    });
+
+    // Golden Horned Ramming Lance / Trident Crest
+    ctx.fillStyle = embHex;
+    ctx.beginPath();
+    ctx.moveTo(0, -158);
+    ctx.lineTo(32, -48);
+    ctx.lineTo(96, -86);
+    ctx.lineTo(48, 18);
+    ctx.lineTo(84, 92);
+    ctx.lineTo(18, 56);
+    ctx.lineTo(0, 152);
+    ctx.lineTo(-18, 56);
+    ctx.lineTo(-84, 92);
+    ctx.lineTo(-48, 18);
+    ctx.lineTo(-96, -86);
+    ctx.lineTo(-32, -48);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#240c0c';
+    ctx.beginPath();
+    ctx.moveTo(0, -82);
+    ctx.lineTo(18, 0);
+    ctx.lineTo(0, 62);
+    ctx.lineTo(-18, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (shipId === 'legendary_dama_negra') {
+    // Weathered storm-ash linen sails with subtle sea-grime & crimson Spanish Order cross (matching La Dama Negra)
+    const grimeGrad = ctx.createLinearGradient(0, 0, 0, 512);
+    grimeGrad.addColorStop(0, 'rgba(30, 34, 32, 0.28)');
+    grimeGrad.addColorStop(0.5, 'rgba(30, 34, 32, 0.04)');
+    grimeGrad.addColorStop(1, 'rgba(22, 24, 24, 0.36)');
+    ctx.fillStyle = grimeGrad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    ctx.strokeStyle = 'rgba(130, 26, 26, 0.42)';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(20, 20, 472, 472);
+
+    ctx.save();
+    ctx.translate(256, 242);
+
+    // Ornate Spanish Crimson Cross with Gold Filigree center
+    ctx.fillStyle = '#8d1b1b';
+    ctx.beginPath();
+    ctx.moveTo(0, -138);
+    ctx.lineTo(38, -38);
+    ctx.lineTo(138, 0);
+    ctx.lineTo(38, 38);
+    ctx.lineTo(0, 138);
+    ctx.lineTo(-38, 38);
+    ctx.lineTo(-138, 0);
+    ctx.lineTo(-38, -38);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = '#d49a2a';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+
+    ctx.fillStyle = '#e5b84b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (shipId === 'legendary_hms_prince') {
+    // Classic Royal Navy Admiral battle bands (deep navy blue + antique gold)
+    ctx.fillStyle = 'rgba(22, 42, 74, 0.85)';
+    ctx.fillRect(0, 26, 512, 34);
+    ctx.fillRect(0, 452, 512, 34);
+    ctx.fillStyle = 'rgba(196, 146, 48, 0.82)';
+    ctx.fillRect(0, 62, 512, 9);
+    ctx.fillRect(0, 441, 512, 9);
+
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Crossed Royal Navy Admiral anchor/scepter shafts
+    ctx.strokeStyle = '#1e355c';
+    ctx.lineWidth = 14;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-108, 108);
+    ctx.lineTo(108, -108);
+    ctx.moveTo(108, 108);
+    ctx.lineTo(-108, -108);
+    ctx.stroke();
+
+    // Heraldic Royal Shield
+    ctx.fillStyle = '#8b1e1e';
+    ctx.strokeStyle = '#b98324';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(-66, -42);
+    ctx.lineTo(66, -42);
+    ctx.lineTo(62, 36);
+    ctx.quadraticCurveTo(0, 102, 0, 102);
+    ctx.quadraticCurveTo(0, 102, -62, 36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Gold Lion/Fleur emblem inside shield
+    ctx.fillStyle = '#e5b84b';
+    ctx.beginPath();
+    ctx.moveTo(0, -24);
+    ctx.lineTo(24, 8);
+    ctx.lineTo(12, 56);
+    ctx.lineTo(-12, 56);
+    ctx.lineTo(-24, 8);
+    ctx.closePath();
+    ctx.fill();
+
+    // 5-Pointed Royal Crown perched over the shield
+    ctx.fillStyle = '#c48d24';
+    ctx.beginPath();
+    ctx.moveTo(-68, -56);
+    ctx.lineTo(-82, -124);
+    ctx.lineTo(-34, -84);
+    ctx.lineTo(0, -142);
+    ctx.lineTo(34, -84);
+    ctx.lineTo(82, -124);
+    ctx.lineTo(68, -56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillRect(-70, -56, 140, 16);
+    ctx.restore();
+  } else if (shipId === 'legendary_royal_sovereign') {
+    // Natural cream-ivory weathered Admiralty sailcloth with subtle royal crimson & gold insignia
+    ctx.fillStyle = 'rgba(138, 22, 24, 0.45)';
+    ctx.fillRect(0, 22, 512, 16);
+    ctx.fillRect(0, 474, 512, 16);
+    ctx.fillStyle = 'rgba(212, 165, 48, 0.55)';
+    ctx.fillRect(0, 38, 512, 4);
+    ctx.fillRect(0, 470, 512, 4);
+
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Laurel wreath arcs in burnished gold
+    ctx.strokeStyle = 'rgba(196, 143, 38, 0.85)';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(0, 8, 120, Math.PI * 0.68, Math.PI * 1.28);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, 8, 120, -Math.PI * 0.28, Math.PI * 0.32);
+    ctx.stroke();
+
+    // Deep Crimson Royal Coat-of-Arms Medallion
+    ctx.fillStyle = '#8d191c';
+    ctx.strokeStyle = '#d4a030';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.arc(0, 14, 52, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sovereign Cross inside medallion
+    ctx.fillStyle = '#e7bd4b';
+    ctx.fillRect(-9, -24, 18, 76);
+    ctx.fillRect(-38, 5, 76, 18);
+
+    // Towering Imperial Crown crest above
+    ctx.fillStyle = '#d49d28';
+    ctx.beginPath();
+    ctx.moveTo(-68, -48);
+    ctx.lineTo(-82, -114);
+    ctx.lineTo(-34, -76);
+    ctx.lineTo(0, -134);
+    ctx.lineTo(34, -76);
+    ctx.lineTo(82, -114);
+    ctx.lineTo(68, -48);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#8d191c';
+    ctx.fillRect(-66, -56, 132, 13);
+    ctx.restore();
+  } else if (shipId === 'legendary_hms_fearless') {
+    // Weathered pitch-charcoal Admiralty battle sails (matching HMS Fearless silhouette)
+    const sootGrad = ctx.createLinearGradient(0, 0, 0, 512);
+    sootGrad.addColorStop(0, 'rgba(12, 12, 14, 0.34)');
+    sootGrad.addColorStop(0.5, 'rgba(42, 44, 48, 0.12)');
+    sootGrad.addColorStop(1, 'rgba(10, 10, 12, 0.42)');
+    ctx.fillStyle = sootGrad;
+    ctx.fillRect(0, 0, 512, 512);
+
+    ctx.fillStyle = 'rgba(153, 27, 27, 0.42)';
+    ctx.fillRect(0, 26, 512, 14);
+    ctx.fillRect(0, 472, 512, 14);
+
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Subtle dark-crimson & gold Royal Navy battle cross
+    ctx.fillStyle = '#b91c1c';
+    ctx.strokeStyle = '#c48d24';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(0, -116);
+    ctx.lineTo(28, -28);
+    ctx.lineTo(116, 0);
+    ctx.lineTo(28, 28);
+    ctx.lineTo(0, 116);
+    ctx.lineTo(-28, 28);
+    ctx.lineTo(-116, 0);
+    ctx.lineTo(-28, -28);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#1c1d21';
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (shipId === 'legendary_queen_anne') {
+    // Blackbeard's iconic horned skeleton piercing a bleeding heart motif
+    ctx.fillStyle = 'rgba(153, 27, 27, 0.55)';
+    ctx.fillRect(0, 22, 512, 24);
+    ctx.fillRect(0, 466, 512, 24);
+
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Flaming red spear & hourglass silhouette
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.moveTo(-132, 118);
+    ctx.lineTo(132, -118);
+    ctx.stroke();
+
+    ctx.fillStyle = '#e5d6b8';
+    ctx.beginPath();
+    ctx.arc(0, -28, 56, 0, Math.PI * 2);
+    ctx.fill();
+    // Horns
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(-36, -64);
+    ctx.quadraticCurveTo(-78, -118, -42, -148);
+    ctx.moveTo(36, -64);
+    ctx.quadraticCurveTo(78, -118, 42, -148);
+    ctx.stroke();
+
+    // Skull features
+    ctx.fillStyle = '#241516';
+    ctx.beginPath();
+    ctx.arc(-20, -24, 14, 0, Math.PI * 2);
+    ctx.arc(20, -24, 14, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Crimson heart below
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.moveTo(0, 126);
+    ctx.bezierCurveTo(-68, 72, -56, 18, 0, 48);
+    ctx.bezierCurveTo(56, 18, 68, 72, 0, 126);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else {
+    // Storm Fortress: Jagged crimson lightning crown over dark iron fortress emblem
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.72)';
+    ctx.fillRect(0, 22, 512, 26);
+    ctx.fillRect(0, 464, 512, 26);
+    ctx.save();
+    ctx.translate(256, 256);
+
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.arc(0, 0, 126, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.moveTo(-98, 68);
+    ctx.lineTo(-116, -62);
+    ctx.lineTo(-46, 6);
+    ctx.lineTo(0, -108);
+    ctx.lineTo(46, 6);
+    ctx.lineTo(116, -62);
+    ctx.lineTo(98, 68);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lightning bolts flanking fortress crown
+    ctx.fillStyle = '#ef4444';
+    [-1, 1].forEach((side) => {
+      ctx.beginPath();
+      ctx.moveTo(side * 42, -138);
+      ctx.lineTo(side * 12, -52);
+      ctx.lineTo(side * 48, -52);
+      ctx.lineTo(side * 14, 48);
+      ctx.lineTo(side * 76, -66);
+      ctx.lineTo(side * 38, -66);
+      ctx.closePath();
+      ctx.fill();
+    });
+    ctx.restore();
+  }
+
+  // Subtle distressed cloth brush scratches over painted emblem
+  ctx.fillStyle = `rgba(${Math.round(baseCol.r * 255)},${Math.round(baseCol.g * 255)},${Math.round(baseCol.b * 255)},0.18)`;
+  for (let i = 0; i < 28; i++) {
+    ctx.fillRect((Math.random() - 0.5) * 320 + 256, (Math.random() - 0.5) * 320 + 256, 4 + Math.random() * 24, 2 + Math.random() * 5);
+  }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

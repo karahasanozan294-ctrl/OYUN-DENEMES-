@@ -24,6 +24,7 @@ export interface PlayerProgress {
   soundEnabled: boolean;
   autoTimeCycle: boolean;
   timeOfDay: number; // 0..1 (0.25 = dawn, 0.5 = noon, 0.75 = sunset, 0.0/1.0 = midnight)
+  autoWeather: boolean;
   weather: WeatherType;
 }
 
@@ -47,12 +48,13 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
   infamy: 0,
   shipsSunk: 0,
   selectedShipId: 'brig_jackdaw',
-  unlockedShips: ['schooner_black_dragon', 'schooner_labuse', 'brig_jackdaw', 'legendary_impoluto'],
+  unlockedShips: ['schooner_black_dragon', 'schooner_labuse', 'brig_jackdaw', 'legendary_impoluto', 'legendary_royal_sovereign'],
   upgrades: {
     schooner_black_dragon: { ...DEFAULT_UPGRADES },
     schooner_labuse: { ...DEFAULT_UPGRADES },
     brig_jackdaw: { ...DEFAULT_UPGRADES },
     legendary_impoluto: { ...DEFAULT_UPGRADES },
+    legendary_royal_sovereign: { ...DEFAULT_UPGRADES },
   },
   selectedCaptainId: 'captain_alonzo',
   unlockedCaptains: ['captain_alonzo', 'captain_kenway'],
@@ -70,6 +72,7 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
   soundEnabled: true,
   autoTimeCycle: true,
   timeOfDay: 0.64, // Dramatic golden hour afternoon initially
+  autoWeather: true,
   weather: 'clear',
 };
 

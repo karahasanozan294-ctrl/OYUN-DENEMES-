@@ -109,6 +109,7 @@ export function App() {
         timeOfDay: initial.timeOfDay,
         autoTimeCycle: initial.autoTimeCycle,
         weather: initial.weather,
+        autoWeather: initial.autoWeather,
         soundEnabled: initial.soundEnabled,
         captainId: initial.selectedCaptainId,
         assignedCrew: initial.assignedCrew,
@@ -133,6 +134,9 @@ export function App() {
           // Handled via hud.isSunk overlay
         },
         onContextLost: (lost) => setContextLost(lost),
+        onWeatherAutoChange: (weather) => {
+          setProgress((prev) => ({ ...prev, weather }));
+        },
       }
     );
 
@@ -214,9 +218,17 @@ export function App() {
     }
   }, [progress, hud.isSunk]);
 
-  const handleChangeWeather = useCallback((weather: WeatherType) => {
-    engineRef.current?.setWeather(weather);
-    setProgress((prev) => ({ ...prev, weather }));
+  const handleChangeWeather = useCallback((weather: WeatherType, autoWeather = false) => {
+    engineRef.current?.setWeather(weather, autoWeather);
+    setProgress((prev) => ({ ...prev, weather, autoWeather }));
+  }, []);
+
+  const handleToggleAutoWeather = useCallback(() => {
+    setProgress((prev) => {
+      const nextAuto = !prev.autoWeather;
+      engineRef.current?.setAutoWeather(nextAuto);
+      return { ...prev, autoWeather: nextAuto };
+    });
   }, []);
 
   const handleChangeTime = useCallback((timeOfDay: number, autoTimeCycle: boolean) => {
@@ -382,6 +394,7 @@ export function App() {
         onOrbitCamera={(dx, dy) => engineRef.current?.orbitCamera(dx, dy)}
         onZoomCamera={(delta) => engineRef.current?.zoomCamera(delta)}
         onChangeWeather={handleChangeWeather}
+        onToggleAutoWeather={handleToggleAutoWeather}
         onChangeTime={handleChangeTime}
         onChangeQuality={handleChangeQuality}
         onChangeGraphics={handleChangeGraphics}

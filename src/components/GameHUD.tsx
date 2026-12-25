@@ -62,7 +62,8 @@ interface GameHUDProps {
   onChangeControlMode: (mode: ControlMode) => void;
   onOrbitCamera: (dx: number, dy: number) => void;
   onZoomCamera: (delta: number) => void;
-  onChangeWeather: (w: WeatherType) => void;
+  onChangeWeather: (w: WeatherType, auto?: boolean) => void;
+  onToggleAutoWeather: () => void;
   onChangeTime: (time: number, auto: boolean) => void;
   onChangeQuality: (q: QualityPreset) => void;
   onChangeGraphics: (g: GraphicsSettings) => void;
@@ -76,6 +77,13 @@ function getTimeLabel(t: number): string {
   if (t >= 0.34 && t < 0.66) return 'Gündüz';
   if (t >= 0.66 && t < 0.8) return 'Gün Batımı';
   return 'Gece';
+}
+
+function getWeatherLabel(w: WeatherType, inIceZone: boolean): string {
+  if (w === 'clear') return 'Açık Deniz';
+  if (w === 'rain') return inIceZone ? 'Kar Yağışı' : 'Sağanak';
+  if (w === 'storm') return inIceZone ? 'Tipi / Fırtına' : 'Fırtına';
+  return 'Yoğun Sis';
 }
 
 export const GameHUD: React.FC<GameHUDProps> = ({
@@ -98,6 +106,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOrbitCamera,
   onZoomCamera,
   onChangeWeather,
+  onToggleAutoWeather,
   onChangeTime,
   onChangeQuality,
   onChangeGraphics,
@@ -236,12 +245,17 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   const dz = (en.z - hud.playerZ) * 0.12;
                   const dist = Math.hypot(dx, dz);
                   const clampScale = dist > 42 ? 42 / dist : 1;
+                  const blipStyle = en.isHostile
+                    ? en.isBoss
+                      ? 'h-2.5 w-2.5 bg-amber-400'
+                      : 'h-2 w-2 bg-rose-500'
+                    : en.isBoss
+                    ? 'h-2.5 w-2.5 bg-amber-200/70'
+                    : 'h-2 w-2 bg-slate-300/75';
                   return (
                     <div
                       key={en.id}
-                      className={`absolute rounded-full ${
-                        en.isBoss ? 'h-2.5 w-2.5 bg-amber-400' : 'h-2 w-2 bg-rose-500'
-                      }`}
+                      className={`absolute rounded-full ${blipStyle}`}
                       style={{
                         transform: `translate(${dx * clampScale}px, ${dz * clampScale}px)`,
                       }}
@@ -274,10 +288,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   />
                 </div>
 
-                <div className="mt-1 flex items-center justify-between text-[10px] sm:text-[11px] text-slate-300 font-mono-num">
-                  <span>{hud.hp} HP</span>
+                <div className="mt-1 flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-slate-300 font-mono-num">
+                  <span className="shrink-0">{hud.hp} HP</span>
                   <span className={`truncate ${hud.inIceZone ? 'text-sky-300 font-semibold' : ''}`}>
-                    {hud.speedKnots}kn · {hud.inIceZone ? 'Buz / Kar' : getTimeLabel(hud.timeOfDay)}
+                    {hud.speedKnots}kn · {getTimeLabel(hud.timeOfDay)} · {getWeatherLabel(hud.weather, hud.inIceZone)}
                   </span>
                 </div>
                 <div className="mt-0.5 text-[10px] text-amber-300/85 font-semibold truncate">
@@ -530,19 +544,31 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           <div>
-            <div className="text-xs font-medium text-slate-300 mb-1.5">Hava Durumu</div>
+            <div className="flex items-center justify-between text-xs mb-1.5">
+              <span className="font-medium text-slate-300">
+                Hava: {getWeatherLabel(hud.weather, hud.inIceZone)}
+              </span>
+              <button
+                onClick={onToggleAutoWeather}
+                className={`rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                  progress.autoWeather ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                {progress.autoWeather ? 'Otomatik' : 'Sabit'}
+              </button>
+            </div>
             <div className="grid grid-cols-2 gap-1.5">
               {[
                 { id: 'clear' as WeatherType, label: 'Açık Deniz', Icon: Sun },
-                { id: 'rain' as WeatherType, label: 'Sağanak', Icon: CloudRain },
-                { id: 'storm' as WeatherType, label: 'Fırtına', Icon: CloudLightning },
+                { id: 'rain' as WeatherType, label: hud.inIceZone ? 'Kar Yağışı' : 'Sağanak', Icon: CloudRain },
+                { id: 'storm' as WeatherType, label: hud.inIceZone ? 'Tipi / Fırtına' : 'Fırtına', Icon: CloudLightning },
                 { id: 'fog' as WeatherType, label: 'Yoğun Sis', Icon: Waves },
               ].map(({ id, label, Icon }) => (
                 <button
                   key={id}
-                  onClick={() => onChangeWeather(id)}
+                  onClick={() => onChangeWeather(id, false)}
                   className={`flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
-                    progress.weather === id
+                    hud.weather === id
                       ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                       : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
                   }`}
