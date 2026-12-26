@@ -575,7 +575,7 @@ export function App() {
   }, [progress.soundEnabled]);
 
   return (
-    <main className="relative h-dvh w-screen overflow-hidden bg-[#06101a]">
+    <main className="relative h-dvh w-full overflow-hidden bg-[#06101a]">
       {/* Dedicated isolated WebGL mount node */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full" />
       <OfflineIndicator />

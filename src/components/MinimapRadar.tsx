@@ -384,7 +384,7 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
     <button
       type="button"
       onClick={() => setZoomedOut((z) => !z)}
-      className="pointer-events-auto relative h-[96px] w-[96px] sm:h-[112px] sm:w-[112px] shrink-0 rounded-full shadow-xl transition-transform active:scale-95 focus:outline-none"
+      className="hud-minimap pointer-events-auto relative h-[96px] w-[96px] sm:h-[112px] sm:w-[112px] shrink-0 rounded-full shadow-xl transition-transform active:scale-95 focus:outline-none"
       title={`Korsan Pusulası · Yakınlaştırma: ${zoomedOut ? '380m' : '220m'} (dokun)`}
       aria-label="Korsan pusulası ve mini harita yakınlaştırma"
     >

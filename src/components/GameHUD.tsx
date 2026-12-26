@@ -206,23 +206,23 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       />
 
       {/* TOP BAR + TARGET LOCK (Never overlaps central 3D ship) */}
-      <div className="relative z-20 flex flex-col gap-1.5 hud-safe-top">
-        <header className="flex w-full items-start justify-between gap-1.5 sm:gap-2">
+      <div className="relative z-20 flex w-full min-w-0 flex-col gap-1.5 hud-safe-top">
+        <header className="flex w-full min-w-0 items-start justify-between gap-1.5 sm:gap-2">
           {/* Left: Compact Ship Status + Wave/Quest/Fleet Cards */}
           {!zenMode ? (
-            <div className="pointer-events-auto flex flex-1 flex-col items-start gap-1.5 min-w-0 max-w-[200px] sm:max-w-[244px]">
+            <div className="hud-left-stack pointer-events-auto flex flex-1 flex-col items-start gap-1.5 min-w-0 max-w-[200px] sm:max-w-[244px]">
               {/* Compact Ship HP & Gold Card */}
-              <div className="w-full rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-2 py-1.5 sm:px-3 sm:py-2 shadow-lg min-w-0">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="font-display text-[11px] sm:text-sm font-bold text-amber-100 truncate">
+              <div className="hud-left-card w-full rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-2 py-1.5 sm:px-3 sm:py-2 shadow-lg min-w-0">
+                <div className="flex items-center justify-between gap-1.5 min-w-0">
+                  <span className="hud-left-title font-display text-[11px] sm:text-sm font-bold text-amber-100 truncate">
                     {shipSpec.name}
                   </span>
-                  <span className="font-mono-num text-[11px] sm:text-xs font-semibold text-amber-400 whitespace-nowrap shrink-0">
+                  <span className="hud-left-title font-mono-num text-[11px] sm:text-xs font-semibold text-amber-400 whitespace-nowrap shrink-0">
                     {progress.gold.toLocaleString('tr-TR')}
                   </span>
                 </div>
 
-                <div className="mt-1 h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="hud-left-hpbar mt-1 h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-slate-800">
                   <div
                     className={`h-full transition-all duration-150 ${
                       hpPct > 50 ? 'bg-emerald-500' : hpPct > 25 ? 'bg-amber-500' : 'bg-rose-500'
@@ -231,13 +231,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   />
                 </div>
 
-                <div className="mt-1 flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-slate-300 font-mono-num">
+                <div className="hud-left-meta mt-1 flex items-center justify-between gap-1 text-[10px] sm:text-[11px] text-slate-300 font-mono-num min-w-0">
                   <span className="shrink-0">{hud.hp} HP</span>
                   <span className={`truncate ${hud.inIceZone ? 'text-sky-300 font-semibold' : ''}`}>
                     {hud.speedKnots}kn · {getTimeLabel(hud.timeOfDay)} · {getWeatherLabel(hud.weather, hud.inIceZone)}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[10px] text-amber-300/85 font-semibold truncate">
+                <div className="hud-left-meta mt-0.5 text-[10px] text-amber-300/85 font-semibold truncate">
                   {getRegionById(hud.regionId).name} · {hud.activeCaptainName}
                 </div>
                 {(hud.inFogBank || hud.nearWaterspout || hud.safeHarborName || hud.inHostilePortRange) && (
@@ -259,8 +259,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
 
               {/* Wave / Intermission Strip */}
-              <div className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-amber-500/30 bg-[#07131e]/88 px-2 py-1 text-[10px] sm:text-[11px] shadow">
-                <span className="font-display font-bold text-amber-200 whitespace-nowrap font-mono-num">
+              <div className="hud-wave-strip flex w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border border-amber-500/30 bg-[#07131e]/88 px-2 py-1 text-[10px] sm:text-[11px] shadow">
+                <span className="font-display font-bold text-amber-200 whitespace-nowrap font-mono-num shrink-0">
                   Dalga {hud.wave}
                 </span>
                 {hud.waveIntermissionSec > 0 ? (
@@ -275,9 +275,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
 
               {/* Dynamic Side Quest Scroll */}
-              <div className="w-full rounded-lg border border-amber-400/35 bg-[#120e09]/88 px-2 py-1.5 shadow">
-                <div className="flex items-start justify-between gap-1.5">
-                  <span className="text-[10px] font-semibold leading-tight text-amber-100 line-clamp-2">
+              <div className="hud-quest-card w-full min-w-0 rounded-lg border border-amber-400/35 bg-[#120e09]/88 px-2 py-1.5 shadow">
+                <div className="flex items-start justify-between gap-1.5 min-w-0">
+                  <span className="hud-quest-title text-[10px] font-semibold leading-tight text-amber-100 line-clamp-2 min-w-0">
                     {hud.activeQuest.title}
                   </span>
                   <span className="shrink-0 font-mono-num text-[10px] font-bold text-amber-300">
@@ -293,7 +293,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       }}
                     />
                   </div>
-                  <span className="font-mono-num text-[9.5px] font-bold text-amber-200">
+                  <span className="font-mono-num text-[9.5px] font-bold text-amber-200 shrink-0">
                     {hud.activeQuest.progress}/{hud.activeQuest.target}
                   </span>
                 </div>
@@ -304,7 +304,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   type="button"
                   onClick={() => onSetFleetOrder(hud.fleetOrder === 'follow' ? 'attack' : 'follow')}
-                  className={`flex min-h-[34px] w-full items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] sm:text-[11px] font-bold transition-colors shadow ${
+                  className={`hud-fleet-btn flex min-h-[34px] w-full min-w-0 items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] sm:text-[11px] font-bold transition-colors shadow ${
                     hud.fleetOrder === 'attack'
                       ? 'border-rose-400/60 bg-rose-950/88 text-rose-100 hover:bg-rose-900/90'
                       : 'border-cyan-400/55 bg-cyan-950/88 text-cyan-100 hover:bg-cyan-900/90'
@@ -402,41 +402,41 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           {/* Right: Compact Action Buttons + Brass Compass Minimap */}
-          <div className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0">
-            <div className="flex items-center gap-1 sm:gap-2">
+          <div className="pointer-events-auto flex min-w-0 max-w-[68%] sm:max-w-none flex-col items-end gap-1.5 shrink-0">
+            <div className="flex max-w-full flex-wrap items-center justify-end gap-1 sm:gap-1.5">
             {!zenMode && (
               <>
                 <button
                   onClick={onOpenMap}
-                  className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-sky-400/45 bg-sky-950/88 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-sky-100 hover:bg-sky-900/90 transition-colors whitespace-nowrap"
+                  className="hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-sky-400/45 bg-sky-950/88 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-sky-100 hover:bg-sky-900/90 transition-colors whitespace-nowrap shrink-0"
                   title="Dünya Haritası (M)"
                   aria-label="Harita"
                 >
-                  <MapIcon className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-sky-300" />
-                  <span className="hidden sm:inline">Harita</span>
+                  <MapIcon className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-sky-300" />
+                  <span className="hud-top-label hidden sm:inline">Harita</span>
                 </button>
 
                 <button
                   onClick={onOpenCrew}
-                  className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-amber-400/45 bg-[#0a1b2b]/92 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-amber-100 hover:bg-[#11273d] transition-colors whitespace-nowrap"
+                  className="hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-amber-400/45 bg-[#0a1b2b]/92 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-amber-100 hover:bg-[#11273d] transition-colors whitespace-nowrap shrink-0"
                   title="Kaptanlar & Mürettebat"
                   aria-label="Mürettebat"
                 >
-                  <Users className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-amber-300" />
-                  <span className="hidden sm:inline">Mürettebat</span>
+                  <Users className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-amber-300" />
+                  <span className="hud-top-label hidden sm:inline">Mürettebat</span>
                 </button>
 
                 <button
                   onClick={onOpenShipyard}
-                  className="flex min-h-[34px] sm:min-h-[44px] items-center gap-1 rounded-xl border border-amber-500/45 bg-amber-500 px-2 sm:px-3.5 py-1 text-[11px] sm:text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap"
+                  className="hud-top-btn flex min-h-[34px] sm:min-h-[44px] items-center gap-1 rounded-xl border border-amber-500/45 bg-amber-500 px-2 sm:px-3.5 py-1 text-[11px] sm:text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
                 >
-                  <Ship className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                  <Ship className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
                   <span>Tersane</span>
                 </button>
 
                 <button
                   onClick={() => setShowAtmosphere((v) => !v)}
-                  className={`flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center gap-1.5 rounded-xl border px-1.5 sm:px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  className={`hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center gap-1.5 rounded-xl border px-1.5 sm:px-3 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     showAtmosphere
                       ? 'border-amber-400 bg-amber-950/80 text-amber-200'
                       : 'border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800'
@@ -444,11 +444,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   title="Hava Durumu ve Gece/Gündüz"
                   aria-label="Hava ve Grafik"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
-                  <span className="hidden sm:inline">Hava & Grafik</span>
+                  <SlidersHorizontal className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0" />
+                  <span className="hud-top-label hidden sm:inline">Hava & Grafik</span>
                 </button>
 
-                <div className="hidden sm:block">
+                <div className="hud-top-pwa hidden sm:block shrink-0">
                   <PWAInstallButton compact />
                 </div>
 
@@ -458,7 +458,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onUnlockAudio();
                       void toggleFullscreen();
                     }}
-                    className={`flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border transition-colors ${
+                    className={`hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border transition-colors shrink-0 ${
                       isFullscreen
                         ? 'border-amber-400 bg-amber-950/80 text-amber-200'
                         : 'border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800'
@@ -467,22 +467,22 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     aria-label={isFullscreen ? 'Tam Ekrandan Çık' : 'Tam Ekran Modu'}
                   >
                     {isFullscreen ? (
-                      <Minimize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
+                      <Minimize2 className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
                     ) : (
-                      <Maximize2 className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                      <Maximize2 className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
                     )}
                   </button>
                 )}
 
                 <button
                   onClick={onToggleSound}
-                  className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800 transition-colors"
+                  className="hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800 transition-colors shrink-0"
                   aria-label="Ses Aç/Kapat"
                 >
                   {progress.soundEnabled ? (
-                    <Volume2 className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
+                    <Volume2 className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
                   ) : (
-                    <VolumeX className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-500" />
+                    <VolumeX className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 text-slate-500" />
                   )}
                 </button>
               </>
@@ -490,13 +490,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
             <button
               onClick={() => setZenMode((v) => !v)}
-              className="flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800 transition-colors"
+              className="hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] sm:min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-[#07131e]/88 text-slate-200 hover:bg-slate-800 transition-colors shrink-0"
               aria-label="Arayüzü Gizle"
             >
               {zenMode ? (
-                <Eye className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
+                <Eye className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-300" />
               ) : (
-                <EyeOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                <EyeOff className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4" />
               )}
             </button>
             </div>
@@ -614,7 +614,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Atmosphere / Weather / Graphics Drawer */}
       {showAtmosphere && !zenMode && (
-        <div className="pointer-events-auto absolute right-2.5 top-16 z-30 w-72 sm:w-80 max-h-[calc(100dvh-5.5rem)] overflow-y-auto rounded-2xl border border-amber-500/30 bg-[#081523]/95 p-4 shadow-2xl space-y-3.5">
+        <div className="hud-safe-drawer pointer-events-auto absolute z-30 w-72 sm:w-80 overflow-y-auto rounded-2xl border border-amber-500/30 bg-[#081523]/95 p-4 shadow-2xl space-y-3.5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <span className="font-display text-sm font-bold text-amber-100">Atmosfer & Grafik</span>
             <button onClick={() => setShowAtmosphere(false)} className="text-xs text-slate-400 hover:text-white">
@@ -1061,7 +1061,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Interactive Port Docking Button (when inside golden mooring ring) */}
       {!zenMode && !hud.isSunk && hud.dockablePort && (
-        <div className="pointer-events-auto fixed bottom-32 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1">
+        <div className="hud-dock-prompt pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex max-w-[90vw] flex-col items-center gap-1">
           {hud.dockablePort.hostile ? (
             <div className="rounded-xl border border-rose-500/75 bg-rose-950/92 px-4 py-2 text-xs font-bold text-rose-100 shadow-xl whitespace-nowrap">
               {hud.dockablePort.name} Düşman! Önce Ateşkes Bekle
@@ -1107,13 +1107,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
-      {/* BOTTOM CONTROLS: Guaranteed zero horizontal overflow on 360px phones */}
+      {/* BOTTOM CONTROLS: Guaranteed zero horizontal overflow on portrait & Android landscape phones */}
       {!zenMode && (
-        <footer className="relative z-20 flex items-end justify-between gap-2 hud-safe-bottom">
+        <footer className="relative z-20 flex w-full min-w-0 items-end justify-between gap-1.5 sm:gap-2 hud-safe-bottom">
           {/* Bottom-Left: Independent Sail Bar + Switchable Helm Wheel / Rudder Buttons / Joystick */}
-          <div className="pointer-events-auto flex flex-col gap-1.5">
+          <div className="pointer-events-auto flex min-w-0 flex-col gap-1 sm:gap-1.5 shrink">
             {/* Compact Sail Speed + Control Mode Switcher Row */}
-            <div className="flex items-center gap-1 flex-wrap">
+            <div className="flex max-w-full items-center gap-1 flex-wrap">
               <div className="flex items-center rounded-xl border border-amber-500/30 bg-[#07131e]/88 p-0.5 shadow-lg">
                 {sailModes.map((sm) => (
                   <button
@@ -1123,7 +1123,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onUnlockAudio();
                       onSetSailLevel(sm.level);
                     }}
-                    className={`min-h-[26px] rounded-lg px-2 text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
+                    className={`hud-sail-btn min-h-[26px] rounded-lg px-2 text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
                       hud.sailLevel === sm.level
                         ? 'bg-amber-500 text-slate-950'
                         : 'text-slate-300 hover:text-white'
@@ -1141,7 +1141,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   const next = order[(order.indexOf(controlMode) + 1) % order.length];
                   onChangeControlMode(next);
                 }}
-                className="min-h-[30px] rounded-xl border border-slate-700 bg-[#07131e]/88 px-2 text-[10px] font-semibold text-amber-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
+                className="hud-mode-btn min-h-[30px] rounded-xl border border-slate-700 bg-[#07131e]/88 px-2 text-[10px] font-semibold text-amber-200 hover:bg-slate-800 transition-colors whitespace-nowrap"
                 title="Dümen Kontrol Tipini Değiştir"
               >
                 {controlMode === 'wheel'
@@ -1153,7 +1153,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
               {/* Compact Relative Wind Compass & Sail Efficiency */}
               <div
-                className="flex min-h-[30px] items-center gap-1 rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-1.5 shadow-lg"
+                className="hud-wind-pill flex min-h-[30px] items-center gap-1 rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-1.5 shadow-lg"
                 title={`Rüzgâr Verimi %${hud.windEfficiencyPct}`}
               >
                 <svg
@@ -1209,7 +1209,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             </div>
 
             {/* Active Steering Control */}
-            <div className="flex items-center gap-2">
+            <div className="hud-steer-row flex items-center gap-2">
               {controlMode === 'wheel' && (
                 <>
                   <button
@@ -1221,7 +1221,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     }}
                     onPointerUp={() => onRudderSteer(0)}
                     onPointerCancel={() => onRudderSteer(0)}
-                    className="flex h-12 w-10 sm:h-14 sm:w-11 touch-none items-center justify-center rounded-xl border border-amber-500/35 bg-[#07131e]/88 text-amber-200 active:bg-amber-500/30 shadow-lg"
+                    className="hud-steer-arrow flex h-12 w-10 sm:h-14 sm:w-11 shrink-0 touch-none items-center justify-center rounded-xl border border-amber-500/35 bg-[#07131e]/88 text-amber-200 active:bg-amber-500/30 shadow-lg"
                     aria-label="İskele (Sola Dön)"
                   >
                     <ChevronLeft className="h-5 w-5" />
@@ -1258,7 +1258,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                       onUnlockAudio();
                       onCycleSail();
                     }}
-                    className="relative flex h-20 w-20 sm:h-28 sm:w-28 cursor-grab active:cursor-grabbing touch-none items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/72 shadow-xl"
+                    className="hud-wheel relative flex h-20 w-20 sm:h-28 sm:w-28 shrink-0 cursor-grab active:cursor-grabbing touch-none items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/72 shadow-xl"
                     title="Sürükleyerek dümeni çevir"
                   >
                     <svg
@@ -1292,7 +1292,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     }}
                     onPointerUp={() => onRudderSteer(0)}
                     onPointerCancel={() => onRudderSteer(0)}
-                    className="flex h-12 w-10 sm:h-14 sm:w-11 touch-none items-center justify-center rounded-xl border border-amber-500/35 bg-[#07131e]/88 text-amber-200 active:bg-amber-500/30 shadow-lg"
+                    className="hud-steer-arrow flex h-12 w-10 sm:h-14 sm:w-11 shrink-0 touch-none items-center justify-center rounded-xl border border-amber-500/35 bg-[#07131e]/88 text-amber-200 active:bg-amber-500/30 shadow-lg"
                     aria-label="Sancak (Sağa Dön)"
                   >
                     <ChevronRight className="h-5 w-5" />
@@ -1301,7 +1301,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
 
               {controlMode === 'buttons' && (
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1.5 sm:gap-2">
                   <button
                     onPointerDown={(e) => {
                       e.stopPropagation();
@@ -1311,9 +1311,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     }}
                     onPointerUp={() => onRudderSteer(0)}
                     onPointerCancel={() => onRudderSteer(0)}
-                    className="flex h-16 w-16 sm:h-20 sm:w-20 touch-none flex-col items-center justify-center rounded-2xl border border-amber-500/45 bg-[#07131e]/88 text-amber-100 active:bg-amber-500/30 shadow-xl"
+                    className="hud-steer-btn flex h-16 w-16 sm:h-20 sm:w-20 shrink-0 touch-none flex-col items-center justify-center rounded-2xl border border-amber-500/45 bg-[#07131e]/88 text-amber-100 active:bg-amber-500/30 shadow-xl"
                   >
-                    <ChevronLeft className="h-7 w-7 text-amber-300" />
+                    <ChevronLeft className="h-6 w-6 sm:h-7 sm:w-7 text-amber-300" />
                     <span className="text-[10px] font-bold">İskele</span>
                   </button>
                   <button
@@ -1325,9 +1325,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     }}
                     onPointerUp={() => onRudderSteer(0)}
                     onPointerCancel={() => onRudderSteer(0)}
-                    className="flex h-16 w-16 sm:h-20 sm:w-20 touch-none flex-col items-center justify-center rounded-2xl border border-amber-500/45 bg-[#07131e]/88 text-amber-100 active:bg-amber-500/30 shadow-xl"
+                    className="hud-steer-btn flex h-16 w-16 sm:h-20 sm:w-20 shrink-0 touch-none flex-col items-center justify-center rounded-2xl border border-amber-500/45 bg-[#07131e]/88 text-amber-100 active:bg-amber-500/30 shadow-xl"
                   >
-                    <ChevronRight className="h-7 w-7 text-amber-300" />
+                    <ChevronRight className="h-6 w-6 sm:h-7 sm:w-7 text-amber-300" />
                     <span className="text-[10px] font-bold">Sancak</span>
                   </button>
                 </div>
@@ -1360,24 +1360,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     setJoyKnob({ x: 0, y: 0 });
                     onTouchControls(0, 0);
                   }}
-                  className="relative flex h-20 w-20 sm:h-28 sm:w-28 touch-none items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/80 shadow-xl"
+                  className="hud-joystick relative flex h-20 w-20 sm:h-28 sm:w-28 shrink-0 touch-none items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/80 shadow-xl"
                 >
                   <Compass className="h-7 w-7 sm:h-8 sm:w-8 text-amber-500/25 pointer-events-none" />
                   <div
-                    className="absolute h-8 w-8 sm:h-10 sm:w-10 rounded-full border border-amber-300/80 bg-amber-500/85 shadow-md pointer-events-none"
+                    className="hud-joystick-knob absolute h-8 w-8 sm:h-10 sm:w-10 rounded-full border border-amber-300/80 bg-amber-500/85 shadow-md pointer-events-none"
                     style={{ transform: `translate(${joyKnob.x}px, ${joyKnob.y}px)` }}
                   />
                 </div>
               )}
 
-              <div className="hidden lg:block text-[11px] text-slate-300/85 px-1.5">
+              <div className="hud-kbd-hint hidden lg:block text-[11px] text-slate-300/85 px-1.5">
                 WASD/Oklar: Dümen · Space/Q/E: Borda · F: Ağır · C: Zincir · R: Havan · B: Siper · V: Yetenek · M: Harita
               </div>
             </div>
           </div>
 
           {/* Bottom-Right: Signature Ship Ability + AC Pirates Weapon & Brace Arsenal */}
-          <div className="pointer-events-auto flex flex-col items-end gap-1.5 sm:gap-2">
+          <div className="pointer-events-auto flex min-w-0 max-w-full flex-col items-end gap-1 sm:gap-2 shrink-0">
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -1385,7 +1385,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onActivateAbility();
               }}
               title={hud.shipAbilitySummary}
-              className={`relative overflow-hidden flex min-h-[36px] sm:min-h-[42px] items-center gap-2 rounded-xl border px-3 py-1 text-[11px] sm:text-xs font-bold shadow-xl transition-transform active:scale-95 ${
+              className={`hud-ability-btn relative overflow-hidden flex max-w-full min-h-[36px] sm:min-h-[42px] items-center gap-2 rounded-xl border px-3 py-1 text-[11px] sm:text-xs font-bold shadow-xl transition-transform active:scale-95 ${
                 hud.shipAbilityActive
                   ? 'border-amber-300 bg-amber-500/35 text-amber-100'
                   : hud.shipAbilityCd <= 0.05
@@ -1411,7 +1411,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     : 'text-slate-500'
                 }`}
               />
-              <span className="relative z-10 max-w-[145px] sm:max-w-none truncate">
+              <span className="hud-ability-name relative z-10 max-w-[145px] sm:max-w-none truncate">
                 {hud.shipAbilityName}
               </span>
               <span className="relative z-10 font-mono-num text-[10px] sm:text-xs">
@@ -1423,7 +1423,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </span>
             </button>
 
-            <div className="flex items-end gap-1 sm:gap-2.5">
+            <div className="hud-weapon-bar flex max-w-full flex-nowrap items-end justify-end gap-1 sm:gap-2.5">
               <WeaponButton
                 label={hud.braceActive ? 'SİPER!' : 'Siper'}
                 shortcut="B"
@@ -1535,12 +1535,12 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
         e.stopPropagation();
         onClick();
       }}
-      className={`relative overflow-hidden flex flex-col items-center justify-center rounded-2xl border shadow-xl transition-transform active:scale-95 ${
+      className={`relative overflow-hidden flex shrink-0 flex-col items-center justify-center rounded-2xl border shadow-xl transition-transform active:scale-95 ${
         large
-          ? 'h-14 w-13 sm:h-20 sm:w-24'
+          ? 'hud-weapon-large h-14 w-13 sm:h-20 sm:w-24'
           : compact
-          ? 'h-12 w-10 sm:h-16 sm:w-16'
-          : 'h-14 w-14 sm:h-16 sm:w-20'
+          ? 'hud-weapon-compact h-12 w-10 sm:h-16 sm:w-16'
+          : 'hud-weapon-default h-14 w-14 sm:h-16 sm:w-20'
       } ${ready ? accentClass : 'border-slate-700 bg-[#08131f]/85 text-slate-400'}`}
     >
       {!ready && (
@@ -1549,11 +1549,11 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
           style={{ height: `${pct}%` }}
         />
       )}
-      <Icon className="relative z-10 h-4 w-4 sm:h-6 sm:w-6" />
-      <span className="relative z-10 mt-0.5 text-[9px] sm:text-xs font-bold whitespace-nowrap">
+      <Icon className="hud-weapon-icon relative z-10 h-4 w-4 sm:h-6 sm:w-6" />
+      <span className="hud-weapon-label relative z-10 mt-0.5 text-[9px] sm:text-xs font-bold whitespace-nowrap">
         {ready ? label : `${cooldown.toFixed(1)}s`}
       </span>
-      <span className="hidden sm:block relative z-10 text-[9px] text-slate-400 font-mono-num">
+      <span className="hud-weapon-key hidden sm:block relative z-10 text-[9px] text-slate-400 font-mono-num">
         {shortcut}
       </span>
     </button>
