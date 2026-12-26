@@ -1,0 +1,1784 @@
+import * as THREE from 'three';
+import { sampleGerstnerWave } from './ocean';
+
+// Particle kinds encoded into instanced float attribute `aKind`:
+// 0 = Volumetric Gunpowder Smoke
+// 1 = Muzzle Flash & Impact Sparks (HDR emissive orange/gold)
+// 2 = Water Splash Plume / Droplets
+// 3 = Cannonball Air / Smoke Trail
+// 4 = Dark Wood Splinters
+const KIND_SMOKE = 0;
+const KIND_FIRE_SPARK = 1;
+const KIND_WATER = 2;
+const KIND_TRAIL = 3;
+const KIND_SPLINTER = 4;
+
+const PARTICLE_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aPos;
+  attribute vec2 aScale;
+  attribute vec2 aRotAlpha;
+  attribute vec3 aColor;
+  attribute float aKind;
+
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+
+  varying vec2 vUv;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vKind;
+  varying float vAspect;
+  varying float vFogFactor;
+
+  void main() {
+    vUv = uv;
+    vColor = aColor;
+    vAlpha = aRotAlpha.y;
+    vKind = aKind;
+    vAspect = aScale.y / max(0.05, aScale.x);
+
+    vec4 mvCenter = viewMatrix * vec4(aPos, 1.0);
+    float dist = max(1.0, -mvCenter.z);
+    vFogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+
+    float rot = aRotAlpha.x;
+    float c = cos(rot);
+    float s = sin(rot);
+    vec2 local = position.xy * aScale;
+    vec2 rotated = vec2(local.x * c - local.y * s, local.x * s + local.y * c);
+    mvCenter.xy += rotated;
+
+    gl_Position = projectionMatrix * mvCenter;
+  }
+`;
+
+const PARTICLE_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uFogColor;
+  uniform vec3 uSunDir;
+  uniform float uNightFactor;
+
+  varying vec2 vUv;
+  varying vec3 vColor;
+  varying float vAlpha;
+  varying float vKind;
+  varying float vAspect;
+  varying float vFogFactor;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2D(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.02 && vKind < 3.5) discard;
+
+    vec3 outCol = vColor;
+    float alpha = 0.0;
+
+    if (vKind < 0.5) {
+      // 0: Volumetric billowing gunpowder smoke
+      float n = noise2D(vUv * 4.2 + vec2(vColor.r * 3.1, vColor.b * 2.7)) * 0.65
+              + noise2D(vUv * 8.4 - 1.7) * 0.35;
+      float radial = 1.0 - smoothstep(0.28, 0.96, r + (n - 0.5) * 0.38);
+      // Soft top/sunlit puff volume shading
+      float topShade = clamp(0.68 + p.y * 0.24 + (n - 0.45) * 0.22, 0.42, 1.15);
+      float dayLit = mix(0.32, 1.0, 1.0 - uNightFactor * 0.72);
+      outCol = vColor * topShade * dayLit;
+      alpha = radial * vAlpha;
+    } else if (vKind < 1.5) {
+      // 1: Incandescent HDR muzzle flash & impact sparks
+      float ang = atan(p.y, p.x);
+      float rays = 0.76 + 0.24 * cos(ang * 4.0) * cos(ang * 3.0);
+      float core = 1.0 - smoothstep(0.0, 0.55, r);
+      float glow = (1.0 - smoothstep(0.08, 0.96, r)) * rays;
+      outCol = mix(vColor, vColor * 1.45 + vec3(0.45, 0.35, 0.12), core);
+      alpha = clamp(core * 1.1 + glow * 0.75, 0.0, 1.0) * vAlpha;
+    } else if (vKind < 2.5) {
+      // 2: Water splash column & aerated sea spray droplets
+      float n = noise2D(vec2(vUv.x * 5.0, vUv.y * 3.2) + vColor.gb * 4.1);
+      if (vAspect > 1.7) {
+        // Tall vertical water column silhouette: wider frothy base, tapering spray crown
+        float taper = mix(0.86, 0.32, vUv.y);
+        float xDist = abs(p.x) / max(0.22, taper);
+        float edgeN = (n - 0.5) * 0.42;
+        float colMask = (1.0 - smoothstep(0.35, 0.98, xDist + edgeN))
+                      * smoothstep(0.0, 0.12, vUv.y)
+                      * (1.0 - smoothstep(0.58, 1.0, vUv.y));
+        float streaks = 0.78 + 0.34 * noise2D(vec2(vUv.x * 11.0, vUv.y * 4.5));
+        outCol = vColor * streaks * mix(0.45, 1.05, 1.0 - uNightFactor * 0.65);
+        alpha = colMask * vAlpha;
+      } else {
+        // Frothy water droplet cluster
+        float dropMask = 1.0 - smoothstep(0.18, 0.92, r + (n - 0.5) * 0.44);
+        outCol = vColor * mix(0.45, 1.04, 1.0 - uNightFactor * 0.65);
+        alpha = dropMask * vAlpha;
+      }
+    } else if (vKind < 3.5) {
+      // 3: Cannonball air / smoke trail
+      float n = noise2D(vUv * 4.8 + vColor.rb * 2.0);
+      float trail = 1.0 - smoothstep(0.12, 0.90, r + (n - 0.5) * 0.25);
+      outCol = vColor * mix(0.42, 1.0, 1.0 - uNightFactor * 0.65);
+      alpha = trail * trail * vAlpha;
+    } else {
+      // 4: Angular dark wood splinter shard
+      float jagged = 1.0 - smoothstep(0.35, 0.85, abs(p.x) * 1.45 + abs(p.y) * 0.38);
+      float tip = 1.0 - smoothstep(0.65, 1.0, abs(p.y) + abs(p.x) * 0.25);
+      float grain = 0.75 + 0.3 * hash21(floor(vUv * vec2(8.0, 2.0)));
+      outCol = vColor * grain * mix(0.35, 1.0, 1.0 - uNightFactor * 0.7);
+      alpha = jagged * tip * vAlpha;
+    }
+
+    if (alpha < 0.015) discard;
+    outCol = mix(outCol, uFogColor, clamp(vFogFactor * 0.88, 0.0, 1.0));
+    gl_FragColor = vec4(outCol, alpha);
+  }
+`;
+
+const RING_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aPos;
+  attribute float aScale;
+  attribute vec2 aProgressAlpha;
+
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+
+  varying vec2 vUv;
+  varying float vProgress;
+  varying float vAlpha;
+  varying float vFogFactor;
+
+  void main() {
+    vUv = uv;
+    vProgress = aProgressAlpha.x;
+    vAlpha = aProgressAlpha.y;
+
+    // Horizontal XZ plane anchored on ocean surface
+    vec3 worldPos = aPos + vec3(position.x * aScale, 0.0, position.y * aScale);
+    vec4 mvPos = viewMatrix * vec4(worldPos, 1.0);
+    float dist = max(1.0, -mvPos.z);
+    vFogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const RING_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uFogColor;
+  uniform float uNightFactor;
+
+  varying vec2 vUv;
+  varying float vProgress;
+  varying float vAlpha;
+  varying float vFogFactor;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+  }
+
+  float noise2D(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+
+    // Lacy broken foam ring expanding outward from impact center
+    float n = noise2D(p * 7.5 + vProgress * 2.2) * 0.65 + noise2D(p * 15.0 - 1.4) * 0.35;
+    float outerRadius = mix(0.24, 0.92, vProgress);
+    float ringBand = exp(-pow((r - outerRadius) / mix(0.11, 0.065, vProgress), 2.0));
+    float innerRipple = exp(-pow((r - outerRadius * 0.64) / 0.055, 2.0)) * 0.55;
+    float foamLace = smoothstep(0.28, 0.72, n + ringBand * 0.32);
+
+    float alpha = (ringBand + innerRipple) * foamLace * vAlpha * (1.0 - smoothstep(0.84, 1.0, r));
+    if (alpha < 0.015) discard;
+
+    vec3 foamCol = mix(vec3(0.86, 0.95, 1.0), vec3(0.98, 0.99, 1.0), foamLace);
+    foamCol *= mix(0.45, 1.0, 1.0 - uNightFactor * 0.68);
+    foamCol = mix(foamCol, uFogColor, clamp(vFogFactor * 0.85, 0.0, 1.0));
+
+    gl_FragColor = vec4(foamCol, alpha);
+  }
+`;
+
+interface PooledParticle {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  maxAge: number;
+  startScaleX: number;
+  endScaleX: number;
+  startScaleY: number;
+  endScaleY: number;
+  rot: number;
+  rotVel: number;
+  startOpacity: number;
+  r: number;
+  g: number;
+  b: number;
+  gravity: number;
+  drag: number;
+  windFollow: number;
+  kind: number;
+}
+
+interface PooledWaterRing {
+  x: number;
+  y: number;
+  z: number;
+  age: number;
+  maxAge: number;
+  startScale: number;
+  endScale: number;
+  startOpacity: number;
+}
+
+interface PooledVortex {
+  x: number;
+  z: number;
+  age: number;
+  maxAge: number;
+  baseScale: number;
+  spinSign: number;
+}
+
+interface PooledDebris {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  rotX: number;
+  rotY: number;
+  rotZ: number;
+  rotVelX: number;
+  rotVelY: number;
+  scale: number;
+  age: number;
+  maxAge: number;
+  phase: number;
+  isBarrel: boolean;
+}
+
+const VORTEX_VERTEX_SHADER = /* glsl */ `
+  attribute vec3 aPos;
+  attribute float aScale;
+  attribute vec3 aProgressAlphaSpin;
+
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+
+  varying vec2 vUv;
+  varying float vProgress;
+  varying float vAlpha;
+  varying float vSpin;
+  varying float vFogFactor;
+
+  void main() {
+    vUv = uv;
+    vProgress = aProgressAlphaSpin.x;
+    vAlpha = aProgressAlphaSpin.y;
+    vSpin = aProgressAlphaSpin.z;
+
+    vec3 worldPos = aPos + vec3(position.x * aScale, 0.0, position.y * aScale);
+    vec4 mvPos = viewMatrix * vec4(worldPos, 1.0);
+    float dist = max(1.0, -mvPos.z);
+    vFogFactor = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
+
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const VORTEX_FRAGMENT_SHADER = /* glsl */ `
+  uniform vec3 uFogColor;
+  uniform float uNightFactor;
+
+  varying vec2 vUv;
+  varying float vProgress;
+  varying float vAlpha;
+  varying float vSpin;
+  varying float vFogFactor;
+
+  float vHash21(vec2 p) {
+    p = fract(p * vec2(127.1, 311.7));
+    p += dot(p, p + 34.23);
+    return fract(p.x * p.y);
+  }
+
+  float vNoise2D(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(vHash21(i), vHash21(i + vec2(1.0, 0.0)), f.x),
+      mix(vHash21(i + vec2(0.0, 1.0)), vHash21(i + vec2(1.0, 1.0)), f.x),
+      f.y
+    );
+  }
+
+  void main() {
+    vec2 p = vUv * 2.0 - 1.0;
+    float r = length(p);
+    if (r > 1.0) discard;
+
+    float ang = atan(p.y, p.x);
+    float swirlAng = ang + vSpin * (5.2 / (0.28 + r));
+    vec2 swirlUv = vec2(cos(swirlAng), sin(swirlAng)) * r;
+
+    float n1 = vNoise2D(swirlUv * 6.5 + vec2(vProgress * 3.0, -vProgress * 2.0));
+    float n2 = vNoise2D(swirlUv * 14.0 - vProgress * 4.5);
+    float spiralArms = 0.5 + 0.5 * sin(ang * 4.0 + r * 14.0 - vSpin * 8.0);
+    float innerCore = exp(-pow((r - 0.14) / 0.13, 2.0)) * 0.95;
+    float midSwirl = smoothstep(0.06, 0.34, r) * (1.0 - smoothstep(0.55, 0.98, r)) * (0.45 + 0.55 * spiralArms);
+    float outerRing = exp(-pow((r - mix(0.45, 0.88, min(1.0, vProgress * 1.4))) / 0.11, 2.0)) * 0.72;
+
+    float lace = smoothstep(0.26, 0.76, n1 * 0.65 + n2 * 0.35 + spiralArms * 0.22);
+    float alpha = (innerCore * 0.9 + midSwirl * 0.85 + outerRing) * lace * vAlpha * (1.0 - smoothstep(0.84, 1.0, r));
+    if (alpha < 0.015) discard;
+
+    vec3 foamCol = mix(vec3(0.76, 0.90, 0.96), vec3(0.97, 0.99, 1.0), lace);
+    foamCol *= mix(0.42, 1.0, 1.0 - uNightFactor * 0.68);
+    foamCol = mix(foamCol, uFogColor, clamp(vFogFactor * 0.85, 0.0, 1.0));
+    gl_FragColor = vec4(foamCol, alpha);
+  }
+`;
+
+const _dPos = new THREE.Vector3();
+const _dQuat = new THREE.Quaternion();
+const _dEuler = new THREE.Euler();
+const _dScale = new THREE.Vector3();
+const _dMat = new THREE.Matrix4();
+
+export class CombatVfxSystem {
+  private maxParticles: number;
+  private pool: PooledParticle[];
+  private freeStack: Int32Array;
+  private freeTop: number;
+  private activeList: Int32Array;
+  private activeCount = 0;
+  private recycleCursor = 0;
+
+  private iPos: Float32Array;
+  private iScale: Float32Array;
+  private iRotAlpha: Float32Array;
+  private iColor: Float32Array;
+  private iKind: Float32Array;
+  private particleGeo: THREE.InstancedBufferGeometry;
+  private particleMat: THREE.ShaderMaterial;
+  private particleMesh: THREE.Mesh;
+
+  private maxRings: number;
+  private ringPool: PooledWaterRing[];
+  private ringFreeStack: Int32Array;
+  private ringFreeTop: number;
+  private ringActiveList: Int32Array;
+  private ringActiveCount = 0;
+  private ringRecycleCursor = 0;
+
+  private rPos: Float32Array;
+  private rScale: Float32Array;
+  private rProgressAlpha: Float32Array;
+  private ringGeo: THREE.InstancedBufferGeometry;
+  private ringMat: THREE.ShaderMaterial;
+  private ringMesh: THREE.Mesh;
+
+  private maxVortices: number;
+  private vortexPool: PooledVortex[];
+  private vortexFreeStack: Int32Array;
+  private vortexFreeTop: number;
+  private vortexActiveList: Int32Array;
+  private vortexActiveCount = 0;
+  private vortexRecycleCursor = 0;
+  private vPos: Float32Array;
+  private vScale: Float32Array;
+  private vPAS: Float32Array;
+  private vortexGeo: THREE.InstancedBufferGeometry;
+  private vortexMat: THREE.ShaderMaterial;
+  private vortexMesh: THREE.Mesh;
+
+  private maxBarrels: number;
+  private maxPlanks: number;
+  private barrelPool: PooledDebris[];
+  private barrelFreeStack: Int32Array;
+  private barrelFreeTop: number;
+  private barrelActiveList: Int32Array;
+  private barrelActiveCount = 0;
+  private barrelRecycleCursor = 0;
+  private plankPool: PooledDebris[];
+  private plankFreeStack: Int32Array;
+  private plankFreeTop: number;
+  private plankActiveList: Int32Array;
+  private plankActiveCount = 0;
+  private plankRecycleCursor = 0;
+  private barrelGeo: THREE.BufferGeometry;
+  private plankGeo: THREE.BufferGeometry;
+  private wreckWoodMat: THREE.MeshStandardMaterial;
+  private barrelMesh: THREE.InstancedMesh;
+  private plankMesh: THREE.InstancedMesh;
+
+  constructor(scene: THREE.Scene, isLowSpec: boolean) {
+    // 1. Pre-allocate Pooled Billboard Particle System (single draw call)
+    this.maxParticles = isLowSpec ? 540 : 1080;
+    this.pool = new Array<PooledParticle>(this.maxParticles);
+    this.freeStack = new Int32Array(this.maxParticles);
+    this.activeList = new Int32Array(this.maxParticles);
+    for (let i = 0; i < this.maxParticles; i++) {
+      this.pool[i] = {
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        age: 0,
+        maxAge: 1,
+        startScaleX: 1,
+        endScaleX: 1,
+        startScaleY: 1,
+        endScaleY: 1,
+        rot: 0,
+        rotVel: 0,
+        startOpacity: 1,
+        r: 1,
+        g: 1,
+        b: 1,
+        gravity: 0,
+        drag: 0,
+        windFollow: 0,
+        kind: 0,
+      };
+      this.freeStack[i] = this.maxParticles - 1 - i;
+    }
+    this.freeTop = this.maxParticles;
+
+    const basePlane = new THREE.PlaneGeometry(1, 1);
+    this.particleGeo = new THREE.InstancedBufferGeometry();
+    this.particleGeo.index = basePlane.index!.clone();
+    this.particleGeo.attributes.position = basePlane.attributes.position.clone();
+    this.particleGeo.attributes.uv = basePlane.attributes.uv.clone();
+    basePlane.dispose();
+
+    this.iPos = new Float32Array(this.maxParticles * 3);
+    this.iScale = new Float32Array(this.maxParticles * 2);
+    this.iRotAlpha = new Float32Array(this.maxParticles * 2);
+    this.iColor = new Float32Array(this.maxParticles * 3);
+    this.iKind = new Float32Array(this.maxParticles);
+
+    const posAttr = new THREE.InstancedBufferAttribute(this.iPos, 3).setUsage(THREE.DynamicDrawUsage);
+    const scaleAttr = new THREE.InstancedBufferAttribute(this.iScale, 2).setUsage(THREE.DynamicDrawUsage);
+    const rotAlphaAttr = new THREE.InstancedBufferAttribute(this.iRotAlpha, 2).setUsage(THREE.DynamicDrawUsage);
+    const colorAttr = new THREE.InstancedBufferAttribute(this.iColor, 3).setUsage(THREE.DynamicDrawUsage);
+    const kindAttr = new THREE.InstancedBufferAttribute(this.iKind, 1).setUsage(THREE.DynamicDrawUsage);
+
+    this.particleGeo.setAttribute('aPos', posAttr);
+    this.particleGeo.setAttribute('aScale', scaleAttr);
+    this.particleGeo.setAttribute('aRotAlpha', rotAlphaAttr);
+    this.particleGeo.setAttribute('aColor', colorAttr);
+    this.particleGeo.setAttribute('aKind', kindAttr);
+    this.particleGeo.instanceCount = 0;
+
+    this.particleMat = new THREE.ShaderMaterial({
+      vertexShader: PARTICLE_VERTEX_SHADER,
+      fragmentShader: PARTICLE_FRAGMENT_SHADER,
+      uniforms: {
+        uFogColor: { value: new THREE.Color(0x8dc9e6) },
+        uFogDensity: { value: 0.0011 },
+        uSunDir: { value: new THREE.Vector3(0.4, 0.7, 0.4) },
+        uNightFactor: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+    });
+
+    this.particleMesh = new THREE.Mesh(this.particleGeo, this.particleMat);
+    this.particleMesh.frustumCulled = false;
+    this.particleMesh.renderOrder = 4;
+    scene.add(this.particleMesh);
+
+    // 2. Pre-allocate Pooled Water-Surface Foam Ripple Ring System (single draw call)
+    this.maxRings = isLowSpec ? 28 : 56;
+    this.ringPool = new Array<PooledWaterRing>(this.maxRings);
+    this.ringFreeStack = new Int32Array(this.maxRings);
+    this.ringActiveList = new Int32Array(this.maxRings);
+    for (let i = 0; i < this.maxRings; i++) {
+      this.ringPool[i] = {
+        x: 0,
+        y: 0,
+        z: 0,
+        age: 0,
+        maxAge: 1,
+        startScale: 1,
+        endScale: 8,
+        startOpacity: 0.85,
+      };
+      this.ringFreeStack[i] = this.maxRings - 1 - i;
+    }
+    this.ringFreeTop = this.maxRings;
+
+    const ringPlane = new THREE.PlaneGeometry(1, 1);
+    this.ringGeo = new THREE.InstancedBufferGeometry();
+    this.ringGeo.index = ringPlane.index!.clone();
+    this.ringGeo.attributes.position = ringPlane.attributes.position.clone();
+    this.ringGeo.attributes.uv = ringPlane.attributes.uv.clone();
+    ringPlane.dispose();
+
+    this.rPos = new Float32Array(this.maxRings * 3);
+    this.rScale = new Float32Array(this.maxRings);
+    this.rProgressAlpha = new Float32Array(this.maxRings * 2);
+
+    this.ringGeo.setAttribute(
+      'aPos',
+      new THREE.InstancedBufferAttribute(this.rPos, 3).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.ringGeo.setAttribute(
+      'aScale',
+      new THREE.InstancedBufferAttribute(this.rScale, 1).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.ringGeo.setAttribute(
+      'aProgressAlpha',
+      new THREE.InstancedBufferAttribute(this.rProgressAlpha, 2).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.ringGeo.instanceCount = 0;
+
+    this.ringMat = new THREE.ShaderMaterial({
+      vertexShader: RING_VERTEX_SHADER,
+      fragmentShader: RING_FRAGMENT_SHADER,
+      uniforms: {
+        uFogColor: { value: new THREE.Color(0x8dc9e6) },
+        uFogDensity: { value: 0.0011 },
+        uNightFactor: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    this.ringMesh = new THREE.Mesh(this.ringGeo, this.ringMat);
+    this.ringMesh.frustumCulled = false;
+    this.ringMesh.renderOrder = 3;
+    scene.add(this.ringMesh);
+
+    // 3. Pre-allocate Pooled Water-Surface Foam Vortex Pool (single draw call)
+    this.maxVortices = isLowSpec ? 8 : 16;
+    this.vortexPool = new Array<PooledVortex>(this.maxVortices);
+    this.vortexFreeStack = new Int32Array(this.maxVortices);
+    this.vortexActiveList = new Int32Array(this.maxVortices);
+    for (let i = 0; i < this.maxVortices; i++) {
+      this.vortexPool[i] = { x: 0, z: 0, age: 0, maxAge: 12, baseScale: 16, spinSign: 1 };
+      this.vortexFreeStack[i] = this.maxVortices - 1 - i;
+    }
+    this.vortexFreeTop = this.maxVortices;
+
+    const vPlane = new THREE.PlaneGeometry(1, 1);
+    this.vortexGeo = new THREE.InstancedBufferGeometry();
+    this.vortexGeo.index = vPlane.index!.clone();
+    this.vortexGeo.attributes.position = vPlane.attributes.position.clone();
+    this.vortexGeo.attributes.uv = vPlane.attributes.uv.clone();
+    vPlane.dispose();
+
+    this.vPos = new Float32Array(this.maxVortices * 3);
+    this.vScale = new Float32Array(this.maxVortices);
+    this.vPAS = new Float32Array(this.maxVortices * 3);
+
+    this.vortexGeo.setAttribute(
+      'aPos',
+      new THREE.InstancedBufferAttribute(this.vPos, 3).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.vortexGeo.setAttribute(
+      'aScale',
+      new THREE.InstancedBufferAttribute(this.vScale, 1).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.vortexGeo.setAttribute(
+      'aProgressAlphaSpin',
+      new THREE.InstancedBufferAttribute(this.vPAS, 3).setUsage(THREE.DynamicDrawUsage)
+    );
+    this.vortexGeo.instanceCount = 0;
+
+    this.vortexMat = new THREE.ShaderMaterial({
+      vertexShader: VORTEX_VERTEX_SHADER,
+      fragmentShader: VORTEX_FRAGMENT_SHADER,
+      uniforms: {
+        uFogColor: { value: new THREE.Color(0x8dc9e6) },
+        uFogDensity: { value: 0.0011 },
+        uNightFactor: { value: 0 },
+      },
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+
+    this.vortexMesh = new THREE.Mesh(this.vortexGeo, this.vortexMat);
+    this.vortexMesh.frustumCulled = false;
+    this.vortexMesh.renderOrder = 3;
+    scene.add(this.vortexMesh);
+
+    // 4. Pre-allocate Pooled Floating Wreckage Debris (Oak Barrels & Broken Planks — 2 instanced draw calls)
+    this.maxBarrels = isLowSpec ? 18 : 36;
+    this.maxPlanks = isLowSpec ? 28 : 56;
+
+    const initDebrisList = (count: number, isBarrel: boolean): {
+      pool: PooledDebris[];
+      freeStack: Int32Array;
+      activeList: Int32Array;
+    } => {
+      const pool = new Array<PooledDebris>(count);
+      const freeStack = new Int32Array(count);
+      const activeList = new Int32Array(count);
+      for (let i = 0; i < count; i++) {
+        pool[i] = {
+          x: 0,
+          y: 0,
+          z: 0,
+          vx: 0,
+          vy: 0,
+          vz: 0,
+          rotX: 0,
+          rotY: 0,
+          rotZ: 0,
+          rotVelX: 0,
+          rotVelY: 0,
+          scale: 1,
+          age: 0,
+          maxAge: 14,
+          phase: 0,
+          isBarrel,
+        };
+        freeStack[i] = count - 1 - i;
+      }
+      return { pool, freeStack, activeList };
+    };
+
+    const barrelsInit = initDebrisList(this.maxBarrels, true);
+    this.barrelPool = barrelsInit.pool;
+    this.barrelFreeStack = barrelsInit.freeStack;
+    this.barrelActiveList = barrelsInit.activeList;
+    this.barrelFreeTop = this.maxBarrels;
+
+    const planksInit = initDebrisList(this.maxPlanks, false);
+    this.plankPool = planksInit.pool;
+    this.plankFreeStack = planksInit.freeStack;
+    this.plankActiveList = planksInit.activeList;
+    this.plankFreeTop = this.maxPlanks;
+
+    // Bulged oak barrel profile via LatheGeometry
+    const barrelPts = [
+      new THREE.Vector2(0.01, -0.52),
+      new THREE.Vector2(0.32, -0.52),
+      new THREE.Vector2(0.42, -0.22),
+      new THREE.Vector2(0.44, 0.0),
+      new THREE.Vector2(0.42, 0.22),
+      new THREE.Vector2(0.32, 0.52),
+      new THREE.Vector2(0.01, 0.52),
+    ];
+    this.barrelGeo = new THREE.LatheGeometry(barrelPts, 8);
+    this.plankGeo = new THREE.BoxGeometry(0.46, 0.13, 2.75);
+    this.wreckWoodMat = new THREE.MeshStandardMaterial({
+      color: 0x4f3521,
+      roughness: 0.86,
+      metalness: 0.06,
+    });
+
+    this.barrelMesh = new THREE.InstancedMesh(this.barrelGeo, this.wreckWoodMat, this.maxBarrels);
+    this.barrelMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.barrelMesh.count = 0;
+    this.barrelMesh.frustumCulled = false;
+    scene.add(this.barrelMesh);
+
+    this.plankMesh = new THREE.InstancedMesh(this.plankGeo, this.wreckWoodMat, this.maxPlanks);
+    this.plankMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.plankMesh.count = 0;
+    this.plankMesh.frustumCulled = false;
+    scene.add(this.plankMesh);
+  }
+
+  private acquireParticle(): PooledParticle {
+    let idx: number;
+    if (this.freeTop > 0) {
+      idx = this.freeStack[--this.freeTop];
+      this.activeList[this.activeCount++] = idx;
+    } else {
+      // Recycle active slots round-robin cleanly without any allocation
+      if (this.recycleCursor >= this.activeCount) this.recycleCursor = 0;
+      idx = this.activeList[this.recycleCursor++];
+    }
+    return this.pool[idx];
+  }
+
+  private acquireRing(): PooledWaterRing {
+    let idx: number;
+    if (this.ringFreeTop > 0) {
+      idx = this.ringFreeStack[--this.ringFreeTop];
+      this.ringActiveList[this.ringActiveCount++] = idx;
+    } else {
+      if (this.ringRecycleCursor >= this.ringActiveCount) this.ringRecycleCursor = 0;
+      idx = this.ringActiveList[this.ringRecycleCursor++];
+    }
+    return this.ringPool[idx];
+  }
+
+  private acquireVortex(): PooledVortex {
+    let idx: number;
+    if (this.vortexFreeTop > 0) {
+      idx = this.vortexFreeStack[--this.vortexFreeTop];
+      this.vortexActiveList[this.vortexActiveCount++] = idx;
+    } else {
+      if (this.vortexRecycleCursor >= this.vortexActiveCount) this.vortexRecycleCursor = 0;
+      idx = this.vortexActiveList[this.vortexRecycleCursor++];
+    }
+    return this.vortexPool[idx];
+  }
+
+  private acquireBarrel(): PooledDebris {
+    let idx: number;
+    if (this.barrelFreeTop > 0) {
+      idx = this.barrelFreeStack[--this.barrelFreeTop];
+      this.barrelActiveList[this.barrelActiveCount++] = idx;
+    } else {
+      if (this.barrelRecycleCursor >= this.barrelActiveCount) this.barrelRecycleCursor = 0;
+      idx = this.barrelActiveList[this.barrelRecycleCursor++];
+    }
+    return this.barrelPool[idx];
+  }
+
+  private acquirePlank(): PooledDebris {
+    let idx: number;
+    if (this.plankFreeTop > 0) {
+      idx = this.plankFreeStack[--this.plankFreeTop];
+      this.plankActiveList[this.plankActiveCount++] = idx;
+    } else {
+      if (this.plankRecycleCursor >= this.plankActiveCount) this.plankRecycleCursor = 0;
+      idx = this.plankActiveList[this.plankRecycleCursor++];
+    }
+    return this.plankPool[idx];
+  }
+
+  /**
+   * Muzzle ignition orange flash + wind-drifted volumetric grey gunpowder smoke clouds.
+   */
+  public spawnMuzzleBlast(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirY: number,
+    dirZ: number,
+    scale: number,
+    shipVelX = 0,
+    shipVelZ = 0,
+    heavy = false
+  ): void {
+    // 1. Bright orange/amber muzzle flash core + directional burst
+    const flash = this.acquireParticle();
+    flash.x = x + dirX * 0.28;
+    flash.y = y + dirY * 0.15;
+    flash.z = z + dirZ * 0.28;
+    flash.vx = shipVelX * 0.45 + dirX * 4.2;
+    flash.vy = dirY * 2.5 + 0.8;
+    flash.vz = shipVelZ * 0.45 + dirZ * 4.2;
+    flash.age = 0;
+    flash.maxAge = heavy ? 0.15 : 0.115;
+    flash.startScaleX = scale * 1.45;
+    flash.endScaleX = scale * 2.25;
+    flash.startScaleY = scale * 1.45;
+    flash.endScaleY = scale * 2.25;
+    flash.rot = Math.random() * Math.PI * 2;
+    flash.rotVel = (Math.random() - 0.5) * 4.0;
+    flash.startOpacity = 0.98;
+    // HDR > 1.26 triggers natural UnrealBloomPass halo on muzzle flash
+    flash.r = 2.65;
+    flash.g = 1.22;
+    flash.b = 0.24;
+    flash.gravity = 0;
+    flash.drag = 3.5;
+    flash.windFollow = 0.05;
+    flash.kind = KIND_FIRE_SPARK;
+
+    // 2. Forward ember sparks spraying from cannon mouth
+    const sparkCount = heavy ? 4 : 2;
+    for (let i = 0; i < sparkCount; i++) {
+      const sp = this.acquireParticle();
+      sp.x = x + dirX * 0.35;
+      sp.y = y;
+      sp.z = z + dirZ * 0.35;
+      const spd = (14 + Math.random() * 14) * (heavy ? 1.25 : 1.0);
+      sp.vx = shipVelX * 0.3 + dirX * spd + (Math.random() - 0.5) * 6.5;
+      sp.vy = dirY * spd * 0.4 + 1.8 + Math.random() * 4.5;
+      sp.vz = shipVelZ * 0.3 + dirZ * spd + (Math.random() - 0.5) * 6.5;
+      sp.age = 0;
+      sp.maxAge = 0.16 + Math.random() * 0.12;
+      sp.startScaleX = 0.32 * scale;
+      sp.endScaleX = 0.08;
+      sp.startScaleY = 0.65 * scale;
+      sp.endScaleY = 0.15;
+      sp.rot = Math.random() * Math.PI * 2;
+      sp.rotVel = (Math.random() - 0.5) * 14;
+      sp.startOpacity = 0.95;
+      sp.r = 2.4;
+      sp.g = 1.05 + Math.random() * 0.35;
+      sp.b = 0.22;
+      sp.gravity = 14;
+      sp.drag = 2.5;
+      sp.windFollow = 0.15;
+      sp.kind = KIND_FIRE_SPARK;
+    }
+
+    // 3. Billowing volumetric grey gunpowder smoke clouds rising & drifting with wind
+    const smokeCount = heavy ? 4 : 3;
+    for (let i = 0; i < smokeCount; i++) {
+      const sm = this.acquireParticle();
+      const pushDist = 0.4 + i * 0.65;
+      sm.x = x + dirX * pushDist + (Math.random() - 0.5) * 0.65;
+      sm.y = y + (Math.random() - 0.3) * 0.45;
+      sm.z = z + dirZ * pushDist + (Math.random() - 0.5) * 0.65;
+      const ejectSpd = (6.8 - i * 1.4) + Math.random() * 2.4;
+      sm.vx = shipVelX * 0.35 + dirX * ejectSpd + (Math.random() - 0.5) * 2.6;
+      sm.vy = 1.3 + Math.random() * 1.5;
+      sm.vz = shipVelZ * 0.35 + dirZ * ejectSpd + (Math.random() - 0.5) * 2.6;
+      sm.age = 0;
+      sm.maxAge = (heavy ? 1.85 : 1.35) + Math.random() * 0.65;
+      const baseSc = scale * (0.95 + i * 0.28);
+      sm.startScaleX = baseSc;
+      sm.endScaleX = baseSc * (3.2 + Math.random() * 1.1);
+      sm.startScaleY = baseSc;
+      sm.endScaleY = baseSc * (3.0 + Math.random() * 1.0);
+      sm.rot = Math.random() * Math.PI * 2;
+      sm.rotVel = (Math.random() - 0.5) * 0.75;
+      sm.startOpacity = i === 0 ? 0.68 : 0.52;
+      const shade = 0.68 + Math.random() * 0.18;
+      sm.r = shade;
+      sm.g = shade * 0.99;
+      sm.b = shade * 0.96;
+      sm.gravity = -1.05; // Buoyant rise
+      sm.drag = 2.25;
+      sm.windFollow = 1.0; // Drifts steadily in scene wind direction
+      sm.kind = KIND_SMOKE;
+    }
+  }
+
+  /**
+   * Subtle semi-transparent air/smoke contrail behind airborne cannonballs.
+   */
+  public spawnProjectileTrail(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    kind: 'broadside' | 'heavy' | 'mortar' | 'chain'
+  ): void {
+    const tr = this.acquireParticle();
+    tr.x = x;
+    tr.y = y;
+    tr.z = z;
+    tr.vx = vx * 0.04 + (Math.random() - 0.5) * 0.45;
+    tr.vy = vy * 0.02 + 0.45;
+    tr.vz = vz * 0.04 + (Math.random() - 0.5) * 0.45;
+    tr.age = 0;
+    tr.maxAge = kind === 'mortar' ? 0.48 : kind === 'heavy' ? 0.38 : 0.28;
+
+    const baseSz = kind === 'mortar' ? 0.72 : kind === 'heavy' ? 0.58 : 0.38;
+    tr.startScaleX = baseSz;
+    tr.endScaleX = baseSz * 2.45;
+    tr.startScaleY = baseSz;
+    tr.endScaleY = baseSz * 2.45;
+    tr.rot = Math.random() * Math.PI * 2;
+    tr.rotVel = (Math.random() - 0.5) * 1.4;
+    tr.startOpacity = kind === 'broadside' ? 0.28 : 0.42;
+
+    if (kind === 'heavy') {
+      tr.r = 0.96;
+      tr.g = 0.68;
+      tr.b = 0.46;
+    } else if (kind === 'chain') {
+      tr.r = 0.72;
+      tr.g = 0.84;
+      tr.b = 0.92;
+    } else {
+      tr.r = 0.82;
+      tr.g = 0.85;
+      tr.b = 0.88;
+    }
+    tr.gravity = -0.35;
+    tr.drag = 1.6;
+    tr.windFollow = 0.55;
+    tr.kind = KIND_TRAIL;
+  }
+
+  /**
+   * Realistic ocean impact splash:
+   * - Tall white water geyser column shooting skyward from the surface
+   * - Arcing radial water droplets falling under gravity
+   * - Expanding & fading sea-surface white foam ripple ring
+   */
+  public spawnWaterSplash(x: number, y: number, z: number, intensity = 1.0): void {
+    // 1. Expanding horizontal foam ripple ring on ocean surface
+    const ring = this.acquireRing();
+    ring.x = x;
+    ring.y = y + 0.16;
+    ring.z = z;
+    ring.age = 0;
+    ring.maxAge = 0.95 + intensity * 0.28;
+    ring.startScale = 1.8 * intensity;
+    ring.endScale = 9.5 * intensity;
+    ring.startOpacity = Math.min(0.92, 0.68 + intensity * 0.12);
+
+    // Secondary trailing ring for heavy/mortar impacts
+    if (intensity >= 1.35) {
+      const outerRing = this.acquireRing();
+      outerRing.x = x;
+      outerRing.y = y + 0.18;
+      outerRing.z = z;
+      outerRing.age = 0;
+      outerRing.maxAge = 1.35 + intensity * 0.25;
+      outerRing.startScale = 2.6 * intensity;
+      outerRing.endScale = 13.5 * intensity;
+      outerRing.startOpacity = 0.62;
+    }
+
+    // 2. Towering upward white water column plumes
+    const colCount = intensity >= 1.8 ? 3 : 2;
+    for (let c = 0; c < colCount; c++) {
+      const col = this.acquireParticle();
+      const spreadX = (Math.random() - 0.5) * 0.8 * intensity;
+      const spreadZ = (Math.random() - 0.5) * 0.8 * intensity;
+      const startH = 2.8 * intensity;
+      const endH = (8.8 + c * 2.2) * intensity;
+      col.x = x + spreadX;
+      col.y = y + startH * 0.35;
+      col.z = z + spreadZ;
+      col.vx = spreadX * 1.4;
+      col.vy = (5.2 + c * 1.6) * intensity;
+      col.vz = spreadZ * 1.4;
+      col.age = 0;
+      col.maxAge = 0.58 + intensity * 0.16;
+      col.startScaleX = 1.35 * intensity;
+      col.endScaleX = 3.1 * intensity;
+      col.startScaleY = startH;
+      col.endScaleY = endH;
+      col.rot = (Math.random() - 0.5) * 0.14;
+      col.rotVel = 0;
+      col.startOpacity = 0.90;
+      col.r = 0.94;
+      col.g = 0.98;
+      col.b = 1.0;
+      col.gravity = 16.5;
+      col.drag = 1.2;
+      col.windFollow = 0.25;
+      col.kind = KIND_WATER;
+    }
+
+    // 3. Ballistic outward & upward water droplets spraying around impact crown
+    const dropCount = intensity >= 1.8 ? 14 : intensity >= 1.3 ? 10 : 7;
+    for (let i = 0; i < dropCount; i++) {
+      const dr = this.acquireParticle();
+      const ang = (i / dropCount) * Math.PI * 2 + Math.random() * 0.45;
+      const radialSpd = (3.2 + Math.random() * 5.2) * intensity;
+      dr.x = x + Math.cos(ang) * 0.45 * intensity;
+      dr.y = y + 0.45;
+      dr.z = z + Math.sin(ang) * 0.45 * intensity;
+      dr.vx = Math.cos(ang) * radialSpd;
+      dr.vy = (9.5 + Math.random() * 8.5) * Math.sqrt(intensity);
+      dr.vz = Math.sin(ang) * radialSpd;
+      dr.age = 0;
+      dr.maxAge = 0.55 + Math.random() * 0.38;
+      const sz = (0.65 + Math.random() * 0.75) * Math.sqrt(intensity);
+      dr.startScaleX = sz;
+      dr.endScaleX = sz * 2.1;
+      dr.startScaleY = sz * 1.2;
+      dr.endScaleY = sz * 1.9;
+      dr.rot = Math.random() * Math.PI * 2;
+      dr.rotVel = (Math.random() - 0.5) * 3.5;
+      dr.startOpacity = 0.85;
+      dr.r = 0.90 + Math.random() * 0.08;
+      dr.g = 0.97;
+      dr.b = 1.0;
+      dr.gravity = 23.0;
+      dr.drag = 0.8;
+      dr.windFollow = 0.35;
+      dr.kind = KIND_WATER;
+    }
+  }
+
+  /**
+   * Ship hull hit impact: bright sparks, flying dark oak wood splinters, and brief impact smoke.
+   */
+  public spawnShipHitEffect(
+    x: number,
+    y: number,
+    z: number,
+    big: boolean,
+    isExplosion = false
+  ): void {
+    // 1. Bright hot impact sparks / fireball core
+    const sparkCount = isExplosion ? (big ? 10 : 6) : big ? 7 : 4;
+    for (let i = 0; i < sparkCount; i++) {
+      const sp = this.acquireParticle();
+      sp.x = x + (Math.random() - 0.5) * 1.4;
+      sp.y = y + (Math.random() - 0.2) * 1.1;
+      sp.z = z + (Math.random() - 0.5) * 1.4;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (7.5 + Math.random() * 11.5) * (big ? 1.25 : 1.0);
+      sp.vx = Math.cos(ang) * spd;
+      sp.vy = 4.0 + Math.random() * 8.5;
+      sp.vz = Math.sin(ang) * spd;
+      sp.age = 0;
+      sp.maxAge = isExplosion ? 0.42 + Math.random() * 0.25 : 0.24 + Math.random() * 0.16;
+      const sz = isExplosion ? (big ? 2.4 : 1.5) : big ? 0.72 : 0.48;
+      sp.startScaleX = sz;
+      sp.endScaleX = isExplosion ? sz * 1.8 : 0.12;
+      sp.startScaleY = isExplosion ? sz : sz * 1.4;
+      sp.endScaleY = isExplosion ? sz * 1.8 : 0.18;
+      sp.rot = Math.random() * Math.PI * 2;
+      sp.rotVel = (Math.random() - 0.5) * 12;
+      sp.startOpacity = 0.96;
+      sp.r = 2.55;
+      sp.g = 1.08 + Math.random() * 0.35;
+      sp.b = 0.22;
+      sp.gravity = isExplosion ? 4.5 : 19.0;
+      sp.drag = 1.8;
+      sp.windFollow = 0.15;
+      sp.kind = KIND_FIRE_SPARK;
+    }
+
+    // 2. Dark flying oak/mahogany wood splinters
+    const splinterCount = big ? 11 : 6;
+    for (let i = 0; i < splinterCount; i++) {
+      const wd = this.acquireParticle();
+      wd.x = x + (Math.random() - 0.5) * 1.5;
+      wd.y = y + Math.random() * 1.2;
+      wd.z = z + (Math.random() - 0.5) * 1.5;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (5.0 + Math.random() * 9.5) * (big ? 1.2 : 1.0);
+      wd.vx = Math.cos(ang) * spd;
+      wd.vy = 5.5 + Math.random() * 8.0;
+      wd.vz = Math.sin(ang) * spd;
+      wd.age = 0;
+      wd.maxAge = 0.55 + Math.random() * 0.35;
+      const len = 0.72 + Math.random() * 0.68;
+      wd.startScaleX = 0.22 + Math.random() * 0.14;
+      wd.endScaleX = 0.20;
+      wd.startScaleY = len;
+      wd.endScaleY = len;
+      wd.rot = Math.random() * Math.PI * 2;
+      wd.rotVel = (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10);
+      wd.startOpacity = 0.96;
+      // Rich dark charred oak/mahogany tones
+      const tone = 0.24 + Math.random() * 0.14;
+      wd.r = tone * 1.25;
+      wd.g = tone * 0.85;
+      wd.b = tone * 0.55;
+      wd.gravity = 23.0;
+      wd.drag = 0.4;
+      wd.windFollow = 0.1;
+      wd.kind = KIND_SPLINTER;
+    }
+
+    // 3. Brief impact dark/grey smoke puffs
+    const smokeCount = isExplosion ? (big ? 6 : 4) : big ? 4 : 2;
+    for (let i = 0; i < smokeCount; i++) {
+      const sm = this.acquireParticle();
+      sm.x = x + (Math.random() - 0.5) * 2.0;
+      sm.y = y + Math.random() * 1.4;
+      sm.z = z + (Math.random() - 0.5) * 2.0;
+      sm.vx = (Math.random() - 0.5) * 4.5;
+      sm.vy = 2.5 + Math.random() * 3.5;
+      sm.vz = (Math.random() - 0.5) * 4.5;
+      sm.age = 0;
+      sm.maxAge = (big ? 1.15 : 0.82) + Math.random() * 0.35;
+      const sc = big ? 2.4 : 1.5;
+      sm.startScaleX = sc;
+      sm.endScaleX = sc * 2.9;
+      sm.startScaleY = sc;
+      sm.endScaleY = sc * 2.8;
+      sm.rot = Math.random() * Math.PI * 2;
+      sm.rotVel = (Math.random() - 0.5) * 1.2;
+      sm.startOpacity = 0.72;
+      const c = isExplosion ? 0.26 : 0.42;
+      sm.r = c;
+      sm.g = c * 0.96;
+      sm.b = c * 0.92;
+      sm.gravity = -1.6;
+      sm.drag = 2.0;
+      sm.windFollow = 0.95;
+      sm.kind = KIND_SMOKE;
+    }
+  }
+
+  /**
+   * Pooled storm bow spray particle (zero heap allocation).
+   */
+  public spawnBowSpray(
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    opacity: number
+  ): void {
+    const p = this.acquireParticle();
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.age = 0;
+    p.maxAge = 0.60;
+    p.startScaleX = 0.9;
+    p.endScaleX = 2.9;
+    p.startScaleY = 0.9;
+    p.endScaleY = 2.9;
+    p.rot = Math.random() * Math.PI * 2;
+    p.rotVel = (Math.random() - 0.5) * 2.2;
+    p.startOpacity = opacity;
+    p.r = 0.88;
+    p.g = 0.95;
+    p.b = 1.0;
+    p.gravity = 5.8;
+    p.drag = 1.2;
+    p.windFollow = 0.45;
+    p.kind = KIND_WATER;
+  }
+
+  /**
+   * Pooled hull/deck damage smoke:
+   * - <70% HP (!heavy): thin rising grey smoke wisps
+   * - <40% HP (heavy): thick dense dark charcoal smoke plumes
+   */
+  public spawnDamageSmoke(x: number, y: number, z: number, heavy: boolean, scale = 1.0): void {
+    const sm = this.acquireParticle();
+    sm.x = x + (Math.random() - 0.5) * 1.1;
+    sm.y = y + Math.random() * 0.4;
+    sm.z = z + (Math.random() - 0.5) * 1.1;
+    sm.vx = (Math.random() - 0.5) * 1.2;
+    sm.vy = (heavy ? 2.6 : 1.7) + Math.random() * 1.2;
+    sm.vz = (Math.random() - 0.5) * 1.2;
+    sm.age = 0;
+    sm.maxAge = (heavy ? 2.4 : 1.75) + Math.random() * 0.6;
+    const baseSc = (heavy ? 1.55 : 0.95) * scale;
+    sm.startScaleX = baseSc;
+    sm.endScaleX = baseSc * (heavy ? 3.5 : 2.7);
+    sm.startScaleY = baseSc;
+    sm.endScaleY = baseSc * (heavy ? 3.4 : 2.6);
+    sm.rot = Math.random() * Math.PI * 2;
+    sm.rotVel = (Math.random() - 0.5) * 0.85;
+    sm.startOpacity = heavy ? 0.66 : 0.36;
+    const shade = heavy ? 0.14 + Math.random() * 0.08 : 0.54 + Math.random() * 0.14;
+    sm.r = shade;
+    sm.g = shade * 0.97;
+    sm.b = shade * 0.94;
+    sm.gravity = heavy ? -1.35 : -0.9;
+    sm.drag = 1.6;
+    sm.windFollow = 0.92;
+    sm.kind = KIND_SMOKE;
+  }
+
+  /**
+   * Pooled orange fire flames (<40% HP) and critical flying sparks (<15% HP).
+   */
+  public spawnDamageFire(x: number, y: number, z: number, critical: boolean, scale = 1.0): void {
+    const fl = this.acquireParticle();
+    fl.x = x + (Math.random() - 0.5) * 0.9;
+    fl.y = y + Math.random() * 0.3;
+    fl.z = z + (Math.random() - 0.5) * 0.9;
+    fl.vx = (Math.random() - 0.5) * 1.6;
+    fl.vy = (critical ? 3.2 : 2.1) + Math.random() * 1.5;
+    fl.vz = (Math.random() - 0.5) * 1.6;
+    fl.age = 0;
+    fl.maxAge = (critical ? 0.56 : 0.44) + Math.random() * 0.18;
+    const fSc = (critical ? 1.45 : 1.05) * scale;
+    fl.startScaleX = fSc;
+    fl.endScaleX = fSc * 0.55;
+    fl.startScaleY = fSc * 1.25;
+    fl.endScaleY = fSc * 1.85;
+    fl.rot = (Math.random() - 0.5) * 0.45;
+    fl.rotVel = (Math.random() - 0.5) * 2.4;
+    fl.startOpacity = 0.86;
+    fl.r = 2.45;
+    fl.g = 0.72 + Math.random() * 0.38;
+    fl.b = 0.14;
+    fl.gravity = -3.8; // Buoyant licking flame rise
+    fl.drag = 1.8;
+    fl.windFollow = 0.35;
+    fl.kind = KIND_FIRE_SPARK;
+
+    if (critical) {
+      const spCount = 2;
+      for (let i = 0; i < spCount; i++) {
+        const sp = this.acquireParticle();
+        sp.x = x + (Math.random() - 0.5) * 1.2;
+        sp.y = y + 0.4;
+        sp.z = z + (Math.random() - 0.5) * 1.2;
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 2.5 + Math.random() * 5.2;
+        sp.vx = Math.cos(ang) * spd;
+        sp.vy = 5.5 + Math.random() * 6.5;
+        sp.vz = Math.sin(ang) * spd;
+        sp.age = 0;
+        sp.maxAge = 0.52 + Math.random() * 0.35;
+        sp.startScaleX = 0.34 * scale;
+        sp.endScaleX = 0.08;
+        sp.startScaleY = 0.52 * scale;
+        sp.endScaleY = 0.12;
+        sp.rot = Math.random() * Math.PI * 2;
+        sp.rotVel = (Math.random() - 0.5) * 12;
+        sp.startOpacity = 0.96;
+        sp.r = 2.6;
+        sp.g = 1.18 + Math.random() * 0.3;
+        sp.b = 0.24;
+        sp.gravity = 9.5;
+        sp.drag = 1.2;
+        sp.windFollow = 0.45;
+        sp.kind = KIND_FIRE_SPARK;
+      }
+    }
+  }
+
+  /**
+   * Pooled splinter + spark eruption when upper mast snaps (<15% HP).
+   */
+  public spawnMastSnapBurst(x: number, y: number, z: number): void {
+    for (let i = 0; i < 12; i++) {
+      const wd = this.acquireParticle();
+      wd.x = x + (Math.random() - 0.5) * 1.4;
+      wd.y = y + (Math.random() - 0.5) * 1.4;
+      wd.z = z + (Math.random() - 0.5) * 1.4;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 4.0 + Math.random() * 8.5;
+      wd.vx = Math.cos(ang) * spd;
+      wd.vy = 3.5 + Math.random() * 7.5;
+      wd.vz = Math.sin(ang) * spd;
+      wd.age = 0;
+      wd.maxAge = 0.72 + Math.random() * 0.45;
+      wd.startScaleX = 0.28 + Math.random() * 0.18;
+      wd.endScaleX = 0.24;
+      wd.startScaleY = 1.0 + Math.random() * 0.9;
+      wd.endScaleY = 1.1;
+      wd.rot = Math.random() * Math.PI * 2;
+      wd.rotVel = (Math.random() < 0.5 ? -1 : 1) * (7 + Math.random() * 10);
+      wd.startOpacity = 0.96;
+      wd.r = 0.36;
+      wd.g = 0.24;
+      wd.b = 0.15;
+      wd.gravity = 21.0;
+      wd.drag = 0.4;
+      wd.windFollow = 0.12;
+      wd.kind = KIND_SPLINTER;
+    }
+    for (let i = 0; i < 10; i++) {
+      const sp = this.acquireParticle();
+      sp.x = x;
+      sp.y = y;
+      sp.z = z;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 4.5 + Math.random() * 8.5;
+      sp.vx = Math.cos(ang) * spd;
+      sp.vy = 4.0 + Math.random() * 7.5;
+      sp.vz = Math.sin(ang) * spd;
+      sp.age = 0;
+      sp.maxAge = 0.45 + Math.random() * 0.3;
+      sp.startScaleX = 0.48;
+      sp.endScaleX = 0.1;
+      sp.startScaleY = 0.65;
+      sp.endScaleY = 0.14;
+      sp.rot = Math.random() * Math.PI * 2;
+      sp.rotVel = (Math.random() - 0.5) * 14;
+      sp.startOpacity = 0.98;
+      sp.r = 2.65;
+      sp.g = 1.2;
+      sp.b = 0.25;
+      sp.gravity = 13.0;
+      sp.drag = 1.2;
+      sp.windFollow = 0.25;
+      sp.kind = KIND_FIRE_SPARK;
+    }
+  }
+
+  /**
+   * Massive 0-HP gunpowder magazine explosion: fireball plumes, dense black smoke,
+   * flying charred hull timbers, bright sparks, and ocean shockwave ripple.
+   */
+  public spawnMagazineExplosion(x: number, y: number, z: number, scale = 1.0): void {
+    // 1. Expanding blast shockwave ring on ocean surface
+    const blastRing = this.acquireRing();
+    blastRing.x = x;
+    blastRing.y = y;
+    blastRing.z = z;
+    blastRing.age = 0;
+    blastRing.maxAge = 1.65;
+    blastRing.startScale = 4.0 * scale;
+    blastRing.endScale = 22.0 * scale;
+    blastRing.startOpacity = 0.92;
+
+    // 2. Blinding HDR fireball core plumes
+    for (let i = 0; i < 6; i++) {
+      const fb = this.acquireParticle();
+      fb.x = x + (Math.random() - 0.5) * 2.8 * scale;
+      fb.y = y + Math.random() * 2.2 * scale;
+      fb.z = z + (Math.random() - 0.5) * 2.8 * scale;
+      fb.vx = (Math.random() - 0.5) * 6.0 * scale;
+      fb.vy = 4.2 + Math.random() * 5.8;
+      fb.vz = (Math.random() - 0.5) * 6.0 * scale;
+      fb.age = 0;
+      fb.maxAge = 0.68 + Math.random() * 0.28;
+      const sz = (3.4 + Math.random() * 1.4) * scale;
+      fb.startScaleX = sz * 0.7;
+      fb.endScaleX = sz * 2.1;
+      fb.startScaleY = sz * 0.7;
+      fb.endScaleY = sz * 2.2;
+      fb.rot = Math.random() * Math.PI * 2;
+      fb.rotVel = (Math.random() - 0.5) * 3.0;
+      fb.startOpacity = 0.98;
+      fb.r = 2.75;
+      fb.g = 1.05 + Math.random() * 0.35;
+      fb.b = 0.2;
+      fb.gravity = -2.2;
+      fb.drag = 2.2;
+      fb.windFollow = 0.2;
+      fb.kind = KIND_FIRE_SPARK;
+    }
+
+    // 3. Towering dark explosion smoke column
+    for (let i = 0; i < 16; i++) {
+      const sm = this.acquireParticle();
+      const ang = Math.random() * Math.PI * 2;
+      const rad = Math.random() * 3.5 * scale;
+      sm.x = x + Math.cos(ang) * rad;
+      sm.y = y + Math.random() * 3.2 * scale;
+      sm.z = z + Math.sin(ang) * rad;
+      sm.vx = Math.cos(ang) * (2.5 + Math.random() * 4.5);
+      sm.vy = 3.5 + Math.random() * 6.0;
+      sm.vz = Math.sin(ang) * (2.5 + Math.random() * 4.5);
+      sm.age = 0;
+      sm.maxAge = 2.6 + Math.random() * 1.2;
+      const sc = (2.6 + Math.random() * 1.4) * scale;
+      sm.startScaleX = sc;
+      sm.endScaleX = sc * 3.4;
+      sm.startScaleY = sc;
+      sm.endScaleY = sc * 3.3;
+      sm.rot = Math.random() * Math.PI * 2;
+      sm.rotVel = (Math.random() - 0.5) * 1.1;
+      sm.startOpacity = 0.84;
+      const c = 0.14 + Math.random() * 0.12;
+      sm.r = c;
+      sm.g = c * 0.92;
+      sm.b = c * 0.86;
+      sm.gravity = -1.6;
+      sm.drag = 1.7;
+      sm.windFollow = 0.95;
+      sm.kind = KIND_SMOKE;
+    }
+
+    // 4. Flying hull timbers & bright hot shrapnel sparks
+    for (let i = 0; i < 16; i++) {
+      const wd = this.acquireParticle();
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (7.0 + Math.random() * 13.0) * scale;
+      wd.x = x + (Math.random() - 0.5) * 2.4;
+      wd.y = y + 1.2;
+      wd.z = z + (Math.random() - 0.5) * 2.4;
+      wd.vx = Math.cos(ang) * spd;
+      wd.vy = 9.0 + Math.random() * 11.5;
+      wd.vz = Math.sin(ang) * spd;
+      wd.age = 0;
+      wd.maxAge = 0.85 + Math.random() * 0.45;
+      wd.startScaleX = 0.34;
+      wd.endScaleX = 0.28;
+      wd.startScaleY = 1.15 + Math.random() * 0.85;
+      wd.endScaleY = 1.15;
+      wd.rot = Math.random() * Math.PI * 2;
+      wd.rotVel = (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 12);
+      wd.startOpacity = 0.98;
+      wd.r = 0.28;
+      wd.g = 0.18;
+      wd.b = 0.11;
+      wd.gravity = 23.0;
+      wd.drag = 0.3;
+      wd.windFollow = 0.1;
+      wd.kind = KIND_SPLINTER;
+    }
+
+    for (let i = 0; i < 18; i++) {
+      const sp = this.acquireParticle();
+      const ang = Math.random() * Math.PI * 2;
+      const spd = (8.0 + Math.random() * 14.0) * scale;
+      sp.x = x + (Math.random() - 0.5) * 2.0;
+      sp.y = y + 1.0;
+      sp.z = z + (Math.random() - 0.5) * 2.0;
+      sp.vx = Math.cos(ang) * spd;
+      sp.vy = 7.0 + Math.random() * 10.5;
+      sp.vz = Math.sin(ang) * spd;
+      sp.age = 0;
+      sp.maxAge = 0.55 + Math.random() * 0.38;
+      sp.startScaleX = 0.58 * scale;
+      sp.endScaleX = 0.1;
+      sp.startScaleY = 0.78 * scale;
+      sp.endScaleY = 0.14;
+      sp.rot = Math.random() * Math.PI * 2;
+      sp.rotVel = (Math.random() - 0.5) * 14;
+      sp.startOpacity = 0.98;
+      sp.r = 2.65;
+      sp.g = 1.15;
+      sp.b = 0.22;
+      sp.gravity = 15.0;
+      sp.drag = 0.9;
+      sp.windFollow = 0.2;
+      sp.kind = KIND_FIRE_SPARK;
+    }
+  }
+
+  /**
+   * Pooled swirling ocean foam vortex + floating oak barrels & broken planks at wreck site.
+   */
+  public spawnWreckVortexAndDebris(x: number, z: number, hullLength: number, scale = 1.0): void {
+    const v = this.acquireVortex();
+    v.x = x;
+    v.z = z;
+    v.age = 0;
+    v.maxAge = 13.5;
+    v.baseScale = Math.max(15, hullLength * 0.95) * scale;
+    v.spinSign = Math.random() < 0.5 ? 1 : -1;
+
+    const barrelCount = Math.round(3 * scale) + 1;
+    for (let i = 0; i < barrelCount; i++) {
+      const b = this.acquireBarrel();
+      const ang = (i / barrelCount) * Math.PI * 2 + Math.random() * 0.8;
+      const r = (2.5 + Math.random() * 4.5) * scale;
+      b.x = x + Math.cos(ang) * r;
+      b.y = 0.4;
+      b.z = z + Math.sin(ang) * r;
+      b.vx = Math.cos(ang) * (1.2 + Math.random() * 1.8);
+      b.vy = 2.2 + Math.random() * 2.5;
+      b.vz = Math.sin(ang) * (1.2 + Math.random() * 1.8);
+      b.rotX = (Math.random() - 0.5) * 0.6;
+      b.rotY = Math.random() * Math.PI * 2;
+      b.rotZ = Math.PI * 0.42 + (Math.random() - 0.5) * 0.35; // Float mostly on their side
+      b.rotVelX = (Math.random() - 0.5) * 0.4;
+      b.rotVelY = (Math.random() - 0.5) * 0.6;
+      b.scale = 0.9 + Math.random() * 0.35;
+      b.age = 0;
+      b.maxAge = 14.0 + Math.random() * 4.5;
+      b.phase = Math.random() * Math.PI * 2;
+      b.isBarrel = true;
+    }
+
+    const plankCount = Math.round(5 * scale) + 2;
+    for (let i = 0; i < plankCount; i++) {
+      const pl = this.acquirePlank();
+      const ang = (i / plankCount) * Math.PI * 2 + Math.random() * 0.9;
+      const r = (1.8 + Math.random() * 6.5) * scale;
+      pl.x = x + Math.cos(ang) * r;
+      pl.y = 0.3;
+      pl.z = z + Math.sin(ang) * r;
+      pl.vx = Math.cos(ang) * (1.4 + Math.random() * 2.4);
+      pl.vy = 1.8 + Math.random() * 2.6;
+      pl.vz = Math.sin(ang) * (1.4 + Math.random() * 2.4);
+      pl.rotX = (Math.random() - 0.5) * 0.25;
+      pl.rotY = Math.random() * Math.PI * 2;
+      pl.rotZ = (Math.random() - 0.5) * 0.25;
+      pl.rotVelX = 0;
+      pl.rotVelY = (Math.random() - 0.5) * 0.45;
+      pl.scale = 0.78 + Math.random() * 0.55;
+      pl.age = 0;
+      pl.maxAge = 14.5 + Math.random() * 4.5;
+      pl.phase = Math.random() * Math.PI * 2;
+      pl.isBarrel = false;
+    }
+  }
+
+  public update(
+    dt: number,
+    elapsed: number,
+    stormScale: number,
+    windX: number,
+    windZ: number,
+    fogColor: THREE.Color,
+    fogDensity: number,
+    sunDir: THREE.Vector3,
+    nightFactor: number
+  ): void {
+    // 1. Update pooled billboard particles
+    for (let i = this.activeCount - 1; i >= 0; i--) {
+      const idx = this.activeList[i];
+      const p = this.pool[idx];
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        this.freeStack[this.freeTop++] = idx;
+        this.activeList[i] = this.activeList[--this.activeCount];
+        continue;
+      }
+
+      if (p.drag > 0) {
+        const damp = Math.exp(-p.drag * dt);
+        p.vx *= damp;
+        p.vz *= damp;
+      }
+      if (p.windFollow > 0) {
+        const wf = p.windFollow * dt * 1.45;
+        p.vx += (windX - p.vx) * wf;
+        p.vz += (windZ - p.vz) * wf;
+      }
+      p.vy -= p.gravity * dt;
+
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      p.rot += p.rotVel * dt;
+
+      const t = p.age / p.maxAge;
+      const easeOut = 1 - (1 - t) * (1 - t);
+      const sx = p.startScaleX + (p.endScaleX - p.startScaleX) * easeOut;
+      const sy = p.startScaleY + (p.endScaleY - p.startScaleY) * easeOut;
+
+      let alpha: number;
+      if (p.kind === KIND_FIRE_SPARK) {
+        alpha = p.startOpacity * Math.pow(1 - t, 1.8);
+      } else if (p.kind === KIND_SMOKE) {
+        // Quick fade-in over first 10% so smoke doesn't pop abruptly, then smooth fade-out
+        const fadeIn = t < 0.1 ? t / 0.1 : 1.0;
+        alpha = p.startOpacity * fadeIn * Math.pow(1 - t, 1.35);
+      } else {
+        alpha = p.startOpacity * Math.pow(1 - t, 1.25);
+      }
+
+      const o3 = i * 3;
+      const o2 = i * 2;
+      this.iPos[o3] = p.x;
+      this.iPos[o3 + 1] = p.y;
+      this.iPos[o3 + 2] = p.z;
+      this.iScale[o2] = sx;
+      this.iScale[o2 + 1] = sy;
+      this.iRotAlpha[o2] = p.rot;
+      this.iRotAlpha[o2 + 1] = alpha;
+      this.iColor[o3] = p.r;
+      this.iColor[o3 + 1] = p.g;
+      this.iColor[o3 + 2] = p.b;
+      this.iKind[i] = p.kind;
+    }
+
+    this.particleGeo.instanceCount = this.activeCount;
+    if (this.activeCount > 0) {
+      (this.particleGeo.attributes.aPos as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.particleGeo.attributes.aScale as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.particleGeo.attributes.aRotAlpha as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.particleGeo.attributes.aColor as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.particleGeo.attributes.aKind as THREE.InstancedBufferAttribute).needsUpdate = true;
+    }
+
+    const pu = this.particleMat.uniforms;
+    (pu.uFogColor.value as THREE.Color).copy(fogColor);
+    pu.uFogDensity.value = fogDensity;
+    (pu.uSunDir.value as THREE.Vector3).copy(sunDir);
+    pu.uNightFactor.value = nightFactor;
+
+    // 2. Update pooled surface water ripple rings (tracking live wave surface height)
+    for (let i = this.ringActiveCount - 1; i >= 0; i--) {
+      const idx = this.ringActiveList[i];
+      const r = this.ringPool[idx];
+      r.age += dt;
+      if (r.age >= r.maxAge) {
+        this.ringFreeStack[this.ringFreeTop++] = idx;
+        this.ringActiveList[i] = this.ringActiveList[--this.ringActiveCount];
+        continue;
+      }
+
+      const t = r.age / r.maxAge;
+      const easeOut = 1 - Math.pow(1 - t, 1.85);
+      const scale = r.startScale + (r.endScale - r.startScale) * easeOut;
+      const alpha = r.startOpacity * Math.pow(1 - t, 1.35);
+      const waveY = sampleGerstnerWave(r.x, r.z, elapsed, stormScale).height + 0.16;
+
+      const o3 = i * 3;
+      const o2 = i * 2;
+      this.rPos[o3] = r.x;
+      this.rPos[o3 + 1] = waveY;
+      this.rPos[o3 + 2] = r.z;
+      this.rScale[i] = scale;
+      this.rProgressAlpha[o2] = t;
+      this.rProgressAlpha[o2 + 1] = alpha;
+    }
+
+    this.ringGeo.instanceCount = this.ringActiveCount;
+    if (this.ringActiveCount > 0) {
+      (this.ringGeo.attributes.aPos as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.ringGeo.attributes.aScale as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.ringGeo.attributes.aProgressAlpha as THREE.InstancedBufferAttribute).needsUpdate = true;
+    }
+
+    const ru = this.ringMat.uniforms;
+    (ru.uFogColor.value as THREE.Color).copy(fogColor);
+    ru.uFogDensity.value = fogDensity;
+    ru.uNightFactor.value = nightFactor;
+
+    // 3. Update pooled swirling water-surface foam vortices
+    for (let i = this.vortexActiveCount - 1; i >= 0; i--) {
+      const idx = this.vortexActiveList[i];
+      const v = this.vortexPool[idx];
+      v.age += dt;
+      if (v.age >= v.maxAge) {
+        this.vortexFreeStack[this.vortexFreeTop++] = idx;
+        this.vortexActiveList[i] = this.vortexActiveList[--this.vortexActiveCount];
+        continue;
+      }
+
+      const t = v.age / v.maxAge;
+      const fadeIn = t < 0.08 ? t / 0.08 : 1.0;
+      const fadeOut = Math.pow(Math.max(0, 1 - t), 1.3);
+      const alpha = 0.85 * fadeIn * fadeOut;
+      const scale = v.baseScale * (0.72 + 0.48 * Math.min(1, t * 2.2));
+      const waveY = sampleGerstnerWave(v.x, v.z, elapsed, stormScale).height + 0.18;
+
+      const o3 = i * 3;
+      this.vPos[o3] = v.x;
+      this.vPos[o3 + 1] = waveY;
+      this.vPos[o3 + 2] = v.z;
+      this.vScale[i] = scale;
+      this.vPAS[o3] = t;
+      this.vPAS[o3 + 1] = alpha;
+      this.vPAS[o3 + 2] = v.age * 1.45 * v.spinSign;
+    }
+
+    this.vortexGeo.instanceCount = this.vortexActiveCount;
+    if (this.vortexActiveCount > 0) {
+      (this.vortexGeo.attributes.aPos as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.vortexGeo.attributes.aScale as THREE.InstancedBufferAttribute).needsUpdate = true;
+      (this.vortexGeo.attributes.aProgressAlphaSpin as THREE.InstancedBufferAttribute).needsUpdate = true;
+    }
+
+    const vu = this.vortexMat.uniforms;
+    (vu.uFogColor.value as THREE.Color).copy(fogColor);
+    vu.uFogDensity.value = fogDensity;
+    vu.uNightFactor.value = nightFactor;
+
+    // 4. Update pooled floating wreck barrels & broken planks on Gerstner waves
+    const updateDebrisPool = (
+      pool: PooledDebris[],
+      freeStack: Int32Array,
+      activeList: Int32Array,
+      activeCount: number,
+      freeTop: number,
+      mesh: THREE.InstancedMesh
+    ): { activeCount: number; freeTop: number } => {
+      for (let i = activeCount - 1; i >= 0; i--) {
+        const idx = activeList[i];
+        const d = pool[idx];
+        d.age += dt;
+        if (d.age >= d.maxAge) {
+          freeStack[freeTop++] = idx;
+          activeList[i] = activeList[--activeCount];
+          continue;
+        }
+
+        const wave = sampleGerstnerWave(d.x, d.z, elapsed, stormScale);
+        const damp = Math.exp(-1.15 * dt);
+        d.vx = d.vx * damp + windX * 0.045 * dt;
+        d.vz = d.vz * damp + windZ * 0.045 * dt;
+        d.x += d.vx * dt;
+        d.z += d.vz * dt;
+
+        // Sink smoothly in final 2 seconds of lifetime
+        const sinkFrac = d.age > d.maxAge - 2.0 ? (d.age - (d.maxAge - 2.0)) / 2.0 : 0;
+        const targetWaterY = wave.height - (d.isBarrel ? 0.04 : 0.01) - sinkFrac * 1.4;
+
+        if (d.y > targetWaterY + 0.06 || d.vy > 0) {
+          d.vy -= 14.5 * dt;
+          d.y += d.vy * dt;
+          if (d.y < targetWaterY) {
+            d.y = targetWaterY;
+            d.vy = -d.vy * 0.18;
+          }
+        } else {
+          d.y = THREE.MathUtils.damp(d.y, targetWaterY, 6.0, dt);
+        }
+
+        d.rotY += d.rotVelY * dt;
+        const bobRoll = Math.sin(elapsed * 2.4 + d.phase) * 0.18;
+        const bobPitch = Math.cos(elapsed * 1.9 + d.phase) * 0.14;
+        _dPos.set(d.x, d.y, d.z);
+        _dEuler.set(d.rotX + bobPitch, d.rotY, d.rotZ + bobRoll);
+        _dQuat.setFromEuler(_dEuler);
+        const sc = d.scale * (1.0 - sinkFrac * 0.35);
+        _dScale.set(sc, sc, sc);
+        _dMat.compose(_dPos, _dQuat, _dScale);
+        mesh.setMatrixAt(i, _dMat);
+      }
+
+      mesh.count = activeCount;
+      if (activeCount > 0) {
+        mesh.instanceMatrix.needsUpdate = true;
+      }
+      return { activeCount, freeTop };
+    };
+
+    const bRes = updateDebrisPool(
+      this.barrelPool,
+      this.barrelFreeStack,
+      this.barrelActiveList,
+      this.barrelActiveCount,
+      this.barrelFreeTop,
+      this.barrelMesh
+    );
+    this.barrelActiveCount = bRes.activeCount;
+    this.barrelFreeTop = bRes.freeTop;
+
+    const pRes = updateDebrisPool(
+      this.plankPool,
+      this.plankFreeStack,
+      this.plankActiveList,
+      this.plankActiveCount,
+      this.plankFreeTop,
+      this.plankMesh
+    );
+    this.plankActiveCount = pRes.activeCount;
+    this.plankFreeTop = pRes.freeTop;
+  }
+
+  public dispose(): void {
+    this.particleGeo.dispose();
+    this.particleMat.dispose();
+    this.ringGeo.dispose();
+    this.ringMat.dispose();
+    this.vortexGeo.dispose();
+    this.vortexMat.dispose();
+    this.barrelGeo.dispose();
+    this.plankGeo.dispose();
+    this.wreckWoodMat.dispose();
+  }
+}

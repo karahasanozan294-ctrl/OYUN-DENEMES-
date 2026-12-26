@@ -28,7 +28,9 @@ import {
 } from 'lucide-react';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { GameHudSnapshot } from '../game/NavalEngine';
+import { FleetOrderMode } from '../game/fleetQuestData';
 import { getRegionById } from '../game/regions';
+import { MinimapRadar } from './MinimapRadar';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
   DEFAULT_GRAPHICS,
@@ -49,6 +51,8 @@ interface GameHUDProps {
   onOpenShipyard: () => void;
   onOpenCrew: () => void;
   onOpenMap: () => void;
+  onEnterPort: (portId: string) => void;
+  onSetFleetOrder: (order: FleetOrderMode) => void;
   onFireBroadside: (side?: 'auto' | 'port' | 'starboard') => void;
   onFireHeavy: () => void;
   onFireMortar: () => void;
@@ -92,6 +96,8 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onOpenShipyard,
   onOpenCrew,
   onOpenMap,
+  onEnterPort,
+  onSetFleetOrder,
   onFireBroadside,
   onFireHeavy,
   onFireMortar,
@@ -202,74 +208,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       {/* TOP BAR + TARGET LOCK (Never overlaps central 3D ship) */}
       <div className="relative z-20 flex flex-col gap-1.5 hud-safe-top">
         <header className="flex w-full items-start justify-between gap-1.5 sm:gap-2">
-          {/* Left: Radar (desktop/tablet) + Compact Ship Status */}
+          {/* Left: Compact Ship Status + Wave/Quest/Fleet Cards */}
           {!zenMode ? (
-            <div className="pointer-events-auto flex flex-1 items-start gap-2 min-w-0">
-              <div className="relative hidden md:flex h-24 w-24 shrink-0 items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/88 shadow-lg overflow-hidden">
-                <div className="absolute inset-2 rounded-full border border-slate-700/60" />
-                <div className="absolute h-full w-px bg-slate-700/40" />
-                <div className="absolute h-px w-full bg-slate-700/40" />
-                {hud.islands.map((isl) => {
-                  const dx = (isl.x - hud.playerX) * 0.12;
-                  const dz = (isl.z - hud.playerZ) * 0.12;
-                  if (Math.hypot(dx, dz) > 46) return null;
-                  const blipColor =
-                    isl.biome === 'city' || isl.hasCity
-                      ? 'bg-amber-600/80 border-amber-300'
-                      : isl.biome === 'fortress'
-                      ? 'bg-stone-500/85 border-amber-400/75'
-                      : isl.biome === 'volcanic'
-                      ? 'bg-orange-700/80 border-orange-400/70'
-                      : isl.biome === 'mesa'
-                      ? 'bg-amber-800/80 border-orange-300/60'
-                      : isl.biome === 'ice'
-                      ? 'bg-sky-200/80 border-cyan-100/90'
-                      : isl.biome === 'ruins'
-                      ? 'bg-yellow-900/80 border-stone-300/60'
-                      : 'bg-emerald-700/75 border-emerald-400/40';
-                  return (
-                    <div
-                      key={`${isl.name}_${Math.round(isl.x)}_${Math.round(isl.z)}`}
-                      title={isl.name}
-                      className={`absolute rounded-full border ${blipColor}`}
-                      style={{
-                        width: Math.max(6, isl.radius * 0.22),
-                        height: Math.max(6, isl.radius * 0.22),
-                        transform: `translate(${dx}px, ${dz}px)`,
-                      }}
-                    />
-                  );
-                })}
-                {hud.enemies.map((en) => {
-                  const dx = (en.x - hud.playerX) * 0.12;
-                  const dz = (en.z - hud.playerZ) * 0.12;
-                  const dist = Math.hypot(dx, dz);
-                  const clampScale = dist > 42 ? 42 / dist : 1;
-                  const blipStyle = en.isHostile
-                    ? en.isBoss
-                      ? 'h-2.5 w-2.5 bg-amber-400'
-                      : 'h-2 w-2 bg-rose-500'
-                    : en.isBoss
-                    ? 'h-2.5 w-2.5 bg-amber-200/70'
-                    : 'h-2 w-2 bg-slate-300/75';
-                  return (
-                    <div
-                      key={en.id}
-                      className={`absolute rounded-full ${blipStyle}`}
-                      style={{
-                        transform: `translate(${dx * clampScale}px, ${dz * clampScale}px)`,
-                      }}
-                    />
-                  );
-                })}
-                <div
-                  className="h-0 w-0 border-x-[4px] border-b-[9px] border-x-transparent border-b-white"
-                  style={{ transform: `rotate(${hud.headingDeg}deg)` }}
-                />
-              </div>
-
+            <div className="pointer-events-auto flex flex-1 flex-col items-start gap-1.5 min-w-0 max-w-[200px] sm:max-w-[244px]">
               {/* Compact Ship HP & Gold Card */}
-              <div className="w-full max-w-[152px] sm:max-w-[232px] rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-2 py-1.5 sm:px-3 sm:py-2 shadow-lg min-w-0">
+              <div className="w-full rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-2 py-1.5 sm:px-3 sm:py-2 shadow-lg min-w-0">
                 <div className="flex items-center justify-between gap-1.5">
                   <span className="font-display text-[11px] sm:text-sm font-bold text-amber-100 truncate">
                     {shipSpec.name}
@@ -297,7 +240,84 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <div className="mt-0.5 text-[10px] text-amber-300/85 font-semibold truncate">
                   {getRegionById(hud.regionId).name} · {hud.activeCaptainName}
                 </div>
+                {(hud.inFogBank || hud.nearWaterspout || hud.safeHarborName || hud.inHostilePortRange) && (
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[9.5px] font-bold">
+                    {hud.safeHarborName && (
+                      <span className="text-emerald-300">Güvenli Liman · {hud.safeHarborName}</span>
+                    )}
+                    {hud.inHostilePortRange && (
+                      <span className="text-rose-400">Kale Topları Ateşte!</span>
+                    )}
+                    {hud.inFogBank && (
+                      <span className="text-sky-200">Sis Gizliliği (%50 Kaçınma)</span>
+                    )}
+                    {hud.nearWaterspout && (
+                      <span className="text-cyan-300">Hortum Çekimi!</span>
+                    )}
+                  </div>
+                )}
               </div>
+
+              {/* Wave / Intermission Strip */}
+              <div className="flex w-full items-center justify-between gap-1.5 rounded-lg border border-amber-500/30 bg-[#07131e]/88 px-2 py-1 text-[10px] sm:text-[11px] shadow">
+                <span className="font-display font-bold text-amber-200 whitespace-nowrap font-mono-num">
+                  Dalga {hud.wave}
+                </span>
+                {hud.waveIntermissionSec > 0 ? (
+                  <span className="font-mono-num font-semibold text-emerald-300 truncate">
+                    Hazırlık: {hud.waveIntermissionSec}s
+                  </span>
+                ) : (
+                  <span className="font-mono-num font-semibold text-rose-300 truncate">
+                    {hud.waveEnemiesLeft} düşman
+                  </span>
+                )}
+              </div>
+
+              {/* Dynamic Side Quest Scroll */}
+              <div className="w-full rounded-lg border border-amber-400/35 bg-[#120e09]/88 px-2 py-1.5 shadow">
+                <div className="flex items-start justify-between gap-1.5">
+                  <span className="text-[10px] font-semibold leading-tight text-amber-100 line-clamp-2">
+                    {hud.activeQuest.title}
+                  </span>
+                  <span className="shrink-0 font-mono-num text-[10px] font-bold text-amber-300">
+                    +{hud.activeQuest.rewardGold}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center gap-1.5">
+                  <div className="h-1 flex-1 overflow-hidden rounded-full bg-amber-950/80">
+                    <div
+                      className="h-full bg-amber-400 transition-all duration-200"
+                      style={{
+                        width: `${Math.min(100, (hud.activeQuest.progress / Math.max(1, hud.activeQuest.target)) * 100)}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="font-mono-num text-[9.5px] font-bold text-amber-200">
+                    {hud.activeQuest.progress}/{hud.activeQuest.target}
+                  </span>
+                </div>
+              </div>
+
+              {/* Allied Fleet Single-Tap Order Toggle */}
+              {(progress.ownedFleetIds.length > 0 || hud.allies.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => onSetFleetOrder(hud.fleetOrder === 'follow' ? 'attack' : 'follow')}
+                  className={`flex min-h-[34px] w-full items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] sm:text-[11px] font-bold transition-colors shadow ${
+                    hud.fleetOrder === 'attack'
+                      ? 'border-rose-400/60 bg-rose-950/88 text-rose-100 hover:bg-rose-900/90'
+                      : 'border-cyan-400/55 bg-cyan-950/88 text-cyan-100 hover:bg-cyan-900/90'
+                  }`}
+                >
+                  <span className="truncate">
+                    Filo ({hud.allies.length}): {hud.fleetOrder === 'follow' ? 'Takip Et' : 'Serbest Saldırı'}
+                  </span>
+                  <span className="shrink-0 font-mono-num text-[9px] uppercase tracking-wider opacity-85">
+                    Değiştir
+                  </span>
+                </button>
+              )}
             </div>
           ) : (
             <div />
@@ -381,8 +401,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             )}
           </div>
 
-          {/* Right: Compact Action Buttons (Guaranteed to fit 360px portrait) */}
-          <div className="pointer-events-auto flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Right: Compact Action Buttons + Brass Compass Minimap */}
+          <div className="pointer-events-auto flex flex-col items-end gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-2">
             {!zenMode && (
               <>
                 <button
@@ -478,8 +499,66 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <EyeOff className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
               )}
             </button>
+            </div>
+            {!zenMode && <MinimapRadar hud={hud} />}
           </div>
         </header>
+
+        {/* Wave Parchment Banner & Boss Health Bar */}
+        {!zenMode && hud.waveBannerTimer > 0 && (
+          <div className="pointer-events-none flex justify-center px-2">
+            <div className="rounded-lg border-2 border-amber-500/70 bg-[#1e150b]/92 px-4 py-1.5 text-center shadow-xl">
+              <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-amber-200">
+                {hud.waveTitle}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!zenMode && hud.bossHud && (
+          <div className="pointer-events-none flex justify-center px-2">
+            <div
+              className={`w-full max-w-[320px] sm:max-w-[390px] rounded-xl border-2 px-3 py-1.5 shadow-2xl ${
+                hud.bossHud.theme === 'ghost_green'
+                  ? 'border-emerald-400/75 bg-[#051a17]/92'
+                  : hud.bossHud.theme === 'leviathan'
+                  ? 'border-amber-400/80 bg-[#0b1322]/92'
+                  : 'border-rose-500/80 bg-[#1d0a0c]/92'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs">
+                <span className="flex items-center gap-1 font-display font-bold text-amber-100 truncate">
+                  <Crown
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      hud.bossHud.theme === 'ghost_green' ? 'text-emerald-300' : 'text-amber-400'
+                    }`}
+                  />
+                  {hud.bossHud.name}
+                </span>
+                <span className="font-mono-num text-[10px] sm:text-[11px] text-slate-300 shrink-0">
+                  {hud.bossHud.dist}m · {hud.bossHud.hp}/{hud.bossHud.maxHp}
+                </span>
+              </div>
+              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-900">
+                <div
+                  className={`h-full transition-all duration-150 ${
+                    hud.bossHud.theme === 'ghost_green'
+                      ? 'bg-emerald-400'
+                      : hud.bossHud.theme === 'leviathan'
+                      ? 'bg-amber-400'
+                      : 'bg-rose-500'
+                  }`}
+                  style={{
+                    width: `${Math.max(0, Math.min(100, (hud.bossHud.hp / Math.max(1, hud.bossHud.maxHp)) * 100))}%`,
+                  }}
+                />
+              </div>
+              <div className="mt-0.5 text-center text-[9.5px] font-semibold tracking-wider text-slate-300 uppercase">
+                {hud.bossHud.subtitle}
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Mobile Target & Telegraph Strip right under top bar (never covers center ship) */}
         {!zenMode && (hud.lockedTargetName || hud.incomingAttack || hud.nearbyEvent) && (
@@ -605,7 +684,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               {[
                 { label: 'Şafak', t: 0.27 },
                 { label: 'Öğle', t: 0.5 },
-                { label: 'Akşam', t: 0.72 },
+                { label: 'Gün Batımı', t: 0.73 },
                 { label: 'Gece', t: 0.02 },
               ].map((p) => (
                 <button
@@ -980,6 +1059,30 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
+      {/* Interactive Port Docking Button (when inside golden mooring ring) */}
+      {!zenMode && !hud.isSunk && hud.dockablePort && (
+        <div className="pointer-events-auto fixed bottom-32 sm:bottom-24 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1">
+          {hud.dockablePort.hostile ? (
+            <div className="rounded-xl border border-rose-500/75 bg-rose-950/92 px-4 py-2 text-xs font-bold text-rose-100 shadow-xl whitespace-nowrap">
+              {hud.dockablePort.name} Düşman! Önce Ateşkes Bekle
+            </div>
+          ) : hud.sailLevel === 0 ? (
+            <button
+              type="button"
+              onClick={() => onEnterPort(hud.dockablePort!.id)}
+              className="flex min-h-[48px] items-center gap-2 rounded-xl border-2 border-amber-300 bg-amber-500 px-5 py-2.5 text-sm font-bold text-slate-950 shadow-2xl hover:bg-amber-400 active:scale-95 transition-all whitespace-nowrap"
+            >
+              <Anchor className="h-5 w-5" />
+              Limana Gir · {hud.dockablePort.name}
+            </button>
+          ) : (
+            <div className="rounded-xl border border-amber-400/55 bg-[#091522]/92 px-3.5 py-1.5 text-[11px] font-semibold text-amber-200 shadow-xl whitespace-nowrap">
+              {hud.dockablePort.name} · Yanaşmak için hızı Demir konumuna al
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Sunk Overlay */}
       {hud.isSunk && (
         <div className="pointer-events-auto relative z-30 mx-auto my-auto flex flex-col items-center gap-3 rounded-2xl border border-rose-500/40 bg-[#08131f]/95 p-6 text-center shadow-2xl">
@@ -1047,6 +1150,62 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   ? 'Oklar'
                   : 'Stick'}
               </button>
+
+              {/* Compact Relative Wind Compass & Sail Efficiency */}
+              <div
+                className="flex min-h-[30px] items-center gap-1 rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-1.5 shadow-lg"
+                title={`Rüzgâr Verimi %${hud.windEfficiencyPct}`}
+              >
+                <svg
+                  viewBox="0 0 24 24"
+                  className="h-4 w-4 shrink-0"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="10" fill="none" stroke="rgba(148,163,184,0.35)" strokeWidth="1.2" />
+                  <circle cx="12" cy="2.2" r="1.2" fill="#e2e8f0" />
+                  <g
+                    className="transition-transform duration-150"
+                    style={{ transform: `rotate(${hud.windRelativeDeg}deg)`, transformOrigin: '12px 12px' }}
+                  >
+                    <path
+                      d="M12 4.5 L15.4 13.5 L12 11.4 L8.6 13.5 Z"
+                      fill={
+                        hud.windEfficiencyPct >= 92
+                          ? '#34d399'
+                          : hud.windEfficiencyPct >= 75
+                          ? '#fbbf24'
+                          : '#fb7185'
+                      }
+                    />
+                    <line
+                      x1="12"
+                      y1="11.4"
+                      x2="12"
+                      y2="18.2"
+                      stroke={
+                        hud.windEfficiencyPct >= 92
+                          ? '#34d399'
+                          : hud.windEfficiencyPct >= 75
+                          ? '#fbbf24'
+                          : '#fb7185'
+                      }
+                      strokeWidth="1.6"
+                      strokeLinecap="round"
+                    />
+                  </g>
+                </svg>
+                <span
+                  className={`font-mono-num text-[10px] font-bold ${
+                    hud.windEfficiencyPct >= 92
+                      ? 'text-emerald-300'
+                      : hud.windEfficiencyPct >= 75
+                      ? 'text-amber-300'
+                      : 'text-rose-300'
+                  }`}
+                >
+                  %{hud.windEfficiencyPct}
+                </span>
+              </div>
             </div>
 
             {/* Active Steering Control */}
@@ -1102,6 +1261,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     className="relative flex h-20 w-20 sm:h-28 sm:w-28 cursor-grab active:cursor-grabbing touch-none items-center justify-center rounded-full border border-amber-500/35 bg-[#07131e]/72 shadow-xl"
                     title="Sürükleyerek dümeni çevir"
                   >
+                    <svg
+                      viewBox="0 0 120 120"
+                      className="pointer-events-none absolute inset-0 h-full w-full transition-transform duration-150"
+                      style={{ transform: `rotate(${hud.windRelativeDeg}deg)` }}
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="M60 2 L64.5 11.5 L60 9.2 L55.5 11.5 Z"
+                        fill={
+                          hud.windEfficiencyPct >= 92
+                            ? '#34d399'
+                            : hud.windEfficiencyPct >= 75
+                            ? '#fbbf24'
+                            : '#fb7185'
+                        }
+                        stroke="#07131e"
+                        strokeWidth="1"
+                      />
+                    </svg>
                     <ShipHelmSvg angleDeg={wheelAngleDeg} />
                   </div>
 

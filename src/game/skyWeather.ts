@@ -13,14 +13,17 @@ const SKY_VERTEX_SHADER = /* glsl */ `
 const SKY_FRAGMENT_SHADER = /* glsl */ `
   uniform vec3 uSunDir;
   uniform vec3 uMoonDir;
+  uniform vec3 uCamDir;
   uniform vec3 uZenithColor;
   uniform vec3 uHorizonColor;
   uniform vec3 uSunGlowColor;
   uniform vec3 uLightningDir;
   uniform float uNightFactor;
+  uniform float uSunsetFactor;
   uniform float uStormFactor;
   uniform float uCloudCover;
   uniform float uFogFactor;
+  uniform vec3 uFogColor;
   uniform float uLightningFlash;
   uniform float uTime;
 
@@ -49,19 +52,20 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
   }
 
+  // Mobile-optimized 3-octave FBM with domain rotation for volumetric-feel billowing clouds
   float fbmClouds(vec2 p) {
     float v = 0.0;
-    float a = 0.5;
-    mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
-    for (int i = 0; i < 4; i++) {
+    float a = 0.52;
+    mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 3; i++) {
       v += a * noise2D(p);
-      p = m * p * 2.07;
-      a *= 0.5;
+      p = m * p * 2.06;
+      a *= 0.48;
     }
     return v;
   }
 
-  // Smooth circular pinpoint stars in spherical UV space (no blocky squares!)
+  // Smooth circular pinpoint stars using fast dome projection (no atan/asin overhead)
   float starLayer(vec2 uv, float scale, float density) {
     vec2 gv = fract(uv * scale) - 0.5;
     vec2 id = floor(uv * scale);
@@ -69,78 +73,123 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     if (rnd.x < density) return 0.0;
     vec2 offs = (rnd - 0.5) * 0.65;
     float d = length(gv - offs);
-    float size = mix(0.015, 0.065, rnd.y);
-    float core = smoothstep(size, 0.0, d);
-    float twinkle = 0.72 + 0.28 * sin(uTime * 2.4 + rnd.x * 40.0);
+    float size = mix(0.015, 0.062, rnd.y);
+    float core = 1.0 - smoothstep(0.0, size, d);
+    float twinkle = 0.74 + 0.26 * sin(uTime * 2.3 + rnd.x * 40.0);
     return core * core * twinkle;
   }
 
   void main() {
     vec3 dir = normalize(vWorldDir);
+    vec3 sunN = normalize(uSunDir);
+    vec3 camN = normalize(uCamDir);
     float y = clamp(dir.y, 0.0, 1.0);
 
-    vec3 col = mix(uHorizonColor, uZenithColor, pow(y, 0.48));
+    // 1. Rayleigh & Mie Atmospheric Scattering Sky Gradient
+    float rayleighCurve = pow(y, mix(0.46, 0.62, uSunsetFactor));
+    vec3 col = mix(uHorizonColor, uZenithColor, rayleighCurve);
 
-    // Atmospheric Mie Sun Glow + Solar Disc
-    float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-    float sunHalo = pow(sunDot, 6.0) * 0.42 + pow(sunDot, 75.0) * 0.85;
-    float sunDisc = smoothstep(0.9983, 0.9994, sunDot);
-    float sunVis = smoothstep(-0.08, 0.1, uSunDir.y) * (1.0 - clamp(uStormFactor * 0.78 + uFogFactor * 0.32, 0.0, 0.94));
-    col += uSunGlowColor * (sunHalo + sunDisc * 2.6) * sunVis;
+    // Solar azimuth golden-hour horizon scatter band (tapered at exact horizon lip to match FogExp2 seamlessly)
+    float sunDot = max(dot(dir, sunN), 0.0);
+    float horizonMask = pow(1.0 - y, 3.2) * smoothstep(0.0, 0.08, y);
+    vec2 dirXZ = normalize(dir.xz + vec2(1e-4));
+    vec2 sunXZ = normalize(sunN.xz + vec2(1e-4));
+    float solarAzimuth = pow(max(dot(dirXZ, sunXZ), 0.0), 2.5);
+    col += uSunGlowColor * (horizonMask * solarAzimuth * (0.20 + uSunsetFactor * 0.52) * (1.0 - uNightFactor * 0.90) * (1.0 - uStormFactor * 0.72));
 
-    // Night Sky: Pinpoint Circular Stars, Subtle Milky Way Glow & Moon
+    // Henyey-Greenstein Mie forward phase aureole + crisp solar disc
+    float g = 0.76;
+    float miePhase = (1.0 - g * g) / pow(max(0.08, 1.0 + g * g - 2.0 * g * sunDot), 1.5) * 0.055;
+    float sunHalo = pow(sunDot, 7.0) * 0.34 + pow(sunDot, 68.0) * 0.72 + miePhase;
+    float sunDisc = smoothstep(0.9982, 0.9994, sunDot);
+    float sunVis = smoothstep(-0.08, 0.11, sunN.y) * (1.0 - clamp(uStormFactor * 0.82 + uFogFactor * 0.36, 0.0, 0.95));
+    col += uSunGlowColor * (sunHalo + sunDisc * 2.5) * sunVis * smoothstep(0.0, 0.055, y);
+
+    // 2. Night Sky: Pinpoint Circular Stars & Moon
     if (uNightFactor > 0.02 && dir.y > 0.01) {
-      vec2 skyUv = vec2(atan(dir.z, dir.x) / 6.2831853 + 0.5, asin(clamp(dir.y, -1.0, 1.0)) / 1.5707963);
-      vec2 starUv = vec2(skyUv.x * 2.4 * max(0.25, cos(skyUv.y * 1.3)), skyUv.y);
-
-      float s1 = starLayer(starUv, 140.0, 0.965);
-      float s2 = starLayer(starUv + 0.37, 230.0, 0.975) * 0.65;
+      vec2 starUv = dir.xz / (dir.y + 0.55);
+      float s1 = starLayer(starUv, 130.0, 0.962);
+      float s2 = starLayer(starUv + 0.37, 210.0, 0.974) * 0.62;
       float horizonFade = smoothstep(0.03, 0.25, dir.y);
-      vec3 starCol = mix(vec3(0.85, 0.92, 1.0), vec3(1.0, 0.93, 0.82), hash21(floor(starUv * 140.0)));
+      vec3 starCol = mix(vec3(0.85, 0.92, 1.0), vec3(1.0, 0.93, 0.82), hash21(floor(starUv * 130.0)));
       float clearSky = clamp(1.0 - uCloudCover * 0.88 - uFogFactor * 0.5, 0.0, 1.0);
       col += starCol * (s1 + s2) * uNightFactor * horizonFade * clearSky;
 
-      // Moon disc + silver halo
       float moonDot = max(dot(dir, normalize(uMoonDir)), 0.0);
       float moonDisc = smoothstep(0.9986, 0.9994, moonDot);
-      float moonHalo = pow(moonDot, 36.0) * 0.35 + pow(moonDot, 8.0) * 0.08;
+      float moonHalo = pow(moonDot, 36.0) * 0.34 + pow(moonDot, 8.0) * 0.08;
       col += vec3(0.82, 0.90, 1.0) * (moonDisc * 1.55 + moonHalo) * uNightFactor * (1.0 - uStormFactor * 0.82);
     }
 
-    // Layered Volumetric-Feel Dynamic Weather Clouds with Silver Lining & Storm Lightning Scatter
-    float cloudDensity = 0.0;
-    if (dir.y > 0.008) {
-      float cloudDrift = uTime * mix(0.010, 0.034, uStormFactor);
-      vec2 cloudUv = dir.xz / (dir.y + 0.16) * 1.35 + vec2(cloudDrift, cloudDrift * 0.45);
-      float c = fbmClouds(cloudUv);
-      float cDetail = fbmClouds(cloudUv * 2.35 - vec2(cloudDrift * 0.7, -cloudDrift * 0.3));
-      float cloudShape = c * 0.76 + cDetail * 0.24;
+    // 3. Multi-Layered FBM Clouds with Sun-Lit Gold/White Rim & Soft Self-Shadowing Underside
+    float cloudOcclude = 0.0;
+    if (dir.y > 0.01) {
+      float cloudDrift = uTime * mix(0.009, 0.032, uStormFactor);
+      float persp = 1.0 / (dir.y + 0.16);
+      vec2 cloudUv = dir.xz * persp * 1.32 + vec2(cloudDrift, cloudDrift * 0.42);
 
-      float threshold = mix(0.60, 0.26, uCloudCover);
-      cloudDensity = smoothstep(threshold, threshold + 0.25, cloudShape) * smoothstep(0.008, 0.18, dir.y);
+      // High-altitude wispy cirrus layer (fast 2-sample FBM)
+      vec2 cirrusUv = dir.xz * persp * 0.68 - vec2(cloudDrift * 0.45, -cloudDrift * 0.28);
+      float cirrus = noise2D(cirrusUv) * 0.65 + noise2D(cirrusUv * 2.4 + 3.1) * 0.35;
+      float cirrusMask = smoothstep(0.56, 0.82, cirrus) * smoothstep(0.02, 0.22, dir.y) * (1.0 - uStormFactor * 0.65);
+      vec3 cirrusCol = mix(vec3(0.94, 0.96, 1.0), uSunGlowColor * 1.15, 0.28 + uSunsetFactor * 0.45);
+      cirrusCol = mix(cirrusCol, vec3(0.18, 0.24, 0.34), uNightFactor * 0.85);
+      col = mix(col, cirrusCol, cirrusMask * 0.32);
 
-      vec3 cloudBase = mix(vec3(0.96, 0.95, 0.93), vec3(0.22, 0.27, 0.35), uStormFactor);
-      cloudBase = mix(cloudBase, vec3(0.76, 0.82, 0.87), uFogFactor * 0.35 * (1.0 - uStormFactor * 0.6));
-      cloudBase = mix(cloudBase, vec3(0.11, 0.16, 0.24), uNightFactor * 0.82);
+      // Lower billowing cumulus / nimbus deck with directional sun self-shadowing
+      float cBase = fbmClouds(cloudUv);
+      float cFine = noise2D(cloudUv * 3.1 - vec2(cloudDrift * 0.65, -cloudDrift * 0.25));
+      float cloudShape = cBase * 0.82 + cFine * 0.18;
 
-      // Warm golden-hour rim light
-      vec3 rimLight = uSunGlowColor * pow(sunDot, 4.0) * 0.65 * sunVis;
-      float silverLining = (1.0 - smoothstep(threshold, threshold + 0.18, cloudShape)) * cloudDensity;
-      vec3 cloudFinal = cloudBase + rimLight * (0.4 + silverLining * 0.85);
+      float threshold = mix(0.58, 0.25, uCloudCover);
+      float cloudDensity = smoothstep(threshold, threshold + 0.24, cloudShape) * smoothstep(0.01, 0.18, dir.y);
+      cloudOcclude = cloudDensity;
 
-      // In-cloud electric storm flash illumination near lightning strike azimuth
+      // 1-tap directional shadow probe toward sun azimuth for 3D self-shadowed undersides
+      vec2 sunProj = normalize(vec2(sunN.x, sunN.z) + vec2(0.001, 0.001));
+      float shadowProbe = fbmClouds(cloudUv + sunProj * 0.15);
+      float sunFacing = clamp((cloudShape - shadowProbe) * 3.2 + 0.45, 0.0, 1.0);
+      float thickness = smoothstep(threshold, threshold + 0.36, cloudShape);
+
+      vec3 cloudShadowCol = mix(vec3(0.56, 0.62, 0.70), vec3(0.14, 0.18, 0.24), uStormFactor);
+      cloudShadowCol = mix(cloudShadowCol, vec3(0.32, 0.22, 0.26), uSunsetFactor * (1.0 - uStormFactor * 0.6) * 0.55);
+      cloudShadowCol = mix(cloudShadowCol, vec3(0.07, 0.10, 0.16), uNightFactor * 0.86);
+
+      vec3 cloudLitCol = mix(vec3(0.98, 0.97, 0.95), vec3(0.34, 0.40, 0.48), uStormFactor);
+      cloudLitCol = mix(cloudLitCol, uSunGlowColor * 1.08, uSunsetFactor * 0.72 * (1.0 - uStormFactor * 0.65));
+      cloudLitCol = mix(cloudLitCol, vec3(0.16, 0.22, 0.32), uNightFactor * 0.85);
+
+      float edgeSilver = (1.0 - thickness) * pow(sunDot, 3.5) * sunVis;
+      vec3 cloudFinal = mix(cloudShadowCol, cloudLitCol, sunFacing * (1.0 - thickness * 0.35));
+      cloudFinal += uSunGlowColor * (edgeSilver * 0.65 + pow(sunDot, 8.0) * 0.22 * sunVis);
+
       if (uLightningFlash > 0.005) {
         float boltGlow = pow(max(dot(dir, normalize(uLightningDir)), 0.0), 4.5);
         vec3 flashCol = vec3(0.72, 0.84, 1.0) * uLightningFlash * (0.35 + boltGlow * 1.75);
-        cloudFinal += flashCol * (0.45 + (1.0 - silverLining) * 0.75);
+        cloudFinal += flashCol * (0.45 + (1.0 - sunFacing) * 0.65);
       }
 
-      col = mix(col, cloudFinal, cloudDensity * mix(0.68, 0.96, max(uStormFactor, uCloudCover * 0.72)));
+      col = mix(col, cloudFinal, cloudDensity * mix(0.72, 0.97, max(uStormFactor, uCloudCover * 0.72)));
     }
 
-    // Horizon mist veil during dense fog or squalls
-    float mistBand = (1.0 - smoothstep(0.0, 0.26 + uFogFactor * 0.18, y)) * clamp(uFogFactor * 0.78 + uStormFactor * 0.32, 0.0, 0.92);
-    col = mix(col, uHorizonColor, mistBand);
+    // 4. Subtle Optical Lens Flare when camera looks toward the sun (zero extra render passes)
+    float camAlign = smoothstep(0.62, 0.98, dot(camN, sunN));
+    float flareVis = camAlign * sunVis * (1.0 - cloudOcclude * 0.75) * (1.0 - uNightFactor);
+    if (flareVis > 0.005) {
+      vec3 ghost1Dir = normalize(2.0 * camN - sunN);
+      vec3 ghost2Dir = normalize(mix(sunN, camN, 1.55));
+      float g1 = pow(max(dot(dir, ghost1Dir), 0.0), 95.0) * 0.16;
+      float g2 = pow(max(dot(dir, ghost2Dir), 0.0), 210.0) * 0.22;
+      float ringD = abs(dot(dir, ghost1Dir) - 0.9965);
+      float gRing = (1.0 - smoothstep(0.0, 0.0018, ringD)) * 0.08;
+      col += (uSunGlowColor * (g1 + gRing) + vec3(0.55, 0.82, 1.0) * g2) * flareVis;
+    }
+
+    // 5. Seamless Horizon Fog Seam (matches THREE.FogExp2 & ocean GLSL uFogColor exactly at y = 0)
+    float mistBand = (1.0 - smoothstep(0.0, 0.24 + uFogFactor * 0.20, y)) * clamp(uFogFactor * 0.78 + uStormFactor * 0.34, 0.0, 0.92);
+    col = mix(col, uFogColor, mistBand);
+    float horizonLip = 1.0 - smoothstep(0.0, 0.055 + uFogFactor * 0.04, y);
+    col = mix(col, uFogColor, horizonLip);
 
     gl_FragColor = vec4(col, 1.0);
   }
@@ -166,6 +215,45 @@ export interface AtmosphereState {
   coldFactor: number;
   lightningFlash: number;
 }
+
+// Reusable scratch objects (zero per-frame heap allocations inside update loop)
+const _dayZenith = new THREE.Color(0x114c8c);
+const _dayHorizon = new THREE.Color(0x8dc9e6);
+const _sunsetZenith = new THREE.Color(0x272a57);
+const _sunsetHorizon = new THREE.Color(0xf27d3f);
+const _nightZenith = new THREE.Color(0x040914);
+const _nightHorizon = new THREE.Color(0x0f243d);
+const _stormColor = new THREE.Color(0x1b2430);
+const _stormHorizon = new THREE.Color(0x243040);
+const _fogDayTint = new THREE.Color(0x8da4b2);
+const _fogNightTint = new THREE.Color(0x192534);
+const _arcticDayZ = new THREE.Color(0x527ea3);
+const _arcticNightZ = new THREE.Color(0x091628);
+const _arcticDayH = new THREE.Color(0xcce2f0);
+const _arcticNightH = new THREE.Color(0x1f354d);
+const _flashZ = new THREE.Color(0xc8deff);
+const _flashH = new THREE.Color(0xdbeafe);
+const _sunNoonCol = new THREE.Color(0xfff1d4);
+const _sunSunsetCol = new THREE.Color(0xff7e38);
+const _moonCoolCol = new THREE.Color(0x8db6eb);
+const _glowNoonCol = new THREE.Color(0xffdf9e);
+const _glowSunsetCol = new THREE.Color(0xff843d);
+const _mistTint = new THREE.Color(0xeef6fc);
+
+const _tmpZenith = new THREE.Color();
+const _tmpHorizon = new THREE.Color();
+const _tmpFogTint = new THREE.Color();
+const _tmpFogTarget = new THREE.Color();
+const _cloudyDayFogTint = new THREE.Color(0x6d8396);
+const _cloudyNightFogTint = new THREE.Color(0x162230);
+const _stormDayFogTint = new THREE.Color(0x283546);
+const _stormNightFogTint = new THREE.Color(0x0c1420);
+const _tmpRegionCol = new THREE.Color();
+const _tmpArcticZ = new THREE.Color();
+const _tmpArcticH = new THREE.Color();
+const _tmpSunWarm = new THREE.Color();
+const _tmpGlow = new THREE.Color();
+const _tmpLightDir = new THREE.Vector3();
 
 function createSnowflakeTexture(): THREE.CanvasTexture {
   const size = 32;
@@ -262,8 +350,8 @@ export class SkyWeatherSystem {
     sunColor: new THREE.Color(0xfff1d6),
     skyHorizon: new THREE.Color(0x8ecae6),
     skyZenith: new THREE.Color(0x1d5b8c),
-    fogColor: new THREE.Color(0x9bc4d9),
-    fogDensity: 0.0012,
+    fogColor: new THREE.Color(0x8dc9e6),
+    fogDensity: 0.00125,
     nightFactor: 0,
     stormWaveScale: 1.0,
     stormFactor: 0,
@@ -283,14 +371,17 @@ export class SkyWeatherSystem {
       uniforms: {
         uSunDir: { value: this.state.sunDir },
         uMoonDir: { value: this.state.moonDir },
+        uCamDir: { value: new THREE.Vector3(0, 0, -1) },
         uZenithColor: { value: this.state.skyZenith },
         uHorizonColor: { value: this.state.skyHorizon },
         uSunGlowColor: { value: new THREE.Color(0xffb76b) },
         uLightningDir: { value: this.lightningDir },
         uNightFactor: { value: 0 },
+        uSunsetFactor: { value: 0 },
         uStormFactor: { value: 0 },
         uCloudCover: { value: 0.24 },
         uFogFactor: { value: 0 },
+        uFogColor: { value: this.state.fogColor },
         uLightningFlash: { value: 0 },
         uTime: { value: 0 },
       },
@@ -318,7 +409,7 @@ export class SkyWeatherSystem {
     this.sunLight.shadow.camera.far = 205;
     this.sunLight.shadow.bias = -0.00035;
     this.sunLight.shadow.normalBias = 0.022;
-    this.sunLight.shadow.radius = 2.0;
+    this.sunLight.shadow.radius = 3.5;
     scene.add(this.sunLight);
     scene.add(this.sunLight.target);
 
@@ -387,7 +478,7 @@ export class SkyWeatherSystem {
     this.splashPoints.renderOrder = 4;
     scene.add(this.splashPoints);
 
-    // 3D Arctic Snowfall Points (visible when sailing in the Ice Zone / near ice islands)
+    // 3D Arctic Snowfall Points
     this.snowCount = isLowSpec ? 560 : 1250;
     this.snowPositions = new Float32Array(this.snowCount * 3);
     this.snowPhases = new Float32Array(this.snowCount);
@@ -496,7 +587,6 @@ export class SkyWeatherSystem {
       const nz = cz + (Math.random() - 0.5) * jitter;
       pushSeg(cx, cy, cz, nx, ny, nz);
 
-      // Forked secondary branches off upper/mid trunk
       if (i >= 2 && i <= 10 && i % 2 === 0 && segIdx + 5 < MAX_LIGHTNING_SEGMENTS) {
         let fx = nx;
         let fy = ny;
@@ -546,7 +636,8 @@ export class SkyWeatherSystem {
     scene: THREE.Scene,
     onThunder?: (pan: number) => void,
     coldTarget = 0,
-    regionTint?: { skyHex: number; strength: number; fogBoost: number }
+    regionTint?: { skyHex: number; strength: number; fogBoost: number },
+    cameraDir?: THREE.Vector3
   ): void {
     this.skyDome.position.copy(playerPos);
     this.state.coldFactor = THREE.MathUtils.damp(this.state.coldFactor, THREE.MathUtils.clamp(coldTarget, 0, 1), 1.6, dt);
@@ -560,15 +651,15 @@ export class SkyWeatherSystem {
     this.state.moonDir.set(-sunX, Math.max(0.22, -sunY), -0.45).normalize();
 
     const dayAmount = THREE.MathUtils.smoothstep(sunY, -0.1, 0.26);
-    const sunsetAmount = Math.exp(-Math.pow((sunY - 0.06) / 0.17, 2));
+    const sunsetAmount = Math.exp(-Math.pow((sunY - 0.09) / 0.20, 2));
     const nightFactor = 1.0 - dayAmount;
     this.state.nightFactor = nightFactor;
 
-    // Smooth atmospheric weather transitions (Unity HDRP / URP style front blending)
+    // Smooth atmospheric weather front transitions
     const targetStorm = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.56 : weather === 'fog' ? 0.24 : 0.0;
     const targetRain = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.72 : 0.0;
     const targetFog = weather === 'fog' ? 1.0 : weather === 'storm' ? 0.48 : weather === 'rain' ? 0.28 : 0.0;
-    const targetCloud = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.84 : weather === 'fog' ? 0.62 : 0.24;
+    const targetCloud = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.84 : weather === 'fog' ? 0.62 : 0.26;
     const targetWind = weather === 'storm' ? 1.18 : weather === 'rain' ? 0.76 : weather === 'fog' ? 0.26 : 0.34;
     const targetWaveScale = weather === 'storm' ? 1.88 : weather === 'rain' ? 1.34 : weather === 'fog' ? 0.90 : 1.0;
 
@@ -579,14 +670,12 @@ export class SkyWeatherSystem {
     this.state.windIntensity = THREE.MathUtils.damp(this.state.windIntensity, targetWind, 0.65, dt);
     this.state.stormWaveScale = THREE.MathUtils.damp(this.state.stormWaveScale, targetWaveScale, 0.75, dt);
 
-    // Organic wind gust surge wave
     const gustRaw =
       1.0 +
       Math.sin(elapsed * 0.42) * 0.16 +
       Math.sin(elapsed * 1.18 + 1.3) * 0.09;
     this.state.windGust = gustRaw;
 
-    // Wetness ramps up quickly in rain/storm and dries gradually after clearing
     const targetWet = Math.max(targetRain, targetStorm * 0.85);
     this.state.wetness = THREE.MathUtils.damp(
       this.state.wetness,
@@ -599,7 +688,6 @@ export class SkyWeatherSystem {
     const rainFactor = this.state.rainFactor;
     const fogFactor = this.state.fogFactor;
 
-    // 3D Forked Lightning Strikes during Storm Fronts
     if (weather === 'storm' || stormFactor > 0.72) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
@@ -613,91 +701,110 @@ export class SkyWeatherSystem {
     this.state.lightningFlash = this.lightningFlash;
     if (this.lightningFlash > 0.04) {
       this.lightningLines.visible = true;
-      // Realistic subtle double-flicker near peak
       const flicker = this.lightningFlash > 0.62 ? (Math.sin(elapsed * 58) > -0.25 ? 1.0 : 0.35) : 1.0;
       this.lightningMat.opacity = Math.min(1.0, this.lightningFlash * 1.35 * flicker);
     } else {
       this.lightningLines.visible = false;
     }
 
-    const dayZenith = new THREE.Color(0x135291);
-    const dayHorizon = new THREE.Color(0x8bcbe8);
-    const sunsetZenith = new THREE.Color(0x2a2f5c);
-    const sunsetHorizon = new THREE.Color(0xf48448);
-    const nightZenith = new THREE.Color(0x040914);
-    const nightHorizon = new THREE.Color(0x0f243d);
-    const stormColor = new THREE.Color(0x1b2430);
+    _tmpZenith.copy(_nightZenith).lerp(_dayZenith, dayAmount).lerp(_sunsetZenith, sunsetAmount * 0.78);
+    _tmpHorizon.copy(_nightHorizon).lerp(_dayHorizon, dayAmount).lerp(_sunsetHorizon, sunsetAmount * 0.88);
 
-    const zenith = nightZenith.clone().lerp(dayZenith, dayAmount).lerp(sunsetZenith, sunsetAmount * 0.78);
-    const horizon = nightHorizon.clone().lerp(dayHorizon, dayAmount).lerp(sunsetHorizon, sunsetAmount * 0.88);
-
-    zenith.lerp(stormColor, stormFactor * 0.78);
-    horizon.lerp(stormColor.clone().multiplyScalar(1.35), stormFactor * 0.72);
+    _tmpZenith.lerp(_stormColor, stormFactor * 0.78);
+    _tmpHorizon.lerp(_stormHorizon, stormFactor * 0.72);
     if (fogFactor > 0.01) {
-      const fogTint = new THREE.Color(0x8da4b2).lerp(new THREE.Color(0x192534), nightFactor);
-      zenith.lerp(fogTint, fogFactor * 0.55);
-      horizon.lerp(fogTint, fogFactor * 0.82);
+      _tmpFogTint.copy(_fogDayTint).lerp(_fogNightTint, nightFactor);
+      _tmpZenith.lerp(_tmpFogTint, fogFactor * 0.55);
+      _tmpHorizon.lerp(_tmpFogTint, fogFactor * 0.82);
     }
 
     if (regionTint && regionTint.strength > 0.005) {
-      const rCol = new THREE.Color(regionTint.skyHex).multiplyScalar(THREE.MathUtils.lerp(0.28, 1.0, dayAmount));
-      zenith.lerp(rCol, regionTint.strength * 0.6);
-      horizon.lerp(rCol, regionTint.strength);
+      _tmpRegionCol.setHex(regionTint.skyHex).multiplyScalar(THREE.MathUtils.lerp(0.28, 1.0, dayAmount));
+      _tmpZenith.lerp(_tmpRegionCol, regionTint.strength * 0.6);
+      _tmpHorizon.lerp(_tmpRegionCol, regionTint.strength);
     }
 
     if (cold > 0.01) {
-      const arcticZenith = new THREE.Color(0x527ea3).lerp(new THREE.Color(0x091628), nightFactor);
-      const arcticHorizon = new THREE.Color(0xcce2f0).lerp(new THREE.Color(0x1f354d), nightFactor);
-      zenith.lerp(arcticZenith, cold * 0.65);
-      horizon.lerp(arcticHorizon, cold * 0.72);
+      _tmpArcticZ.copy(_arcticDayZ).lerp(_arcticNightZ, nightFactor);
+      _tmpArcticH.copy(_arcticDayH).lerp(_arcticNightH, nightFactor);
+      _tmpZenith.lerp(_tmpArcticZ, cold * 0.65);
+      _tmpHorizon.lerp(_tmpArcticH, cold * 0.72);
     }
 
     if (this.lightningFlash > 0.01) {
-      zenith.lerp(new THREE.Color(0xc8deff), this.lightningFlash * 0.65);
-      horizon.lerp(new THREE.Color(0xdbeafe), this.lightningFlash * 0.55);
+      _tmpZenith.lerp(_flashZ, this.lightningFlash * 0.65);
+      _tmpHorizon.lerp(_flashH, this.lightningFlash * 0.55);
     }
 
-    this.state.skyZenith.copy(zenith);
-    this.state.skyHorizon.copy(horizon);
-    this.state.fogColor.copy(horizon);
+    this.state.skyZenith.copy(_tmpZenith);
+    this.state.skyHorizon.copy(_tmpHorizon);
 
-    const smoothFogBase =
-      0.00105 +
-      rainFactor * 0.00055 +
-      stormFactor * 0.00075 +
-      fogFactor * 0.0033;
-    const arcticFog =
-      smoothFogBase +
-      cold * (stormFactor > 0.5 ? 0.0022 : 0.0013) +
+    // Per-weather FogExp2 target color & density (sunny/clear, cloudy/rain, thick fog, storm)
+    _tmpFogTarget.copy(_tmpHorizon);
+    if (weather === 'rain') {
+      _tmpFogTint.copy(_cloudyDayFogTint).lerp(_cloudyNightFogTint, nightFactor);
+      _tmpFogTarget.lerp(_tmpFogTint, 0.34);
+    } else if (weather === 'storm') {
+      _tmpFogTint.copy(_stormDayFogTint).lerp(_stormNightFogTint, nightFactor);
+      _tmpFogTarget.lerp(_tmpFogTint, 0.42);
+    }
+
+    const baseWeatherFogDensity =
+      weather === 'fog'
+        ? 0.0046
+        : weather === 'storm'
+        ? 0.00265
+        : weather === 'rain'
+        ? 0.00205
+        : 0.00125;
+    const targetFogDensity =
+      baseWeatherFogDensity +
+      cold * (stormFactor > 0.5 ? 0.0021 : 0.0012) +
       (regionTint?.fogBoost || 0);
-    this.state.fogDensity = arcticFog;
+
+    // Smooth frame-rate-independent lerp for FogExp2 color & density
+    const fogColorLerp = 1.0 - Math.exp(-1.6 * dt);
+    const fogDensityLerp = 1.0 - Math.exp(-1.05 * dt);
+
     if (scene.fog instanceof THREE.FogExp2) {
-      scene.fog.color.copy(this.state.fogColor);
-      scene.fog.density = arcticFog;
+      scene.fog.color.lerp(_tmpFogTarget, fogColorLerp);
+      scene.fog.density = THREE.MathUtils.lerp(scene.fog.density, targetFogDensity, fogDensityLerp);
+      this.state.fogColor.copy(scene.fog.color);
+      this.state.fogDensity = scene.fog.density;
+    } else {
+      this.state.fogColor.lerp(_tmpFogTarget, fogColorLerp);
+      this.state.fogDensity = THREE.MathUtils.lerp(this.state.fogDensity, targetFogDensity, fogDensityLerp);
+      scene.fog = new THREE.FogExp2(this.state.fogColor.getHex(), this.state.fogDensity);
     }
 
+    // Synchronize scene DirectionalLight direction & color strictly with atmospheric sun/moon
     const activeLightDir = sunY >= -0.05 ? this.state.sunDir : this.state.moonDir;
-    this.sunLight.position.copy(playerPos).addScaledVector(activeLightDir, 75);
+    _tmpLightDir.copy(activeLightDir);
+    if (sunY >= -0.05 && _tmpLightDir.y < 0.14) {
+      // Keep low-horizon sun shadows stable while preserving exact sunset azimuth
+      _tmpLightDir.y = 0.14;
+      _tmpLightDir.normalize();
+    }
+    this.sunLight.position.copy(playerPos).addScaledVector(_tmpLightDir, 75);
     this.sunLight.target.position.copy(playerPos);
     this.sunLight.target.updateMatrixWorld();
 
-    this.rimLight.position.copy(playerPos).addScaledVector(activeLightDir, -55);
+    this.rimLight.position.copy(playerPos).addScaledVector(_tmpLightDir, -55);
     this.rimLight.position.y += 28;
     this.rimLight.target.position.copy(playerPos);
     this.rimLight.target.updateMatrixWorld();
     this.rimLight.intensity = THREE.MathUtils.lerp(0.55, 0.95, dayAmount);
 
-    const sunWarm = new THREE.Color(0xfff1d4).lerp(new THREE.Color(0xff8442), sunsetAmount * 0.85);
-    const moonCool = new THREE.Color(0x8db6eb);
-    this.state.sunColor.copy(sunWarm).lerp(moonCool, nightFactor);
+    _tmpSunWarm.copy(_sunNoonCol).lerp(_sunSunsetCol, sunsetAmount * 0.90);
+    this.state.sunColor.copy(_tmpSunWarm).lerp(_moonCoolCol, nightFactor);
 
     const baseSunIntensity =
-      THREE.MathUtils.lerp(0.95, 2.6, dayAmount) *
+      THREE.MathUtils.lerp(0.95, 2.7, dayAmount) *
       (1.0 - stormFactor * 0.48 - fogFactor * 0.25);
     this.sunLight.color.copy(this.state.sunColor);
     this.sunLight.intensity = baseSunIntensity + this.lightningFlash * 3.5;
 
-    this.hemiLight.color.copy(horizon);
+    this.hemiLight.color.copy(_tmpHorizon);
     this.hemiLight.groundColor.setHex(0x162d3d);
     this.hemiLight.intensity =
       THREE.MathUtils.lerp(0.65, 1.15, dayAmount) * (1.0 - stormFactor * 0.18) +
@@ -706,18 +813,24 @@ export class SkyWeatherSystem {
     const su = this.skyMat.uniforms;
     su.uSunDir.value.copy(this.state.sunDir);
     su.uMoonDir.value.copy(this.state.moonDir);
-    su.uZenithColor.value.copy(zenith);
-    su.uHorizonColor.value.copy(horizon);
-    su.uSunGlowColor.value.copy(sunsetAmount > 0.25 ? new THREE.Color(0xff8c42) : new THREE.Color(0xffdf9e));
+    if (cameraDir) {
+      (su.uCamDir.value as THREE.Vector3).copy(cameraDir);
+    }
+    su.uZenithColor.value.copy(_tmpZenith);
+    su.uHorizonColor.value.copy(_tmpHorizon);
+    _tmpGlow.copy(_glowNoonCol).lerp(_glowSunsetCol, sunsetAmount);
+    (su.uSunGlowColor.value as THREE.Color).copy(_tmpGlow);
     su.uLightningDir.value.copy(this.lightningDir);
     su.uNightFactor.value = nightFactor;
+    su.uSunsetFactor.value = sunsetAmount;
     su.uStormFactor.value = stormFactor;
     su.uCloudCover.value = this.state.cloudCover;
     su.uFogFactor.value = fogFactor;
+    (su.uFogColor.value as THREE.Color).copy(this.state.fogColor);
     su.uLightningFlash.value = this.lightningFlash;
     su.uTime.value = elapsed;
 
-    // 1. Slanted Wind-Driven Rain Streaks (smooth fade in/out; turns to blizzard snow in Arctic!)
+    // 1. Slanted Wind-Driven Rain Streaks
     const liquidRainVis = rainFactor * (1.0 - THREE.MathUtils.smoothstep(cold, 0.35, 0.72));
     const showRain = liquidRainVis > 0.03;
     this.rainLines.visible = showRain;
@@ -764,7 +877,7 @@ export class SkyWeatherSystem {
       this.splashPoints.geometry.attributes.position.needsUpdate = true;
     }
 
-    // 3. Drifting 3D Snowfall inside the Ice Zone (blizzard wind in storms!)
+    // 3. Drifting 3D Snowfall inside the Ice Zone
     const showSnow = cold > 0.03;
     this.snowPoints.visible = showSnow;
     if (showSnow) {
@@ -800,7 +913,7 @@ export class SkyWeatherSystem {
     this.mistPoints.visible = showMist;
     if (showMist) {
       this.mistPoints.position.set(playerPos.x, 0, playerPos.z);
-      this.mistMat.color.copy(horizon).lerp(new THREE.Color(0xeef6fc), 0.32);
+      this.mistMat.color.copy(_tmpHorizon).lerp(_mistTint, 0.32);
       this.mistMat.opacity = Math.min(0.42, mistStrength);
       const driftX = (-2.2 - stormFactor * 6.8) * this.state.windGust;
       const driftZ = (0.7 + stormFactor * 1.8) * this.state.windGust;

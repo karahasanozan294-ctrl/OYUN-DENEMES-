@@ -1,4 +1,13 @@
 import { CrewAssignment } from './crewData';
+import {
+  DEFAULT_OWNED_COSMETICS,
+  DEFAULT_SHIP_CUSTOMIZATION,
+  OwnedCosmetics,
+  ShipCustomization,
+  normalizeCustomization,
+} from './customizationData';
+import { FleetOrderMode, MAX_ALLIED_FLEET, SideQuestKind } from './fleetQuestData';
+import { TradeGoodId } from './portCityData';
 import { WorldRegionId } from './regions';
 import { DEFAULT_GRAPHICS, GraphicsSettings, QualityPreset, UpgradeLevels, WeatherType, normalizeQualityPreset } from './shipsData';
 
@@ -13,6 +22,9 @@ export interface PlayerProgress {
   selectedShipId: string;
   unlockedShips: string[];
   upgrades: Record<string, UpgradeLevels>;
+  customizations: Record<string, ShipCustomization>;
+  ownedCosmetics: OwnedCosmetics;
+  starterGrantV2?: boolean;
   selectedCaptainId: string;
   unlockedCaptains: string[];
   assignedCrew: CrewAssignment;
@@ -26,6 +38,16 @@ export interface PlayerProgress {
   timeOfDay: number; // 0..1 (0.25 = dawn, 0.5 = noon, 0.75 = sunset, 0.0/1.0 = midnight)
   autoWeather: boolean;
   weather: WeatherType;
+  ownedFleetIds: string[];
+  fleetOrder: FleetOrderMode;
+  bestWave: number;
+  completedQuests: number;
+  activeQuestId: SideQuestKind;
+  activeQuestProgress: number;
+  lootCrates: number;
+  tradeCargo: Record<TradeGoodId, number>;
+  crewMorale: number;
+  activeBountyId: string | null;
 }
 
 const DEFAULT_UPGRADES: UpgradeLevels = {
@@ -44,7 +66,7 @@ const DEFAULT_CREW_ASSIGNMENT: CrewAssignment = {
 };
 
 export const DEFAULT_PROGRESS: PlayerProgress = {
-  gold: 1000,
+  gold: 8500,
   infamy: 0,
   shipsSunk: 0,
   selectedShipId: 'brig_jackdaw',
@@ -56,6 +78,9 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
     legendary_impoluto: { ...DEFAULT_UPGRADES },
     legendary_royal_sovereign: { ...DEFAULT_UPGRADES },
   },
+  customizations: {},
+  ownedCosmetics: structuredClone(DEFAULT_OWNED_COSMETICS),
+  starterGrantV2: true,
   selectedCaptainId: 'captain_alonzo',
   unlockedCaptains: ['captain_alonzo', 'captain_kenway'],
   assignedCrew: { ...DEFAULT_CREW_ASSIGNMENT },
@@ -74,6 +99,16 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
   timeOfDay: 0.64, // Dramatic golden hour afternoon initially
   autoWeather: true,
   weather: 'clear',
+  ownedFleetIds: [],
+  fleetOrder: 'follow',
+  bestWave: 1,
+  completedQuests: 0,
+  activeQuestId: 'sink_enemies',
+  activeQuestProgress: 0,
+  lootCrates: 0,
+  tradeCargo: { rum: 0, spices: 0, cloth: 0 },
+  crewMorale: 85,
+  activeBountyId: null,
 };
 
 export function loadProgress(): PlayerProgress {
@@ -81,9 +116,34 @@ export function loadProgress(): PlayerProgress {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return structuredClone(DEFAULT_PROGRESS);
     const parsed = JSON.parse(raw) as Partial<PlayerProgress>;
+
+    let gold = typeof parsed.gold === 'number' && Number.isFinite(parsed.gold) ? parsed.gold : DEFAULT_PROGRESS.gold;
+    if (!parsed.starterGrantV2 && gold < 2500) {
+      gold += 7500;
+    }
+
+    const rawOwned = parsed.ownedCosmetics;
+    const ownedCosmetics: OwnedCosmetics = {
+      hullStyles: Array.from(new Set([...DEFAULT_OWNED_COSMETICS.hullStyles, ...(rawOwned?.hullStyles || [])])),
+      sailColors: Array.from(new Set([...DEFAULT_OWNED_COSMETICS.sailColors, ...(rawOwned?.sailColors || [])])),
+      sailEmblems: Array.from(new Set([...DEFAULT_OWNED_COSMETICS.sailEmblems, ...(rawOwned?.sailEmblems || [])])),
+      figureheads: Array.from(new Set([...DEFAULT_OWNED_COSMETICS.figureheads, ...(rawOwned?.figureheads || [])])),
+    };
+
+    const customizations: Record<string, ShipCustomization> = {};
+    if (parsed.customizations && typeof parsed.customizations === 'object') {
+      for (const [shipId, custom] of Object.entries(parsed.customizations)) {
+        customizations[shipId] = normalizeCustomization(custom);
+      }
+    }
+
     return {
       ...DEFAULT_PROGRESS,
       ...parsed,
+      gold,
+      starterGrantV2: true,
+      ownedCosmetics,
+      customizations,
       quality: normalizeQualityPreset(parsed.quality),
       unlockedShips: Array.from(
         new Set([...DEFAULT_PROGRESS.unlockedShips, ...(parsed.unlockedShips || [])])
@@ -106,6 +166,34 @@ export function loadProgress(): PlayerProgress {
         ...DEFAULT_GRAPHICS,
         ...(parsed.graphics || {}),
       },
+      ownedFleetIds: Array.isArray(parsed.ownedFleetIds)
+        ? parsed.ownedFleetIds.slice(0, MAX_ALLIED_FLEET)
+        : [],
+      fleetOrder: parsed.fleetOrder === 'attack' ? 'attack' : 'follow',
+      bestWave: typeof parsed.bestWave === 'number' && parsed.bestWave >= 1 ? Math.floor(parsed.bestWave) : 1,
+      completedQuests:
+        typeof parsed.completedQuests === 'number' && parsed.completedQuests >= 0
+          ? Math.floor(parsed.completedQuests)
+          : 0,
+      activeQuestId: parsed.activeQuestId || 'sink_enemies',
+      activeQuestProgress:
+        typeof parsed.activeQuestProgress === 'number' && parsed.activeQuestProgress >= 0
+          ? Math.floor(parsed.activeQuestProgress)
+          : 0,
+      lootCrates:
+        typeof parsed.lootCrates === 'number' && parsed.lootCrates >= 0
+          ? Math.floor(parsed.lootCrates)
+          : 0,
+      tradeCargo: {
+        rum: Math.max(0, Math.floor(parsed.tradeCargo?.rum ?? 0)),
+        spices: Math.max(0, Math.floor(parsed.tradeCargo?.spices ?? 0)),
+        cloth: Math.max(0, Math.floor(parsed.tradeCargo?.cloth ?? 0)),
+      },
+      crewMorale:
+        typeof parsed.crewMorale === 'number'
+          ? Math.max(40, Math.min(100, Math.round(parsed.crewMorale)))
+          : 85,
+      activeBountyId: typeof parsed.activeBountyId === 'string' ? parsed.activeBountyId : null,
     };
   } catch {
     return structuredClone(DEFAULT_PROGRESS);
@@ -122,6 +210,10 @@ export function saveProgress(progress: PlayerProgress): void {
 
 export function getShipUpgrades(progress: PlayerProgress, shipId: string): UpgradeLevels {
   return progress.upgrades[shipId] || { ...DEFAULT_UPGRADES };
+}
+
+export function getShipCustomization(progress: PlayerProgress, shipId: string): ShipCustomization {
+  return normalizeCustomization(progress.customizations?.[shipId] || DEFAULT_SHIP_CUSTOMIZATION);
 }
 
 export function isDevBuild(): boolean {

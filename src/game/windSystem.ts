@@ -317,15 +317,22 @@ export class WindVisualSystem {
     nightFactor: number,
     coldFactor: number,
     sunHeight: number,
-    abilityActive: boolean
+    abilityActive: boolean,
+    windDirAngle = Math.PI - heading,
+    windStrength = 0.85
   ): void {
     this.group.position.set(shipX, shipY, shipZ);
     this.group.rotation.y = heading;
 
+    const worldWindYaw = Math.PI - windDirAngle;
+    const relWindYaw = worldWindYaw - heading;
+    this.ambientRibbons.rotation.y = relWindYaw;
+    this.windMotes.rotation.y = relWindYaw;
+
     const windPower = THREE.MathUtils.clamp(
-      0.16 + speedRatio * 0.72 + stormFactor * 0.38 + (abilityActive ? 0.25 : 0),
-      0.12,
-      1.35
+      0.16 + windStrength * 0.42 + speedRatio * 0.42 + stormFactor * 0.36 + (abilityActive ? 0.25 : 0),
+      0.14,
+      1.45
     );
     const flowSpeed = 0.18 + windPower * 0.42;
     const steerBend = THREE.MathUtils.clamp(-steerInput * (0.4 + speedRatio * 0.8), -1.4, 1.4);

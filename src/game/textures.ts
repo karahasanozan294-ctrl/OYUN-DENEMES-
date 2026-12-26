@@ -35,9 +35,13 @@ export interface ProceduralTextureSet {
   palmBarkNormal: THREE.CanvasTexture;
   palmFrondMap: THREE.CanvasTexture;
   palmFrondNormal: THREE.CanvasTexture;
+  jungleLeafMap: THREE.CanvasTexture;
+  jungleLeafNormal: THREE.CanvasTexture;
   foamSprite: THREE.CanvasTexture;
   smokeSprite: THREE.CanvasTexture;
   wakeSprite: THREE.CanvasTexture;
+  oceanRippleMap: THREE.CanvasTexture;
+  oceanRippleNormal: THREE.CanvasTexture;
 }
 
 export function disposeProceduralTextureSet(set: ProceduralTextureSet): void {
@@ -109,75 +113,96 @@ function drawCanvasWeaveAndSeams(ctx: CanvasRenderingContext2D, baseHex: string,
   ctx.fillStyle = baseHex;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle woven linen grain
-  for (let i = 0; i < 2400; i++) {
+  // Authentic hemp/linen warp & weft cross-weave grain
+  for (let i = 0; i < 3400; i++) {
     const x = Math.random() * w;
     const y = Math.random() * h;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(0,0,0,0.04)' : 'rgba(255,248,230,0.04)';
-    ctx.fillRect(x, y, 2 + Math.random() * 14, 1.5);
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,244,218,0.045)' : 'rgba(18,12,6,0.055)';
+    if (i % 4 === 0) {
+      ctx.fillRect(x, y, 1.5, 4 + Math.random() * 14);
+    } else {
+      ctx.fillRect(x, y, 3 + Math.random() * 16, 1.5);
+    }
   }
 
-  // Draped fabric vertical tension creases
-  for (let c = 0; c < 12; c++) {
-    const cx = (c + 0.5) * (w / 12);
+  // Draped fabric vertical tension creases & sun-bleached center highlights
+  for (let c = 0; c < 14; c++) {
+    const cx = (c + 0.5) * (w / 14);
     const g = ctx.createLinearGradient(cx - 18, 0, cx + 18, 0);
     g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.5, c % 2 === 0 ? 'rgba(255,248,232,0.07)' : 'rgba(20,14,8,0.07)');
+    g.addColorStop(0.5, c % 2 === 0 ? 'rgba(255,245,222,0.065)' : 'rgba(22,14,8,0.085)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(cx - 18, 0, 36, h);
   }
 
-  // Vertical stitched sailcloth panels
+  // Organic sea-salt spray & gunsmoke grime blotches
+  for (let m = 0; m < 18; m++) {
+    const mx = Math.random() * w;
+    const my = Math.random() * h;
+    const mr = 36 + Math.random() * 84;
+    const mg = ctx.createRadialGradient(mx, my, 4, mx, my, mr);
+    mg.addColorStop(0, m % 2 === 0 ? 'rgba(42,30,18,0.11)' : 'rgba(224,214,192,0.07)');
+    mg.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = mg;
+    ctx.fillRect(mx - mr, my - mr, mr * 2, mr * 2);
+  }
+
+  // Vertical stitched sailcloth panels with subtle per-bolt tone variance
   const panels = 8;
   const pw = w / panels;
   for (let p = 0; p < panels; p++) {
     const x = p * pw;
-    const shade = ((p * 19) % 14) - 7;
-    ctx.fillStyle = shade > 0 ? `rgba(255,245,220,0.045)` : `rgba(40,28,15,0.055)`;
+    const shade = ((p * 23) % 16) - 8;
+    ctx.fillStyle = shade > 0 ? 'rgba(255,242,210,0.048)' : 'rgba(38,24,12,0.068)';
     ctx.fillRect(x, 0, pw, h);
 
-    ctx.fillStyle = 'rgba(34,22,10,0.26)';
-    ctx.fillRect(x, 0, 2.2, h);
-    ctx.fillStyle = 'rgba(255,250,235,0.16)';
-    ctx.fillRect(x + 2.2, 0, 1.5, h);
+    ctx.fillStyle = 'rgba(28,18,9,0.34)';
+    ctx.fillRect(x, 0, 2.4, h);
+    ctx.fillStyle = 'rgba(255,248,230,0.14)';
+    ctx.fillRect(x + 2.4, 0, 1.5, h);
+    // Double-needle stitch dashes along panel seam
+    ctx.fillStyle = 'rgba(24,15,8,0.42)';
+    for (let sy = 6; sy < h; sy += 12) {
+      ctx.fillRect(x + 4, sy, 1.2, 5);
+    }
   }
 
   // Horizontal reefing bands & rope reef points
   for (let ry = Math.floor(h * 0.25); ry < h * 0.88; ry += Math.floor(h * 0.25)) {
-    ctx.fillStyle = 'rgba(28,18,10,0.22)';
-    ctx.fillRect(0, ry, w, 6);
-    ctx.fillStyle = 'rgba(255,248,232,0.12)';
-    ctx.fillRect(0, ry + 6, w, 2);
+    ctx.fillStyle = 'rgba(26,17,9,0.28)';
+    ctx.fillRect(0, ry, w, 6.5);
+    ctx.fillStyle = 'rgba(255,246,226,0.12)';
+    ctx.fillRect(0, ry + 6.5, w, 2);
     for (let rx = pw * 0.5; rx < w; rx += pw * 0.5) {
-      ctx.fillStyle = 'rgba(36,24,12,0.55)';
-      ctx.fillRect(rx - 1.5, ry - 5, 3, 16);
+      ctx.fillStyle = 'rgba(32,20,10,0.62)';
+      ctx.fillRect(rx - 1.5, ry - 6, 3, 18);
     }
   }
 
-  // Outer perimeter bolt-rope hem + corner reinforcement patches + salt/gunsmoke weathering
+  // Outer perimeter bolt-rope hem + salt/tar edge weathering
   const edgeGrad = ctx.createRadialGradient(w * 0.5, h * 0.45, w * 0.14, w * 0.5, h * 0.5, w * 0.72);
-  edgeGrad.addColorStop(0, 'rgba(255,246,222,0.03)');
-  edgeGrad.addColorStop(0.68, 'rgba(24,18,12,0.12)');
-  edgeGrad.addColorStop(1, 'rgba(18,12,8,0.48)');
+  edgeGrad.addColorStop(0, 'rgba(255,244,218,0.02)');
+  edgeGrad.addColorStop(0.64, 'rgba(24,17,10,0.14)');
+  edgeGrad.addColorStop(1, 'rgba(16,11,7,0.54)');
   ctx.fillStyle = edgeGrad;
   ctx.fillRect(0, 0, w, h);
 
   // Subtle vertical buntline wear streaks
   for (const bx of [w * 0.25, w * 0.5, w * 0.75]) {
-    ctx.fillStyle = 'rgba(28,18,10,0.16)';
+    ctx.fillStyle = 'rgba(24,16,9,0.22)';
     ctx.fillRect(bx - 1.5, 0, 3, h);
   }
 
   // Diagonal canvas corner patches (clews & head cringles)
-  ctx.fillStyle = 'rgba(54,36,20,0.22)';
-  const pSz = 62;
+  ctx.fillStyle = 'rgba(48,32,18,0.26)';
+  const pSz = 64;
   ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(pSz, 0); ctx.lineTo(0, pSz); ctx.closePath(); ctx.fill();
   ctx.beginPath(); ctx.moveTo(w, 0); ctx.lineTo(w - pSz, 0); ctx.lineTo(w, pSz); ctx.closePath(); ctx.fill();
   ctx.beginPath(); ctx.moveTo(0, h); ctx.lineTo(pSz, h); ctx.lineTo(0, h - pSz); ctx.closePath(); ctx.fill();
   ctx.beginPath(); ctx.moveTo(w, h); ctx.lineTo(w - pSz, h); ctx.lineTo(w, h - pSz); ctx.closePath(); ctx.fill();
 
-  ctx.strokeStyle = 'rgba(42,28,15,0.68)';
+  ctx.strokeStyle = 'rgba(38,25,13,0.74)';
   ctx.lineWidth = 11;
   ctx.strokeRect(5.5, 5.5, w - 11, h - 11);
 }
@@ -232,61 +257,66 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
         const buttDist = Math.min(localV, buttPeriod - localV);
         const boardId = pIdx * 17 + Math.floor((v + buttOffset) / buttPeriod) * 31;
 
-        const isSeam = seamDist < 2.3 || buttDist < 2.1;
-        const bevel = Math.min(1, Math.min(seamDist, buttDist) / 6.5);
+        const isSeam = seamDist < 2.6 || buttDist < 2.3;
+        const bevel = Math.min(1, Math.min(seamDist, buttDist) / 7.2);
 
-        // Unique per-board tone + warped wood cathedral rings + porous fiber streaks
-        const boardTone = (hash2(boardId, 3.1) - 0.5) * 26;
+        // Unique per-board tone + warped wood cathedral rings + natural oak knots + porous fiber streaks
+        const boardTone = (hash2(boardId, 3.1) - 0.5) * 32;
         const grainShift = hash2(boardId, 9.7) * 40;
-        const warp = vnoise2(u * 0.055 + grainShift, v * 0.008 + grainShift) * 3.4;
-        const ringPos = (localU * 0.24 + warp + Math.sin(v * 0.015 + boardId) * 1.4);
+        const knotV = (hash2(boardId, 14.3) * 0.72 + 0.14) * buttPeriod;
+        const knotU = (hash2(boardId, 21.9) * 0.5 + 0.25) * plankSpan;
+        const knotDist = Math.hypot((localU - knotU) * 1.4, (localV - knotV) * 0.35);
+        const knotWarp = Math.exp(-knotDist * 0.16) * 4.5;
+        const knotDark = Math.exp(-knotDist * 0.28) * 28;
+        const warp = vnoise2(u * 0.055 + grainShift, v * 0.008 + grainShift) * 3.6 + knotWarp;
+        const ringPos = (localU * 0.25 + warp + Math.sin(v * 0.015 + boardId) * 1.4);
         const ring = Math.sin(ringPos * Math.PI) * 0.5 + 0.5;
-        const fineFiber = vnoise2(u * 0.65 + boardId, v * 0.045) * 0.65 + vnoise2(u * 1.4, v * 0.14) * 0.35;
+        const fineFiber = vnoise2(u * 0.68 + boardId, v * 0.045) * 0.65 + vnoise2(u * 1.45, v * 0.14) * 0.35;
         const woodPattern = ring * 0.52 + fineFiber * 0.48;
 
-        // Treenail pegs near butt joints
+        // Treenail pegs & subtle iron-oxide bleed near butt joints
         let pegMask = 0;
-        if (buttDist > 6 && buttDist < 13) {
+        if (buttDist > 5 && buttDist < 14) {
           const dPeg1 = Math.hypot(localU - plankSpan * 0.24, buttDist - 9.5);
           const dPeg2 = Math.hypot(localU - plankSpan * 0.76, buttDist - 9.5);
-          if (dPeg1 < 2.6 || dPeg2 < 2.6) pegMask = 1;
+          if (dPeg1 < 2.8 || dPeg2 < 2.8) pegMask = 1;
         }
 
         const idx = (y * res + x) * 4;
         if (isSeam) {
-          albedoData[idx] = 20;
-          albedoData[idx + 1] = 13;
-          albedoData[idx + 2] = 8;
+          albedoData[idx] = 16;
+          albedoData[idx + 1] = 10;
+          albedoData[idx + 2] = 6;
           albedoData[idx + 3] = 255;
 
-          heightData[idx] = heightData[idx + 1] = heightData[idx + 2] = 22;
+          heightData[idx] = heightData[idx + 1] = heightData[idx + 2] = 16;
           heightData[idx + 3] = 255;
 
-          roughData[idx] = roughData[idx + 1] = roughData[idx + 2] = 242;
+          roughData[idx] = roughData[idx + 1] = roughData[idx + 2] = 246;
           roughData[idx + 3] = 255;
 
-          aoData[idx] = aoData[idx + 1] = aoData[idx + 2] = 65;
+          aoData[idx] = aoData[idx + 1] = aoData[idx + 2] = 52;
           aoData[idx + 3] = 255;
         } else {
-          const shade = (woodPattern - 0.5) * 44 + boardTone + (bevel - 0.5) * 14 - pegMask * 34;
+          const shade = (woodPattern - 0.5) * 52 + boardTone + (bevel - 0.5) * 18 - pegMask * 38 - knotDark;
           const wetFactor = wetBottom ? Math.min(1, y / (res * 0.52)) : 1.0;
-          const wetMul = wetBottom ? 0.72 + 0.28 * wetFactor : 1.0;
+          const wetMul = wetBottom ? 0.70 + 0.30 * wetFactor : 1.0;
 
           albedoData[idx] = Math.max(8, Math.min(255, Math.round((baseR + shade) * wetMul)));
           albedoData[idx + 1] = Math.max(6, Math.min(255, Math.round((baseG + shade * 0.76) * wetMul)));
           albedoData[idx + 2] = Math.max(4, Math.min(255, Math.round((baseB + shade * 0.52) * wetMul)));
           albedoData[idx + 3] = 255;
 
-          const hVal = Math.max(40, Math.min(248, Math.round(115 + bevel * 58 + woodPattern * 46 - pegMask * 38)));
+          const hVal = Math.max(36, Math.min(248, Math.round(112 + bevel * 62 + woodPattern * 50 - pegMask * 40 - knotDark * 0.5)));
           heightData[idx] = heightData[idx + 1] = heightData[idx + 2] = hVal;
           heightData[idx + 3] = 255;
 
-          const rBase = wetBottom ? 88 + wetFactor * 88 : 168;
-          const rVal = Math.max(45, Math.min(245, Math.round(rBase + (1 - woodPattern) * 42)));
+          const rBase = wetBottom ? 96 + wetFactor * 94 : 178;
+          const rVal = Math.max(45, Math.min(248, Math.round(rBase + (1 - woodPattern) * 44)));
           roughData[idx] = roughData[idx + 1] = roughData[idx + 2] = rVal;
           roughData[idx + 3] = 255;
 
-          const aoVal = Math.max(105, Math.min(255, Math.round(165 + bevel * 78 + woodPattern * 12 - pegMask * 45)));
+          const aoVal = Math.max(98, Math.min(255, Math.round(158 + bevel * 84 + woodPattern * 14 - pegMask * 48)));
           aoData[idx] = aoData[idx + 1] = aoData[idx + 2] = aoVal;
           aoData[idx + 3] = 255;
         }
@@ -430,9 +460,9 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   hullAoMap.repeat.set(3, 2);
   hullAoMap.anisotropy = aniso;
 
-  // 3. Weathered Canvas Sail Map + Detailed 512px Criss-Cross Woven Bump
+  // 3. Weathered Dirty-Linen Canvas Sail Map + Detailed 512px Criss-Cross Woven Bump
   const [plainSailC, plainSailCtx] = makeCanvas(512, 512);
-  drawCanvasWeaveAndSeams(plainSailCtx, '#cec2ac', 512, 512);
+  drawCanvasWeaveAndSeams(plainSailCtx, '#c4b396', 512, 512);
   const plainSailMap = new THREE.CanvasTexture(plainSailC);
   plainSailMap.colorSpace = THREE.SRGBColorSpace;
   plainSailMap.anisotropy = aniso;
@@ -561,30 +591,68 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   const smokeSprite = new THREE.CanvasTexture(smokeC);
   smokeSprite.colorSpace = THREE.SRGBColorSpace;
 
-  // 8. Leaded Mullioned Stern Cabin Window Texture (warm amber candle interior)
+  // 8. Ornate Leaded Diamond-Mullioned Stern Captain Cabin Window Texture
   const [winC, winCtx] = makeCanvas(256, 256);
-  const wGrad = winCtx.createRadialGradient(128, 138, 12, 128, 128, 148);
-  wGrad.addColorStop(0, '#ffd480');
-  wGrad.addColorStop(0.55, '#c47b27');
-  wGrad.addColorStop(1, '#3b2109');
+  // Deep reflective sky-to-sea dark glass base (no flat orange/red grid)
+  const wGrad = winCtx.createLinearGradient(0, 0, 0, 256);
+  wGrad.addColorStop(0, '#2a4356');
+  wGrad.addColorStop(0.38, '#1a2e3d');
+  wGrad.addColorStop(0.68, '#111f2b');
+  wGrad.addColorStop(1, '#1a1510');
   winCtx.fillStyle = wGrad;
   winCtx.fillRect(0, 0, 256, 256);
-  winCtx.strokeStyle = '#1b130d';
-  winCtx.lineWidth = 9;
-  for (let i = -256; i <= 512; i += 64) {
+
+  // Very subtle warm candlelight depth tucked behind lower center glass panes
+  const candleGrad = winCtx.createRadialGradient(128, 176, 8, 128, 168, 118);
+  candleGrad.addColorStop(0, 'rgba(255, 186, 92, 0.34)');
+  candleGrad.addColorStop(0.45, 'rgba(180, 108, 38, 0.14)');
+  candleGrad.addColorStop(1, 'rgba(16, 24, 32, 0)');
+  winCtx.fillStyle = candleGrad;
+  winCtx.fillRect(0, 0, 256, 256);
+
+  // Diagonal sky reflection sheen across glass panes
+  winCtx.fillStyle = 'rgba(186, 218, 240, 0.12)';
+  winCtx.beginPath();
+  winCtx.moveTo(28, 18);
+  winCtx.lineTo(106, 18);
+  winCtx.lineTo(42, 238);
+  winCtx.lineTo(18, 238);
+  winCtx.closePath();
+  winCtx.fill();
+
+  winCtx.fillStyle = 'rgba(186, 218, 240, 0.08)';
+  winCtx.beginPath();
+  winCtx.moveTo(148, 18);
+  winCtx.lineTo(188, 18);
+  winCtx.lineTo(124, 238);
+  winCtx.lineTo(98, 238);
+  winCtx.closePath();
+  winCtx.fill();
+
+  // Delicate dark leaded muntins (thin, authentic 18th-century panes)
+  winCtx.strokeStyle = '#1b140e';
+  winCtx.lineWidth = 4;
+  for (let gx = 64; gx < 256; gx += 64) {
     winCtx.beginPath();
-    winCtx.moveTo(i, 0);
-    winCtx.lineTo(i + 256, 256);
-    winCtx.stroke();
-    winCtx.beginPath();
-    winCtx.moveTo(i, 256);
-    winCtx.lineTo(i + 256, 0);
+    winCtx.moveTo(gx, 0);
+    winCtx.lineTo(gx, 256);
     winCtx.stroke();
   }
-  winCtx.lineWidth = 14;
-  winCtx.strokeRect(7, 7, 242, 242);
-  winCtx.fillRect(0, 122, 256, 12);
-  winCtx.fillRect(122, 0, 12, 256);
+  for (let gy = 64; gy < 256; gy += 64) {
+    winCtx.beginPath();
+    winCtx.moveTo(0, gy);
+    winCtx.lineTo(256, gy);
+    winCtx.stroke();
+  }
+
+  // Dark walnut outer casement border & cross mullions
+  winCtx.strokeStyle = '#29190e';
+  winCtx.lineWidth = 18;
+  winCtx.strokeRect(9, 9, 238, 238);
+  winCtx.fillStyle = '#29190e';
+  winCtx.fillRect(0, 123, 256, 10);
+  winCtx.fillRect(123, 0, 10, 256);
+
   const sternWindowMap = new THREE.CanvasTexture(winC);
   sternWindowMap.colorSpace = THREE.SRGBColorSpace;
   sternWindowMap.anisotropy = aniso;
@@ -645,7 +713,7 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   stoneBlockMap.wrapS = stoneBlockMap.wrapT = THREE.RepeatWrapping;
   stoneBlockMap.repeat.set(2, 2);
   stoneBlockMap.anisotropy = aniso;
-  const stoneBlockNormal = heightCanvasToNormalTexture(stoneHC, 3.4, 2, 2, aniso);
+  const stoneBlockNormal = heightCanvasToNormalTexture(stoneHC, 4.1, 2, 2, aniso);
 
   // 9b. Colonial Lime-Stucco Plaster Map + Normal
   const [stuccoC, stuccoCtx] = makeCanvas(pbrRes, pbrRes);
@@ -835,14 +903,17 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     facCtx.closePath();
     facCtx.fill();
 
-    // Emissive warm candlelight panes (strictly masked inside glass!)
+    // Emissive warm candlelight panes + soft warm sill bounce
     if (lit) {
-      const eGrad = facECtx.createRadialGradient(cx, topY + wh * 0.58, 4, cx, topY + wh * 0.55, Math.max(ww, wh) * 0.72);
-      eGrad.addColorStop(0, '#ffcb6b');
-      eGrad.addColorStop(0.6, '#d97b29');
-      eGrad.addColorStop(1, '#3a1a05');
+      const eGrad = facECtx.createRadialGradient(cx, topY + wh * 0.56, 5, cx, topY + wh * 0.55, Math.max(ww, wh) * 0.85);
+      eGrad.addColorStop(0, '#ffe392');
+      eGrad.addColorStop(0.55, '#f29e38');
+      eGrad.addColorStop(1, '#5c2c09');
       facECtx.fillStyle = eGrad;
       facECtx.fillRect(wx + 2, topY + 2, ww - 4, wh - 4);
+      // Warm yellow bounce sheen onto top of stone sill
+      facECtx.fillStyle = 'rgba(255, 200, 95, 0.36)';
+      facECtx.fillRect(wx - 4, topY + wh, ww + 8, 6);
     }
 
     // Crisp wooden mullions
@@ -1207,6 +1278,149 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   palmFrondMap.anisotropy = aniso;
   const palmFrondNormal = heightCanvasToNormalTexture(frondHC, 2.6, 1, 1, aniso);
 
+  // 9h. Layered Tropical Broadleaf Foliage Spray Cutout Albedo + Normal (512x512 RGBA)
+  const [jLeafC, jLeafCtx] = makeCanvas(pbrRes, pbrRes);
+  const [jLeafHC, jLeafHCtx] = makeCanvas(pbrRes, pbrRes);
+  jLeafCtx.clearRect(0, 0, pbrRes, pbrRes);
+  jLeafHCtx.fillStyle = '#808080';
+  jLeafHCtx.fillRect(0, 0, pbrRes, pbrRes);
+
+  // Woody central twig branching from bottom stem
+  jLeafCtx.strokeStyle = '#4e3924';
+  jLeafCtx.lineWidth = 8;
+  jLeafCtx.lineCap = 'round';
+  jLeafCtx.beginPath();
+  jLeafCtx.moveTo(pbrRes * 0.5, pbrRes * 0.96);
+  jLeafCtx.quadraticCurveTo(pbrRes * 0.49, pbrRes * 0.58, pbrRes * 0.51, pbrRes * 0.22);
+  jLeafCtx.stroke();
+  jLeafHCtx.strokeStyle = '#9e9e9e';
+  jLeafHCtx.lineWidth = 8;
+  jLeafHCtx.beginPath();
+  jLeafHCtx.moveTo(pbrRes * 0.5, pbrRes * 0.96);
+  jLeafHCtx.lineTo(pbrRes * 0.51, pbrRes * 0.22);
+  jLeafHCtx.stroke();
+
+  const drawBroadLeaf = (
+    cx: number,
+    cy: number,
+    angle: number,
+    len: number,
+    wid: number,
+    baseHex: string,
+    tipHex: string,
+    hVal: number
+  ): void => {
+    jLeafCtx.save();
+    jLeafCtx.translate(cx, cy);
+    jLeafCtx.rotate(angle);
+
+    const g = jLeafCtx.createLinearGradient(0, 0, 0, -len);
+    g.addColorStop(0, baseHex);
+    g.addColorStop(0.65, tipHex);
+    g.addColorStop(1, '#9cd156');
+    jLeafCtx.fillStyle = g;
+    jLeafCtx.beginPath();
+    jLeafCtx.moveTo(0, 0);
+    jLeafCtx.bezierCurveTo(-wid, -len * 0.28, -wid * 0.85, -len * 0.78, 0, -len);
+    jLeafCtx.bezierCurveTo(wid * 0.85, -len * 0.78, wid, -len * 0.28, 0, 0);
+    jLeafCtx.closePath();
+    jLeafCtx.fill();
+
+    // Leaf edge shadow + bright central vein
+    jLeafCtx.strokeStyle = 'rgba(18, 42, 16, 0.35)';
+    jLeafCtx.lineWidth = 2;
+    jLeafCtx.stroke();
+    jLeafCtx.strokeStyle = 'rgba(182, 224, 118, 0.45)';
+    jLeafCtx.lineWidth = 2.2;
+    jLeafCtx.beginPath();
+    jLeafCtx.moveTo(0, -4);
+    jLeafCtx.lineTo(0, -len * 0.86);
+    jLeafCtx.stroke();
+    jLeafCtx.restore();
+
+    jLeafHCtx.save();
+    jLeafHCtx.translate(cx, cy);
+    jLeafHCtx.rotate(angle);
+    jLeafHCtx.fillStyle = `rgb(${hVal},${hVal},${hVal})`;
+    jLeafHCtx.beginPath();
+    jLeafHCtx.moveTo(0, 0);
+    jLeafHCtx.bezierCurveTo(-wid, -len * 0.28, -wid * 0.85, -len * 0.78, 0, -len);
+    jLeafHCtx.bezierCurveTo(wid * 0.85, -len * 0.78, wid, -len * 0.28, 0, 0);
+    jLeafHCtx.closePath();
+    jLeafHCtx.fill();
+    jLeafHCtx.strokeStyle = '#ececec';
+    jLeafHCtx.lineWidth = 3;
+    jLeafHCtx.beginPath();
+    jLeafHCtx.moveTo(0, -3);
+    jLeafHCtx.lineTo(0, -len * 0.85);
+    jLeafHCtx.stroke();
+    jLeafHCtx.restore();
+  };
+
+  // Back shaded foliage cluster (deep tropical canopy greens)
+  const leafSeeds = 36;
+  for (let i = 0; i < leafSeeds; i++) {
+    const t = i / (leafSeeds - 1);
+    const tier = i < 14 ? 0 : i < 27 ? 1 : 2;
+    const spreadAng = ((hash2(i, 4.7) - 0.5) * 2.1) + Math.sin(i * 1.9) * 0.35;
+    const radius = 36 + hash2(i, 8.3) * 145;
+    const ox = pbrRes * 0.5 + Math.sin(spreadAng) * radius * (0.65 + (1 - t) * 0.45);
+    const oy = pbrRes * (0.86 - t * 0.54) + (hash2(i, 2.1) - 0.5) * 44;
+    const len = 84 + hash2(i, 12.1) * 62;
+    const wid = 32 + hash2(i, 15.9) * 22;
+    const baseHex = tier === 0 ? '#274d22' : tier === 1 ? '#366828' : '#4a8532';
+    const tipHex = tier === 0 ? '#3f732d' : tier === 1 ? '#5b9438' : '#7cb844';
+    const hv = tier === 0 ? 112 : tier === 1 ? 156 : 204;
+    drawBroadLeaf(ox, oy, spreadAng * 0.85, len, wid, baseHex, tipHex, hv);
+  }
+
+  const jungleLeafMap = new THREE.CanvasTexture(jLeafC);
+  jungleLeafMap.colorSpace = THREE.SRGBColorSpace;
+  jungleLeafMap.anisotropy = aniso;
+  const jungleLeafNormal = heightCanvasToNormalTexture(jLeafHC, 2.8, 1, 1, aniso);
+
+  // 10. Seamless Crystal Clear Ocean Ripples PBR Albedo + Normal Map (512x512)
+  const [ripC, ripCtx] = makeCanvas(512, 512);
+  const [ripHC, ripHCtx] = makeCanvas(512, 512);
+  const ripGrad = ripCtx.createLinearGradient(0, 0, 512, 512);
+  ripGrad.addColorStop(0, '#124859');
+  ripGrad.addColorStop(0.5, '#1ca6b8');
+  ripGrad.addColorStop(1, '#0e3d4a');
+  ripCtx.fillStyle = ripGrad;
+  ripCtx.fillRect(0, 0, 512, 512);
+  ripHCtx.fillStyle = '#808080';
+  ripHCtx.fillRect(0, 0, 512, 512);
+
+  for (let i = 0; i < 320; i++) {
+    const rx = Math.random() * 512;
+    const ry = Math.random() * 512;
+    const rw = 20 + Math.random() * 80;
+    const rh = 6 + Math.random() * 24;
+    const ang = (Math.random() - 0.5) * 0.8;
+    ripCtx.save();
+    ripCtx.translate(rx, ry);
+    ripCtx.rotate(ang);
+    ripCtx.fillStyle = i % 2 === 0 ? 'rgba(215, 246, 255, 0.12)' : 'rgba(12, 52, 68, 0.15)';
+    ripCtx.fillRect(-rw * 0.5, -rh * 0.5, rw, rh);
+    ripCtx.restore();
+
+    ripHCtx.save();
+    ripHCtx.translate(rx, ry);
+    ripHCtx.rotate(ang);
+    const hv = Math.floor(100 + Math.random() * 55);
+    ripHCtx.fillStyle = `rgba(${hv},${hv},${hv},0.28)`;
+    ripHCtx.fillRect(-rw * 0.5, -rh * 0.5, rw, rh);
+    ripHCtx.restore();
+  }
+
+  const oceanRippleMap = new THREE.CanvasTexture(ripC);
+  oceanRippleMap.colorSpace = THREE.SRGBColorSpace;
+  oceanRippleMap.wrapS = oceanRippleMap.wrapT = THREE.RepeatWrapping;
+  oceanRippleMap.repeat.set(16, 16);
+  oceanRippleMap.anisotropy = aniso;
+
+  const oceanRippleNormal = heightCanvasToNormalTexture(ripHC, 3.2, 16, 16, aniso);
+
   return {
     woodDeckMap,
     woodDeckBump,
@@ -1242,9 +1456,13 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     palmBarkNormal,
     palmFrondMap,
     palmFrondNormal,
+    jungleLeafMap,
+    jungleLeafNormal,
     foamSprite,
     smokeSprite,
     wakeSprite,
+    oceanRippleMap,
+    oceanRippleNormal,
   };
 }
 
@@ -1879,7 +2097,7 @@ export function createLegendarySailTexture(
 export function createSailEmblemTexture(
   baseColorHex: number,
   emblemColorHex: number,
-  symbol: 'skull' | 'crown' | 'cross' | 'sun' | 'blade',
+  symbol: 'skull' | 'crown' | 'cross' | 'sun' | 'blade' | 'kraken' | 'compass',
   maxAnisotropy: number
 ): THREE.CanvasTexture {
   const [canvas, ctx] = makeCanvas(512, 512);
@@ -1928,6 +2146,113 @@ export function createSailEmblemTexture(
     ctx.fillRect(-22, 36, 9, 26);
     ctx.fillRect(-4.5, 36, 9, 26);
     ctx.fillRect(13, 36, 9, 26);
+  } else if (symbol === 'kraken') {
+    // Coiled deep-sea Kraken mantle + 6 sweeping tentacles + fierce eyes
+    ctx.beginPath();
+    ctx.moveTo(0, -138);
+    ctx.bezierCurveTo(68, -110, 74, -22, 34, 24);
+    ctx.lineTo(-34, 24);
+    ctx.bezierCurveTo(-74, -22, -68, -110, 0, -138);
+    ctx.closePath();
+    ctx.fill();
+
+    // Lateral fin crests
+    [-1, 1].forEach((side) => {
+      ctx.beginPath();
+      ctx.moveTo(side * 22, -108);
+      ctx.quadraticCurveTo(side * 78, -96, side * 52, -52);
+      ctx.quadraticCurveTo(side * 42, -74, side * 26, -72);
+      ctx.closePath();
+      ctx.fill();
+    });
+
+    // Sweeping coiled tentacles
+    const drawTentacle = (
+      sx: number,
+      c1x: number,
+      c1y: number,
+      c2x: number,
+      c2y: number,
+      ex: number,
+      ey: number,
+      width: number
+    ) => {
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(sx, 14);
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, ex, ey);
+      ctx.stroke();
+    };
+    [-1, 1].forEach((s) => {
+      drawTentacle(s * 14, s * 22, 78, s * 64, 134, s * 28, 152, 16);
+      drawTentacle(s * 26, s * 68, 48, s * 138, 118, s * 96, 148, 14);
+      drawTentacle(s * 34, s * 96, 8, s * 168, 42, s * 134, 86, 12);
+      drawTentacle(s * 30, s * 86, -26, s * 162, -48, s * 132, -98, 10);
+    });
+
+    // Fierce eyes & mantle highlights
+    ctx.fillStyle = `#${baseColor.getHexString()}`;
+    ctx.beginPath();
+    ctx.ellipse(-22, -16, 15, 9, 0.35, 0, Math.PI * 2);
+    ctx.ellipse(22, -16, 15, 9, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -82, 10, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (symbol === 'compass') {
+    // Ornate 8-point nautical golden compass rose
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.arc(0, 0, 96, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(0, 0, 116, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Diagonal minor points
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate(Math.PI / 4 + (i * Math.PI) / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -108);
+      ctx.lineTo(18, -18);
+      ctx.lineTo(0, 0);
+      ctx.lineTo(-18, -18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Cardinal major spear points (N/S/E/W)
+    for (let i = 0; i < 4; i++) {
+      ctx.save();
+      ctx.rotate((i * Math.PI) / 2);
+      ctx.beginPath();
+      ctx.moveTo(0, -148);
+      ctx.lineTo(24, -22);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(0, -148);
+      ctx.lineTo(-24, -22);
+      ctx.lineTo(0, 0);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Center astrolabe hub
+    ctx.fillStyle = `#${baseColor.getHexString()}`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 24, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = `#${emblemColor.getHexString()}`;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fill();
   } else if (symbol === 'blade') {
     ctx.beginPath();
     ctx.moveTo(0, -142);
@@ -1954,6 +2279,12 @@ export function createSailEmblemTexture(
     ctx.closePath();
     ctx.fill();
     ctx.fillRect(-102, 72, 204, 24);
+    ctx.fillStyle = `#${baseColor.getHexString()}`;
+    ctx.beginPath();
+    ctx.arc(-52, 42, 9, 0, Math.PI * 2);
+    ctx.arc(0, 38, 12, 0, Math.PI * 2);
+    ctx.arc(52, 42, 9, 0, Math.PI * 2);
+    ctx.fill();
   } else if (symbol === 'cross') {
     ctx.beginPath();
     ctx.moveTo(0, -132);

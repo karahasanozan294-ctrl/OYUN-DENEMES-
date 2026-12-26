@@ -56,13 +56,19 @@ export interface ContinentSpec {
   seed: number;
 }
 
+export type LootKind = 'gold' | 'repair' | 'ammo';
+
 export interface LootDrop {
   id: number;
+  kind: LootKind;
   mesh: THREE.Group;
+  ringMesh?: THREE.Mesh;
+  beamMesh?: THREE.Mesh;
   x: number;
   z: number;
   gold: number;
   heal: number;
+  ammoReset: boolean;
   phase: number;
 }
 
@@ -73,7 +79,7 @@ export interface WorldEnvironment {
   beaconMats: THREE.MeshStandardMaterial[];
   /** Streams procedural island sectors seamlessly around the player for an infinite open ocean. Returns true if active islands changed. */
   update: (playerX: number, playerZ: number) => boolean;
-  updateWind: (elapsed: number, stormFactor: number) => void;
+  updateWind: (elapsed: number, stormFactor: number, nightFactor?: number) => void;
   dispose: () => void;
 }
 
@@ -1058,72 +1064,191 @@ function createSculptedContinentMesh(
   return geo;
 }
 
-/** Lush multi-cluster broad-leaf tropical jungle canopy tree (grounds hillsides like AC Black Flag). */
+/** Lush multi-layered broadleaf tropical jungle tree with spreading branches and curved leaf cluster sprays. */
 function createJungleTreeGeos(): {
   trunkGeo: THREE.BufferGeometry;
   canopyGeo: THREE.BufferGeometry;
 } {
-  const trunk = new THREE.CylinderGeometry(0.18, 0.36, 4.6, 7, 3);
-  trunk.translate(0, 2.2, 0);
-  const tPos = trunk.attributes.position;
-  const tCols = new Float32Array(tPos.count * 3);
-  const tDark = new THREE.Color(0x4b3826);
-  const tLight = new THREE.Color(0x70563c);
+  const trunkParts: THREE.BufferGeometry[] = [];
+  const tDark = new THREE.Color(0x473321);
+  const tLight = new THREE.Color(0x74583c);
   const tmpC = new THREE.Color();
-  for (let i = 0; i < tPos.count; i++) {
-    const y = tPos.getY(i);
-    const t = THREE.MathUtils.clamp(y / 4.6, 0, 1);
-    tPos.setX(i, tPos.getX(i) + Math.sin(t * Math.PI * 0.85) * 0.28);
-    tmpC.copy(tDark).lerp(tLight, t);
-    tCols[i * 3] = tmpC.r;
-    tCols[i * 3 + 1] = tmpC.g;
-    tCols[i * 3 + 2] = tmpC.b;
-  }
-  trunk.setAttribute('color', new THREE.BufferAttribute(tCols, 3));
-  trunk.computeVertexNormals();
 
-  // 5 overlapping rounded canopy lobes with sunlit emerald tops and shaded deep interiors
-  const lobeSpecs = [
-    { x: 0.2, y: 5.4, z: 0.0, sx: 2.35, sy: 1.55, sz: 2.25 },
-    { x: -1.1, y: 4.8, z: 0.85, sx: 1.65, sy: 1.25, sz: 1.6 },
-    { x: 1.35, y: 4.9, z: -0.65, sx: 1.75, sy: 1.3, sz: 1.65 },
-    { x: 0.4, y: 4.7, z: 1.25, sx: 1.55, sy: 1.15, sz: 1.5 },
-    { x: -0.5, y: 6.1, z: -0.3, sx: 1.65, sy: 1.2, sz: 1.6 },
-  ];
-  const canopyParts: THREE.BufferGeometry[] = [];
-  const shadeCol = new THREE.Color(0x1b421f);
-  const midCol = new THREE.Color(0x2f6b2c);
-  const sunCol = new THREE.Color(0x639e40);
+  // Helper: build a slightly gnarled, flared branch/trunk tube with bark UVs
+  const buildLimb = (
+    p0: THREE.Vector3,
+    p1: THREE.Vector3,
+    p2: THREE.Vector3,
+    rBot: number,
+    rTop: number,
+    radialSegs: number,
+    heightSegs: number,
+    withRootFlare: boolean
+  ): THREE.BufferGeometry => {
+    const curve = new THREE.CatmullRomCurve3([p0, p1, p2]);
+    const stride = radialSegs + 1;
+    const vCount = (heightSegs + 1) * stride;
+    const positions = new Float32Array(vCount * 3);
+    const uvs = new Float32Array(vCount * 2);
+    const colors = new Float32Array(vCount * 3);
+    const indices: number[] = [];
 
-  lobeSpecs.forEach((lp, idx) => {
-    const g = new THREE.IcosahedronGeometry(1.0, 1);
-    const pos = g.attributes.position;
-    const cols = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      let x = pos.getX(i);
-      let y = pos.getY(i);
-      let z = pos.getZ(i);
-      const jitter = 0.88 + Math.sin(x * 3.1 + idx * 2.2) * Math.cos(z * 2.8 - y * 2.1) * 0.16;
-      x = x * lp.sx * jitter + lp.x;
-      y = y * lp.sy * (y < 0 ? 0.72 : 1.0) * jitter + lp.y;
-      z = z * lp.sz * jitter + lp.z;
-      pos.setXYZ(i, x, y, z);
+    const upRef = new THREE.Vector3(0, 0, 1);
+    const upAlt = new THREE.Vector3(1, 0, 0);
+    const pt = new THREE.Vector3();
+    const tan = new THREE.Vector3();
+    const norm = new THREE.Vector3();
+    const binorm = new THREE.Vector3();
 
-      const hNorm = THREE.MathUtils.clamp((y - 3.6) / 3.8, 0, 1);
-      tmpC.copy(shadeCol).lerp(midCol, THREE.MathUtils.smoothstep(hNorm, 0.05, 0.55));
-      tmpC.lerp(sunCol, THREE.MathUtils.smoothstep(hNorm, 0.55, 0.96));
-      cols[i * 3] = tmpC.r;
-      cols[i * 3 + 1] = tmpC.g;
-      cols[i * 3 + 2] = tmpC.b;
+    for (let r = 0; r <= heightSegs; r++) {
+      const t = r / heightSegs;
+      curve.getPoint(t, pt);
+      curve.getTangent(t, tan).normalize();
+      norm.crossVectors(tan, Math.abs(tan.z) > 0.9 ? upAlt : upRef).normalize();
+      binorm.crossVectors(tan, norm).normalize();
+
+      const flare = withRootFlare && t < 0.24 ? Math.pow(1 - t / 0.24, 1.7) * 0.24 : 0;
+      const rad = THREE.MathUtils.lerp(rBot, rTop, Math.pow(t, 0.85)) + flare;
+      tmpC.copy(tDark).lerp(tLight, t);
+
+      for (let s = 0; s <= radialSegs; s++) {
+        const u = s / radialSegs;
+        const theta = u * Math.PI * 2;
+        const flute = withRootFlare && t < 0.26 ? 1 + Math.cos(theta * 5) * 0.16 * (1 - t / 0.26) : 1;
+        const rr = rad * flute;
+        const cx = Math.cos(theta);
+        const sx = Math.sin(theta);
+        const idx = r * stride + s;
+        positions[idx * 3] = pt.x + (norm.x * cx + binorm.x * sx) * rr;
+        positions[idx * 3 + 1] = pt.y + (norm.y * cx + binorm.y * sx) * rr;
+        positions[idx * 3 + 2] = pt.z + (norm.z * cx + binorm.z * sx) * rr;
+        uvs[idx * 2] = u;
+        uvs[idx * 2 + 1] = t * 2.2;
+        colors[idx * 3] = tmpC.r;
+        colors[idx * 3 + 1] = tmpC.g;
+        colors[idx * 3 + 2] = tmpC.b;
+      }
     }
-    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    for (let r = 0; r < heightSegs; r++) {
+      for (let s = 0; s < radialSegs; s++) {
+        const a = r * stride + s;
+        const b = a + 1;
+        const c = (r + 1) * stride + s;
+        const d = c + 1;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    g.setIndex(indices);
     g.computeVertexNormals();
-    canopyParts.push(g);
+    return g;
+  };
+
+  // Main curved rainforest trunk
+  trunkParts.push(
+    buildLimb(
+      new THREE.Vector3(0, -0.25, 0),
+      new THREE.Vector3(0.18, 2.15, 0.08),
+      new THREE.Vector3(0.08, 4.45, -0.05),
+      0.38,
+      0.16,
+      7,
+      7,
+      true
+    )
+  );
+
+  // 4 spreading boughs carrying distinct broadleaf canopy tiers
+  const boughs = [
+    { startY: 3.1, end: new THREE.Vector3(-1.45, 4.85, 0.72), mid: new THREE.Vector3(-0.65, 4.05, 0.38) },
+    { startY: 3.3, end: new THREE.Vector3(1.52, 4.95, -0.58), mid: new THREE.Vector3(0.72, 4.18, -0.28) },
+    { startY: 3.5, end: new THREE.Vector3(0.32, 4.82, 1.48), mid: new THREE.Vector3(0.18, 4.22, 0.72) },
+    { startY: 3.8, end: new THREE.Vector3(-0.48, 5.55, -1.18), mid: new THREE.Vector3(-0.22, 4.72, -0.56) },
+  ];
+  boughs.forEach((b) => {
+    trunkParts.push(
+      buildLimb(new THREE.Vector3(0.08, b.startY, 0), b.mid, b.end, 0.16, 0.065, 5, 3, false)
+    );
+  });
+
+  const trunkGeo = mergeGeometries(trunkParts);
+  trunkParts.forEach((p) => p.dispose());
+
+  // Multi-layered crossed & cupped 3D broadleaf foliage sprays (sunlit outer tips, cool shaded core)
+  const clusterAnchors = [
+    // Lower spreading bough leaf clusters
+    { x: -1.55, y: 4.85, z: 0.78, rad: 1.55 },
+    { x: 1.62, y: 4.95, z: -0.62, rad: 1.58 },
+    { x: 0.36, y: 4.78, z: 1.56, rad: 1.48 },
+    { x: -0.52, y: 5.45, z: -1.24, rad: 1.52 },
+    // Mid-crown layered clusters
+    { x: -0.82, y: 5.65, z: -0.15, rad: 1.68 },
+    { x: 0.88, y: 5.75, z: 0.65, rad: 1.65 },
+    { x: 0.12, y: 5.42, z: -0.75, rad: 1.58 },
+    // Upper sunlit crown crest
+    { x: 0.08, y: 6.32, z: 0.06, rad: 1.85 },
+  ];
+
+  const canopyParts: THREE.BufferGeometry[] = [];
+  const shadeCol = new THREE.Color(0x527a44);
+  const midCol = new THREE.Color(0x95bd70);
+  const sunCol = new THREE.Color(0xdcf29e);
+
+  clusterAnchors.forEach((cl, cIdx) => {
+    const cardsInCluster = 3;
+    for (let k = 0; k < cardsInCluster; k++) {
+      const w = cl.rad * (1.42 + (k % 2) * 0.24);
+      const h = cl.rad * (1.36 + ((k + cIdx) % 2) * 0.22);
+      const card = new THREE.PlaneGeometry(w, h, 2, 2);
+      const pos = card.attributes.position;
+      const cols = new Float32Array(pos.count * 3);
+
+      // Dome-cup each spray card slightly so lighting catches convex foliage tops
+      for (let i = 0; i < pos.count; i++) {
+        const lx = pos.getX(i);
+        const ly = pos.getY(i);
+        const nx = lx / Math.max(0.01, w * 0.5);
+        const ny = ly / Math.max(0.01, h * 0.5);
+        const cupZ = (1.0 - Math.min(1, nx * nx + ny * ny) * 0.72) * 0.36;
+        pos.setZ(i, cupZ);
+      }
+
+      const yaw = (k / cardsInCluster) * Math.PI * 2 + cIdx * 0.92;
+      const pitch = k === 0 ? -0.68 : k === 1 ? -0.35 : -0.95;
+      card.rotateX(pitch);
+      card.rotateY(yaw);
+      card.translate(
+        cl.x + Math.cos(yaw) * 0.22,
+        cl.y + (k - 1) * 0.24,
+        cl.z + Math.sin(yaw) * 0.22
+      );
+
+      // Compute vertical + radial ambient occlusion vertex tint
+      for (let i = 0; i < pos.count; i++) {
+        const vy = pos.getY(i);
+        const vx = pos.getX(i);
+        const vz = pos.getZ(i);
+        const hNorm = THREE.MathUtils.clamp((vy - 3.9) / 3.2, 0, 1);
+        const radial = THREE.MathUtils.clamp(Math.hypot(vx, vz) / 2.6, 0, 1);
+        const lightMix = THREE.MathUtils.clamp(hNorm * 0.72 + radial * 0.28, 0, 1);
+        tmpC.copy(shadeCol).lerp(midCol, THREE.MathUtils.smoothstep(lightMix, 0.05, 0.56));
+        tmpC.lerp(sunCol, THREE.MathUtils.smoothstep(lightMix, 0.52, 0.95));
+        cols[i * 3] = tmpC.r;
+        cols[i * 3 + 1] = tmpC.g;
+        cols[i * 3 + 2] = tmpC.b;
+      }
+      card.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      card.computeVertexNormals();
+      canopyParts.push(card);
+    }
   });
 
   const canopyGeo = mergeGeometries(canopyParts);
   canopyParts.forEach((p) => p.dispose());
-  return { trunkGeo: trunk, canopyGeo };
+  return { trunkGeo, canopyGeo };
 }
 
 /** Towering fractured limestone/basalt coastal sea stack jutting out of shallow surf. */
@@ -1301,17 +1426,18 @@ export function buildOpenWorldArchipelago(
   const worldWindUniforms = {
     uTime: { value: 0 },
     uWindStrength: { value: 0.45 },
+    uNightFactor: { value: 0.0 },
   };
 
   const islandMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: textures.terrainDetailMap,
     bumpMap: textures.terrainBumpMap,
-    bumpScale: 0.38,
+    bumpScale: 0.68,
     roughness: 0.88,
     metalness: 0.03,
   });
-  islandMat.customProgramCacheKey = () => 'pirate-island-terrain-v1';
+  islandMat.customProgramCacheKey = () => 'pirate-island-terrain-v2';
   islandMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = worldWindUniforms.uTime;
     shader.vertexShader = shader.vertexShader
@@ -1339,54 +1465,218 @@ export function buildOpenWorldArchipelago(
         uniform float uTime;
         varying vec3 vWorldPosTerrain;
         varying float vSlopeTerrain;
+
+        float tHash21(vec2 p) {
+          p = fract(p * vec2(123.34, 456.21));
+          p += dot(p, p + 45.32);
+          return fract(p.x * p.y);
+        }
+        float tNoise2(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          vec2 u = f * f * (3.0 - 2.0 * f);
+          float a = tHash21(i);
+          float b = tHash21(i + vec2(1.0, 0.0));
+          float c = tHash21(i + vec2(0.0, 1.0));
+          float d = tHash21(i + vec2(1.0, 1.0));
+          return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+        }
         `
       )
       .replace(
         '#include <color_fragment>',
         /* glsl */ `
         #include <color_fragment>
-        float washLevel = 1.25 + sin(uTime * 1.55 + vWorldPosTerrain.x * 0.14) * 0.22;
-        float wetShore = 1.0 - smoothstep(0.15, washLevel, vWorldPosTerrain.y);
-        float cliffStrata = sin(vWorldPosTerrain.y * 2.4 + sin(vWorldPosTerrain.x * 0.25 + vWorldPosTerrain.z * 0.25) * 1.5) * 0.5 + 0.5;
-        float cliffMask = smoothstep(0.24, 0.58, vSlopeTerrain);
-        diffuseColor.rgb *= mix(1.0, 0.62, wetShore);
-        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.72 + cliffStrata * 0.34), cliffMask * 0.85);
+        float washLevel = 1.38 + sin(uTime * 1.55 + vWorldPosTerrain.x * 0.14 + vWorldPosTerrain.z * 0.11) * 0.24;
+        float wetShore = 1.0 - smoothstep(0.08, washLevel, vWorldPosTerrain.y);
+        float tideLine = smoothstep(washLevel - 0.35, washLevel, vWorldPosTerrain.y) * (1.0 - smoothstep(washLevel, washLevel + 0.28, vWorldPosTerrain.y));
+
+        // Rock fracture cracks + sedimentary geological strata on cliffs
+        vec2 triUV = vWorldPosTerrain.xz * 0.22 + vec2(vWorldPosTerrain.y * 0.16, -vWorldPosTerrain.y * 0.12);
+        float nA = tNoise2(triUV * 2.1);
+        float nB = tNoise2(triUV * 5.3 + vec2(nA * 1.4, -nA * 1.1));
+        float crackLine = 1.0 - smoothstep(0.0, 0.085, abs(nB - 0.5));
+        float strataNoise = sin(vWorldPosTerrain.y * 2.6 + nA * 3.8) * 0.5 + 0.5;
+        float cliffMask = smoothstep(0.22, 0.56, vSlopeTerrain);
+
+        // Damp mossy green crevice & cliff-ledge transitions (suppressed on hot volcanic magma or bright icy snow)
+        float notVolcanic = 1.0 - smoothstep(0.10, 0.24, diffuseColor.r - diffuseColor.g - diffuseColor.b);
+        float notSnow = 1.0 - smoothstep(0.68, 0.88, min(diffuseColor.r, diffuseColor.b));
+        float mossAlt = smoothstep(2.1, 4.4, vWorldPosTerrain.y) * (1.0 - smoothstep(14.0, 26.0, vWorldPosTerrain.y));
+        float mossPatch = smoothstep(0.46, 0.74, nA * 0.65 + nB * 0.35) * smoothstep(0.16, 0.42, vSlopeTerrain) * (1.0 - smoothstep(0.55, 0.82, vSlopeTerrain));
+        float mossMask = mossAlt * mossPatch * notVolcanic * notSnow;
+
+        // Wet darkened tidal sand strip at sea level
+        vec3 wetSandTint = diffuseColor.rgb * vec3(0.48, 0.47, 0.45);
+        diffuseColor.rgb = mix(diffuseColor.rgb, wetSandTint, wetShore * 0.86);
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * 0.78, tideLine * 0.45);
+
+        // Cliff strata & fracture darkening
+        diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * (0.68 + strataNoise * 0.38), cliffMask * 0.88);
+        diffuseColor.rgb *= (1.0 - crackLine * cliffMask * 0.42);
+
+        // Organic mossy green blend
+        vec3 mossTint = vec3(0.21, 0.34, 0.14) * (0.85 + nB * 0.35);
+        diffuseColor.rgb = mix(diffuseColor.rgb, mossTint, clamp(mossMask * 0.72, 0.0, 0.72));
         `
       )
       .replace(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
         #include <roughnessmap_fragment>
-        float washRough = 1.0 - smoothstep(0.15, 1.25 + sin(uTime * 1.55 + vWorldPosTerrain.x * 0.14) * 0.22, vWorldPosTerrain.y);
-        roughnessFactor = mix(roughnessFactor, 0.22, washRough * 0.88);
+        float washRough = 1.0 - smoothstep(0.08, 1.38 + sin(uTime * 1.55 + vWorldPosTerrain.x * 0.14 + vWorldPosTerrain.z * 0.11) * 0.24, vWorldPosTerrain.y);
+        roughnessFactor = mix(roughnessFactor, 0.13, washRough * 0.92);
         `
       );
+  };
+
+  // Injects subtle base/underside crevice Ambient Occlusion and weathered masonry depth
+  const applyArchitecturalAoShader = (
+    mat: THREE.MeshStandardMaterial,
+    cacheKey: string,
+    baseAoStrength = 0.34
+  ): void => {
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          varying vec3 vAoLocalPos;
+          varying vec3 vAoWorldPos;
+          varying vec3 vAoWorldNorm;
+          `
+        )
+        .replace(
+          '#include <begin_vertex>',
+          /* glsl */ `
+          #include <begin_vertex>
+          vAoLocalPos = transformed;
+          vAoWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vAoWorldNorm = normalize(mat3(modelMatrix) * objectNormal);
+          `
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          varying vec3 vAoLocalPos;
+          varying vec3 vAoWorldPos;
+          varying vec3 vAoWorldNorm;
+          `
+        )
+        .replace(
+          '#include <color_fragment>',
+          /* glsl */ `
+          #include <color_fragment>
+          float baseAo = smoothstep(-0.25, 1.35, vAoWorldPos.y) * 0.55 + smoothstep(-0.8, 0.85, vAoLocalPos.y) * 0.45;
+          float undersideAo = smoothstep(-0.85, 0.45, vAoWorldNorm.y);
+          float grimePatch = sin(vAoWorldPos.x * 0.65 + vAoWorldPos.z * 0.55) * cos(vAoWorldPos.y * 0.9) * 0.06;
+          float aoMul = clamp((1.0 - ${baseAoStrength.toFixed(2)} * (1.0 - baseAo)) * mix(0.76, 1.04, undersideAo) + grimePatch, 0.54, 1.08);
+          diffuseColor.rgb *= aoMul;
+          `
+        );
+    };
+  };
+
+  // Injects world-space rock fracture cracks, mossy crevices & tidal wet dark bases on coastal boulders and sea stacks
+  const applyRockDetailShader = (mat: THREE.MeshStandardMaterial, cacheKey: string): void => {
+    mat.customProgramCacheKey = () => cacheKey;
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          varying vec3 vRockWPos;
+          varying vec3 vRockWNorm;
+          `
+        )
+        .replace(
+          '#include <begin_vertex>',
+          /* glsl */ `
+          #include <begin_vertex>
+          vRockWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          vRockWNorm = normalize(mat3(modelMatrix) * objectNormal);
+          `
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          varying vec3 vRockWPos;
+          varying vec3 vRockWNorm;
+          float rHash(vec2 p) {
+            p = fract(p * vec2(127.1, 311.7));
+            p += dot(p, p + 34.5);
+            return fract(p.x * p.y);
+          }
+          float rNoise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            return mix(mix(rHash(i), rHash(i + vec2(1.0, 0.0)), u.x), mix(rHash(i + vec2(0.0, 1.0)), rHash(i + vec2(1.0, 1.0)), u.x), u.y);
+          }
+          `
+        )
+        .replace(
+          '#include <color_fragment>',
+          /* glsl */ `
+          #include <color_fragment>
+          float wetBase = 1.0 - smoothstep(0.05, 1.35, vRockWPos.y);
+          float crackN = rNoise(vRockWPos.xz * 0.85 + vec2(vRockWPos.y * 0.55));
+          float crackLine = 1.0 - smoothstep(0.0, 0.09, abs(crackN - 0.5));
+          float mossTop = smoothstep(0.55, 0.92, vRockWNorm.y) * smoothstep(2.0, 4.5, vRockWPos.y) * smoothstep(0.45, 0.78, crackN);
+          float notRed = 1.0 - smoothstep(0.12, 0.25, diffuseColor.r - diffuseColor.g);
+          diffuseColor.rgb *= (1.0 - crackLine * 0.36);
+          diffuseColor.rgb *= mix(1.0, 0.48, wetBase * 0.85);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.22, 0.34, 0.15), mossTop * notRed * 0.62);
+          `
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          /* glsl */ `
+          #include <roughnessmap_fragment>
+          float rWet = 1.0 - smoothstep(0.05, 1.35, vRockWPos.y);
+          roughnessFactor = mix(roughnessFactor, 0.16, rWet * 0.9);
+          `
+        );
+    };
   };
 
   const stoneMat = new THREE.MeshStandardMaterial({
     color: 0xa8a194,
     map: textures.stoneBlockMap,
     normalMap: textures.stoneBlockNormal,
-    normalScale: new THREE.Vector2(0.95, 0.95),
+    normalScale: new THREE.Vector2(1.15, 1.15),
     roughness: 0.88,
     metalness: 0.04,
   });
+  applyArchitecturalAoShader(stoneMat, 'pirate-stone-ao-v1', 0.38);
+
   const wallMat = new THREE.MeshStandardMaterial({
     color: 0xf4ecdd,
     map: textures.stuccoWallMap,
     normalMap: textures.stuccoWallNormal,
-    normalScale: new THREE.Vector2(0.65, 0.65),
+    normalScale: new THREE.Vector2(0.75, 0.75),
     roughness: 0.86,
     metalness: 0.02,
   });
+  applyArchitecturalAoShader(wallMat, 'pirate-wall-ao-v1', 0.26);
+
   const ruinStoneMat = new THREE.MeshStandardMaterial({
     color: 0x99907a,
     map: textures.stoneBlockMap,
     normalMap: textures.stoneBlockNormal,
-    normalScale: new THREE.Vector2(1.15, 1.15),
+    normalScale: new THREE.Vector2(1.22, 1.22),
     roughness: 0.92,
     metalness: 0.03,
   });
+  applyArchitecturalAoShader(ruinStoneMat, 'pirate-ruin-ao-v1', 0.42);
+
   const roofMat = new THREE.MeshStandardMaterial({
     color: 0xc25434,
     map: textures.roofTileMap,
@@ -1405,7 +1695,7 @@ export function buildOpenWorldArchipelago(
     color: 0x825a37,
     map: textures.woodDeckMap,
     normalMap: textures.woodDeckNormal,
-    normalScale: new THREE.Vector2(0.9, 0.9),
+    normalScale: new THREE.Vector2(0.95, 0.95),
     roughness: 0.84,
   });
   const awningMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, side: THREE.DoubleSide });
@@ -1458,25 +1748,27 @@ export function buildOpenWorldArchipelago(
   const beaconMat = new THREE.MeshStandardMaterial({
     color: 0xffd27a,
     emissive: 0xff941a,
-    emissiveIntensity: 0.6,
+    emissiveIntensity: 0.65,
   });
   const windowGlowMat = new THREE.MeshStandardMaterial({
     color: 0xffe4a8,
-    emissive: 0xffa63a,
-    emissiveIntensity: 0.55,
+    emissive: 0xffb338,
+    emissiveIntensity: 0.65,
     roughness: 0.35,
   });
   const houseWallMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     map: textures.colonialFacadeMap,
     normalMap: textures.colonialFacadeNormal,
-    normalScale: new THREE.Vector2(1.15, 1.15),
-    emissive: new THREE.Color(0x9a6428),
+    normalScale: new THREE.Vector2(1.18, 1.18),
+    emissive: new THREE.Color(0xffb83d),
     emissiveMap: textures.colonialFacadeEmissiveMap,
-    emissiveIntensity: 0.45,
+    emissiveIntensity: 0.65,
     roughness: 0.84,
     metalness: 0.04,
   });
+  applyArchitecturalAoShader(houseWallMat, 'pirate-house-ao-v1', 0.26);
+
   const darkIronMat = new THREE.MeshStandardMaterial({
     color: 0x26292e,
     normalMap: textures.metalNormalMap,
@@ -1488,17 +1780,21 @@ export function buildOpenWorldArchipelago(
     color: 0xdfd5c2,
     map: textures.stoneBlockMap,
     normalMap: textures.stoneBlockNormal,
-    normalScale: new THREE.Vector2(0.65, 0.65),
+    normalScale: new THREE.Vector2(0.92, 0.92),
     roughness: 0.82,
     metalness: 0.03,
   });
+  applyArchitecturalAoShader(plazaStoneMat, 'pirate-plaza-ao-v1', 0.34);
+
   const lighthouseRedMat = new THREE.MeshStandardMaterial({
     color: 0x9e2d22,
-    map: textures.stuccoWallMap,
-    normalMap: textures.stuccoWallNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.84,
+    map: textures.stoneBlockMap,
+    normalMap: textures.stoneBlockNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughness: 0.82,
   });
+  applyArchitecturalAoShader(lighthouseRedMat, 'pirate-lh-red-ao-v1', 0.3);
+
   const windmillSailMat = new THREE.MeshStandardMaterial({
     color: 0xf1e6cf,
     map: textures.plainSailMap,
@@ -1516,10 +1812,11 @@ export function buildOpenWorldArchipelago(
     vertexColors: true,
     map: textures.rockMap,
     normalMap: textures.terrainCliffNormal,
-    normalScale: new THREE.Vector2(1.42, 1.42),
+    normalScale: new THREE.Vector2(1.48, 1.48),
     roughness: 0.90,
     metalness: 0.04,
   });
+  applyRockDetailShader(rockMat, 'pirate-rock-detail-v1');
 
   const { trunkGeo, crownGeo, crownAnchor } = createRealisticPalmTreeGeos();
   const bushGeo = createCoastalFernBushGeo();
@@ -1541,7 +1838,7 @@ export function buildOpenWorldArchipelago(
     roughness: 0.66,
     side: THREE.DoubleSide,
   });
-  crownMat.customProgramCacheKey = () => 'pirate-palm-sway-v2';
+  crownMat.customProgramCacheKey = () => 'pirate-palm-sway-v3';
   crownMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = worldWindUniforms.uTime;
     shader.uniforms.uWindStrength = worldWindUniforms.uWindStrength;
@@ -1565,12 +1862,13 @@ export function buildOpenWorldArchipelago(
           palmPhase = instanceMatrix[3].x * 0.17 + instanceMatrix[3].z * 0.13;
         #endif
         vec2 swayCenter = transformed.y > 2.8 ? vec2(uPalmAnchorX, 0.0) : vec2(0.0, 0.0);
-        float swayScale = transformed.y > 2.8 ? 1.0 : 0.45;
-        float tipMask = clamp(length(transformed.xz - swayCenter) / 3.2, 0.0, 1.0);
-        float pRate = uTime * (2.1 + uWindStrength * 2.4) + palmPhase;
-        float sway = sin(pRate + transformed.x * 0.7) * (0.18 + uWindStrength * 0.28) * tipMask * swayScale;
+        float swayScale = transformed.y > 2.8 ? 1.0 : 0.48;
+        float tipMask = clamp(length(transformed.xz - swayCenter) / 3.0, 0.0, 1.0);
+        float pRate = uTime * (2.2 + uWindStrength * 2.5) + palmPhase;
+        float sway = sin(pRate + transformed.x * 0.72) * (0.20 + uWindStrength * 0.30) * tipMask * swayScale;
         transformed.x += sway;
-        transformed.y += cos(pRate * 1.35 + transformed.z * 0.8) * (0.10 + uWindStrength * 0.16) * tipMask * swayScale;
+        transformed.z += sin(pRate * 0.82 + transformed.z * 0.9) * (0.10 + uWindStrength * 0.16) * tipMask * swayScale;
+        transformed.y += cos(pRate * 1.35 + transformed.z * 0.8) * (0.11 + uWindStrength * 0.18) * tipMask * swayScale;
         `
       );
   };
@@ -1582,15 +1880,23 @@ export function buildOpenWorldArchipelago(
   const jungleTrunkMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.94,
+    map: textures.palmBarkMap,
+    normalMap: textures.palmBarkNormal,
+    normalScale: new THREE.Vector2(1.1, 1.1),
+    roughness: 0.92,
   });
   const jungleCanopyMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     vertexColors: true,
-    roughness: 0.84,
+    map: textures.jungleLeafMap,
+    normalMap: textures.jungleLeafNormal,
+    normalScale: new THREE.Vector2(0.88, 0.88),
+    alphaTest: 0.34,
+    roughness: 0.72,
     metalness: 0.02,
+    side: THREE.DoubleSide,
   });
-  jungleCanopyMat.customProgramCacheKey = () => 'pirate-jungle-sway-v1';
+  jungleCanopyMat.customProgramCacheKey = () => 'pirate-jungle-sway-v2';
   jungleCanopyMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = worldWindUniforms.uTime;
     shader.uniforms.uWindStrength = worldWindUniforms.uWindStrength;
@@ -1611,8 +1917,12 @@ export function buildOpenWorldArchipelago(
         #ifdef USE_INSTANCING
           jPhase = instanceMatrix[3].x * 0.11 + instanceMatrix[3].z * 0.09;
         #endif
-        float jMask = smoothstep(3.6, 6.2, transformed.y);
-        transformed.x += sin(uTime * (1.2 + uWindStrength * 1.4) + jPhase) * (0.09 + uWindStrength * 0.12) * jMask;
+        float jMask = smoothstep(3.8, 6.4, transformed.y);
+        float jRate = uTime * (1.7 + uWindStrength * 2.1) + jPhase;
+        float leafWave = sin(jRate + transformed.x * 1.15 + transformed.z * 0.85);
+        transformed.x += leafWave * (0.14 + uWindStrength * 0.18) * jMask;
+        transformed.z += cos(jRate * 0.9 + transformed.z * 1.2) * (0.09 + uWindStrength * 0.14) * jMask;
+        transformed.y += sin(jRate * 1.45 + transformed.x * 1.4) * (0.05 + uWindStrength * 0.07) * jMask;
         `
       );
   };
@@ -1624,6 +1934,100 @@ export function buildOpenWorldArchipelago(
     normalScale: new THREE.Vector2(1.5, 1.5),
     roughness: 0.92,
   });
+  applyRockDetailShader(seaStackMat, 'pirate-seastack-detail-v1');
+
+  // Swaying pier mooring rope material + animated coastal surf foam material around piers/breakwaters
+  const pierRopeMat = new THREE.MeshStandardMaterial({
+    color: 0x9c7f57,
+    roughness: 0.94,
+    metalness: 0.02,
+  });
+  pierRopeMat.customProgramCacheKey = () => 'pirate-pier-rope-sway-v1';
+  pierRopeMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = worldWindUniforms.uTime;
+    shader.uniforms.uWindStrength = worldWindUniforms.uWindStrength;
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform float uTime;
+        uniform float uWindStrength;
+        `
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        float ropePin = sin(clamp(transformed.z / 5.4, 0.0, 1.0) * 3.14159265);
+        float rTime = uTime * (2.6 + uWindStrength * 2.4);
+        transformed.x += sin(rTime + transformed.z * 0.4) * (0.05 + uWindStrength * 0.09) * ropePin;
+        transformed.y += cos(rTime * 1.3) * 0.02 * ropePin;
+        `
+      );
+  };
+
+  const pierFoamMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: worldWindUniforms.uTime,
+      uWindStrength: worldWindUniforms.uWindStrength,
+      uNightFactor: worldWindUniforms.uNightFactor,
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uWindStrength;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        float swell = sin(wp.x * 0.16 - uTime * 2.0) * 0.11 + cos(wp.z * 0.18 - uTime * 1.6) * 0.09;
+        wp.y += (0.06 + max(-0.04, swell)) * (1.0 + uWindStrength * 0.35);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uWindStrength;
+      uniform float uNightFactor;
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+
+      float fHash(vec2 p) {
+        p = fract(p * vec2(127.1, 311.7));
+        p += dot(p, p + 41.2);
+        return fract(p.x * p.y);
+      }
+      float fNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(mix(fHash(i), fHash(i + vec2(1.0, 0.0)), u.x), mix(fHash(i + vec2(0.0, 1.0)), fHash(i + vec2(1.0, 1.0)), u.x), u.y);
+      }
+
+      void main() {
+        // Rounded box SDF inside [0..1] quad so surf hugs pier & pilings smoothly
+        vec2 d = abs(vUv - 0.5) * 2.0;
+        float outerDist = length(max(d - vec2(0.46, 0.58), 0.0));
+        float ring = smoothstep(0.02, 0.14, outerDist) * (1.0 - smoothstep(0.18, 0.48, outerDist));
+        float surfPulse = 0.5 + 0.5 * sin(outerDist * 22.0 - uTime * (2.6 + uWindStrength * 0.9) + vWorldPos.x * 0.25);
+        float n1 = fNoise(vWorldPos.xz * 1.15 - vec2(uTime * 0.28, uTime * 0.18));
+        float n2 = fNoise(vWorldPos.xz * 2.85 + vec2(uTime * 0.35, -uTime * 0.24));
+        float lacy = smoothstep(0.32, 0.78, n1 * 0.6 + n2 * 0.4);
+        float alpha = ring * (0.34 + surfPulse * 0.66) * lacy * 0.78;
+        if (alpha < 0.02) discard;
+        vec3 foamLit = mix(vec3(0.95, 0.985, 1.0), vec3(0.30, 0.42, 0.56), uNightFactor);
+        gl_FragColor = vec4(foamLit, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
   const copperDomeMat = new THREE.MeshStandardMaterial({
     color: 0x3b8473,
     roughness: 0.42,
@@ -1771,6 +2175,21 @@ export function buildOpenWorldArchipelago(
   const lanternPostGeo = new THREE.CylinderGeometry(0.08, 0.1, 3.2, 5);
   const lanternBulbGeo = new THREE.BoxGeometry(0.42, 0.5, 0.42);
   const ropeGeo = new THREE.CylinderGeometry(0.03, 0.03, 2.4, 4);
+  const pierCatenaryRopeGeo = (() => {
+    const curve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(0, 1.62, 0),
+      new THREE.Vector3(0, 1.32, 1.35),
+      new THREE.Vector3(0, 1.18, 2.7),
+      new THREE.Vector3(0, 1.32, 4.05),
+      new THREE.Vector3(0, 1.62, 5.4),
+    ]);
+    return new THREE.TubeGeometry(curve, 10, 0.045, 5, false);
+  })();
+  const pierBracketGeo = new THREE.BoxGeometry(0.44, 0.07, 0.07);
+  pierBracketGeo.translate(0.22, 0, 0);
+  const pierSmallLanternGeo = new THREE.BoxGeometry(0.24, 0.32, 0.24);
+  const pierFoamQuadGeo = new THREE.PlaneGeometry(1, 1, 6, 12);
+  pierFoamQuadGeo.rotateX(-Math.PI / 2);
 
   // Shared glowing volcanic caldera pool geometry
   const lavaPoolGeo = new THREE.CircleGeometry(4.6, 12);
@@ -1856,6 +2275,10 @@ export function buildOpenWorldArchipelago(
     lanternPostGeo,
     lanternBulbGeo,
     ropeGeo,
+    pierCatenaryRopeGeo,
+    pierBracketGeo,
+    pierSmallLanternGeo,
+    pierFoamQuadGeo,
     lavaPoolGeo,
     seawallGeo
   );
@@ -1886,6 +2309,8 @@ export function buildOpenWorldArchipelago(
     jungleTrunkMat,
     jungleCanopyMat,
     seaStackMat,
+    pierRopeMat,
+    pierFoamMat,
     copperDomeMat,
     boatHullMat,
     boatSailMat
@@ -1919,13 +2344,39 @@ export function buildOpenWorldArchipelago(
       }
 
       const zEnd = lengthScale * 14.5 - 3.8;
-      [-1.55, 1.55].forEach((px) => {
+      [-1.55, 1.55].forEach((px, sideIdx) => {
+        let postIdx = 0;
         for (let z = -2.2; z <= zEnd + 0.1; z += 5.4) {
           const post = new THREE.Mesh(dockPostGeo, dockWoodMat);
           post.position.set(px, 0.25, z);
           pier.add(post);
+
+          // Swaying mooring rope draped between consecutive pier pilings
+          if (z + 5.4 <= zEnd + 0.1) {
+            const sagRope = new THREE.Mesh(pierCatenaryRopeGeo, pierRopeMat);
+            sagRope.position.set(px, 0, z);
+            pier.add(sagRope);
+          }
+
+          // Warm hanging pier post lantern on alternating pilings
+          if (postIdx % 2 === 1 && z < zEnd - 1.2) {
+            const armDir = sideIdx === 0 ? -1 : 1;
+            const brk = new THREE.Mesh(pierBracketGeo, darkIronMat);
+            brk.position.set(px, 2.02, z);
+            if (armDir < 0) brk.rotation.y = Math.PI;
+            const pLant = new THREE.Mesh(pierSmallLanternGeo, beaconMat);
+            pLant.position.set(px + armDir * 0.42, 1.82, z);
+            pier.add(brk, pLant);
+          }
+          postIdx++;
         }
       });
+
+      // Dynamic animated surf & white foam hugging the wooden pier and pilings
+      const pFoam = new THREE.Mesh(pierFoamQuadGeo, pierFoamMat);
+      pFoam.scale.set(hasCrossHead ? 11.4 : 7.6, 1.0, lengthScale * 14.5 + 3.2);
+      pFoam.position.set(0, 0.18, (lengthScale * 14.5) * 0.5 - 2.6);
+      pier.add(pFoam);
 
       // Glowing pier beacon lantern at tip
       const lp = new THREE.Mesh(lanternPostGeo, dockWoodMat);
@@ -2030,7 +2481,11 @@ export function buildOpenWorldArchipelago(
       bw.position.set(-19.5, 0.85, 5.5);
       bw.rotation.y = 0.25;
       bw.receiveShadow = true;
-      hGroup.add(bw);
+      const bwFoam = new THREE.Mesh(pierFoamQuadGeo, pierFoamMat);
+      bwFoam.scale.set(7.6, 1.0, 20.0);
+      bwFoam.position.set(-19.5, 0.18, 5.5);
+      bwFoam.rotation.y = 0.25;
+      hGroup.add(bw, bwFoam);
 
       const lhBase = new THREE.Mesh(fortBaseGeo, stoneMat);
       lhBase.scale.set(0.68, 0.58, 0.68);
@@ -2479,7 +2934,7 @@ export function buildOpenWorldArchipelago(
             pos: new THREE.Vector3(spec.x + lx, y - 0.18, spec.z + lz),
             scale: 0.78 + ((t * 13) % 10) * 0.048,
             rot: leanRot,
-            tilt: ((t % 3) - 1) * 0.06,
+            tilt: 0.12 + ((t % 3) - 1) * 0.08,
           });
 
           // Tropical fern bush nestled beside palm clusters
@@ -3309,7 +3764,7 @@ export function buildOpenWorldArchipelago(
             pos: new THREE.Vector3(spec.x + lx, y - 0.2, spec.z + lz),
             scale: 0.9 + (p % 4) * 0.12,
             rot: ang,
-            tilt: ((p % 3) - 1) * 0.06,
+            tilt: 0.12 + ((p % 3) - 1) * 0.08,
           });
         }
 
@@ -3624,9 +4079,10 @@ export function buildOpenWorldArchipelago(
     beaconLights,
     beaconMats,
     update,
-    updateWind: (elapsed: number, stormFactor: number) => {
+    updateWind: (elapsed: number, stormFactor: number, nightFactor = 0) => {
       worldWindUniforms.uTime.value = elapsed;
       worldWindUniforms.uWindStrength.value = 0.35 + stormFactor * 0.75;
+      worldWindUniforms.uNightFactor.value = nightFactor;
       const millSpeed = 0.48 + stormFactor * 0.95;
       for (let i = 0; i < windmillHubs.length; i++) {
         windmillHubs[i].rotation.z = -(elapsed * millSpeed + i * 0.9);
@@ -3648,22 +4104,134 @@ export function buildOpenWorldArchipelago(
   };
 }
 
-export function createLootCrateMesh(): THREE.Group {
-  const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.8 });
-  const goldMat = new THREE.MeshStandardMaterial({
-    color: 0xfbbf24,
-    emissive: 0x78350f,
-    emissiveIntensity: 0.5,
-    metalness: 0.85,
-    roughness: 0.25,
-  });
+let _lootGeoCache: {
+  crate: THREE.BoxGeometry;
+  band: THREE.BoxGeometry;
+  barrel: THREE.CylinderGeometry;
+  beam: THREE.CylinderGeometry;
+  ring: THREE.RingGeometry;
+  woodMat: THREE.MeshStandardMaterial;
+  goldMat: THREE.MeshStandardMaterial;
+  repairMat: THREE.MeshStandardMaterial;
+  ammoMat: THREE.MeshStandardMaterial;
+  beamGoldMat: THREE.MeshBasicMaterial;
+  beamRepairMat: THREE.MeshBasicMaterial;
+  beamAmmoMat: THREE.MeshBasicMaterial;
+  ringGoldMat: THREE.MeshBasicMaterial;
+  ringRepairMat: THREE.MeshBasicMaterial;
+  ringAmmoMat: THREE.MeshBasicMaterial;
+} | null = null;
 
-  const crate = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.2, 1.5), woodMat);
-  const band = new THREE.Mesh(new THREE.BoxGeometry(1.56, 0.28, 1.56), goldMat);
-  const barrel = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 1.1, 8), woodMat);
-  barrel.position.set(1.05, -0.1, 0.3);
+function getLootCache() {
+  if (_lootGeoCache) return _lootGeoCache;
+  const beamGeo = new THREE.CylinderGeometry(0.18, 0.92, 22, 8, 1, true);
+  beamGeo.translate(0, 11, 0);
+  const ringGeo = new THREE.RingGeometry(1.75, 2.55, 20);
+  ringGeo.rotateX(-Math.PI / 2);
+
+  _lootGeoCache = {
+    crate: new THREE.BoxGeometry(1.55, 1.25, 1.55),
+    band: new THREE.BoxGeometry(1.62, 0.30, 1.62),
+    barrel: new THREE.CylinderGeometry(0.46, 0.46, 1.15, 8),
+    beam: beamGeo,
+    ring: ringGeo,
+    woodMat: new THREE.MeshStandardMaterial({ color: 0x8a5a2b, roughness: 0.8 }),
+    goldMat: new THREE.MeshStandardMaterial({
+      color: 0xfbbf24,
+      emissive: 0x92400e,
+      emissiveIntensity: 0.85,
+      metalness: 0.85,
+      roughness: 0.22,
+    }),
+    repairMat: new THREE.MeshStandardMaterial({
+      color: 0x2dd4bf,
+      emissive: 0x0f766e,
+      emissiveIntensity: 0.85,
+      metalness: 0.5,
+      roughness: 0.28,
+    }),
+    ammoMat: new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      emissive: 0x9a3412,
+      emissiveIntensity: 0.9,
+      metalness: 0.65,
+      roughness: 0.3,
+    }),
+    beamGoldMat: new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+    beamRepairMat: new THREE.MeshBasicMaterial({
+      color: 0x2dd4bf,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+    beamAmmoMat: new THREE.MeshBasicMaterial({
+      color: 0xfb923c,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    }),
+    ringGoldMat: new THREE.MeshBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+    ringRepairMat: new THREE.MeshBasicMaterial({
+      color: 0x5eead4,
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+    ringAmmoMat: new THREE.MeshBasicMaterial({
+      color: 0xfdba74,
+      transparent: true,
+      opacity: 0.75,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  };
+  return _lootGeoCache;
+}
+
+export function createLootCrateMesh(kind: LootKind = 'gold'): THREE.Group {
+  const c = getLootCache();
+  const g = new THREE.Group();
+
+  const accentMat =
+    kind === 'repair' ? c.repairMat : kind === 'ammo' ? c.ammoMat : c.goldMat;
+  const beamMat =
+    kind === 'repair' ? c.beamRepairMat : kind === 'ammo' ? c.beamAmmoMat : c.beamGoldMat;
+  const ringMat =
+    kind === 'repair' ? c.ringRepairMat : kind === 'ammo' ? c.ringAmmoMat : c.ringGoldMat;
+
+  const crate = new THREE.Mesh(c.crate, c.woodMat);
+  const band = new THREE.Mesh(c.band, accentMat);
+  const barrel = new THREE.Mesh(c.barrel, kind === 'ammo' ? accentMat : c.woodMat);
+  barrel.position.set(1.08, -0.1, 0.3);
   barrel.rotation.z = 0.35;
-  g.add(crate, band, barrel);
+
+  const beam = new THREE.Mesh(c.beam, beamMat);
+  beam.name = 'lootBeam';
+  beam.renderOrder = 3;
+
+  const ring = new THREE.Mesh(c.ring, ringMat);
+  ring.name = 'lootRing';
+  ring.position.y = 0.08;
+  ring.renderOrder = 3;
+
+  g.add(crate, band, barrel, beam, ring);
   return g;
 }

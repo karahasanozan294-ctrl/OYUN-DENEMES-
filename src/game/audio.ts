@@ -16,8 +16,11 @@ export class NavalAudioEngine {
   private cannonBus: GainNode | null = null;
   private reverbBus: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
+  private pinkNoiseBuffer: AudioBuffer | null = null;
   private whiteNoiseBuffer: AudioBuffer | null = null;
   private oceanGain: GainNode | null = null;
+  private bowGain: GainNode | null = null;
+  private bowFilter: BiquadFilterNode | null = null;
   private stormGain: GainNode | null = null;
   private stormFilter: BiquadFilterNode | null = null;
   private rainGain: GainNode | null = null;
@@ -25,10 +28,17 @@ export class NavalAudioEngine {
   private enabled = true;
   private unlocked = false;
 
+  public isUnlocked(): boolean {
+    return this.unlocked && this.ctx !== null && this.ctx.state === 'running';
+  }
+
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
+    if (enabled && this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume();
+    }
     if (this.masterGain && this.ctx) {
-      this.masterGain.gain.setTargetAtTime(enabled ? 0.9 : 0, this.ctx.currentTime, 0.08);
+      this.masterGain.gain.setTargetAtTime(enabled ? 0.9 : 0, this.ctx.currentTime, 0.05);
     }
   }
 
@@ -120,6 +130,29 @@ export class NavalAudioEngine {
       wData[i] = Math.random() * 2 - 1;
     }
 
+    // True Paul Kellet -3dB/oct Pink Noise buffer for continuous ocean surf, bow rush & wind
+    const pLen = sr * 4;
+    this.pinkNoiseBuffer = this.ctx.createBuffer(1, pLen, sr);
+    const pData = this.pinkNoiseBuffer.getChannelData(0);
+    let pk0 = 0;
+    let pk1 = 0;
+    let pk2 = 0;
+    let pk3 = 0;
+    let pk4 = 0;
+    let pk5 = 0;
+    let pk6 = 0;
+    for (let i = 0; i < pLen; i++) {
+      const white = Math.random() * 2 - 1;
+      pk0 = 0.99886 * pk0 + white * 0.0555179;
+      pk1 = 0.99332 * pk1 + white * 0.0750759;
+      pk2 = 0.96900 * pk2 + white * 0.1538520;
+      pk3 = 0.86650 * pk3 + white * 0.3104856;
+      pk4 = 0.55000 * pk4 + white * 0.5329522;
+      pk5 = -0.7616 * pk5 - white * 0.0168980;
+      pData[i] = (pk0 + pk1 + pk2 + pk3 + pk4 + pk5 + pk6 + white * 0.5362) * 0.095;
+      pk6 = white * 0.115926;
+    }
+
     // 2.45s Open-Sea Horizon Reverb Convolver with early sea-surface slap-back reflections
     const revLen = Math.floor(sr * 2.45);
     const revBuf = this.ctx.createBuffer(2, revLen, sr);
@@ -155,16 +188,18 @@ export class NavalAudioEngine {
   }
 
   private startAmbience(): void {
-    if (!this.ctx || !this.dryBus || !this.noiseBuffer) return;
+    const bedBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (!this.ctx || !this.dryBus || !bedBuf) return;
 
+    // 1. Continuous deep pink-noise ocean wave swell
     const oceanSrc = this.ctx.createBufferSource();
-    oceanSrc.buffer = this.noiseBuffer;
+    oceanSrc.buffer = bedBuf;
     oceanSrc.loop = true;
 
     this.oceanFilter = this.ctx.createBiquadFilter();
     this.oceanFilter.type = 'lowpass';
-    this.oceanFilter.frequency.value = 340;
-    this.oceanFilter.Q.value = 0.85;
+    this.oceanFilter.frequency.value = 320;
+    this.oceanFilter.Q.value = 0.8;
 
     this.oceanGain = this.ctx.createGain();
     this.oceanGain.gain.value = 0.12;
@@ -174,23 +209,43 @@ export class NavalAudioEngine {
     this.oceanGain.connect(this.dryBus);
     oceanSrc.start();
 
+    // 2. Hull water-lap (at anchor/Demir) -> frothy bow water-cut rush (at Yarım/Tam)
+    const bowSrc = this.ctx.createBufferSource();
+    bowSrc.buffer = bedBuf;
+    bowSrc.loop = true;
+
+    this.bowFilter = this.ctx.createBiquadFilter();
+    this.bowFilter.type = 'bandpass';
+    this.bowFilter.frequency.value = 420;
+    this.bowFilter.Q.value = 0.65;
+
+    this.bowGain = this.ctx.createGain();
+    this.bowGain.gain.value = 0.035;
+
+    bowSrc.connect(this.bowFilter);
+    this.bowFilter.connect(this.bowGain);
+    this.bowGain.connect(this.dryBus);
+    bowSrc.start();
+
+    // 3. Rigging & horizon wind howl
     const stormSrc = this.ctx.createBufferSource();
-    stormSrc.buffer = this.noiseBuffer;
+    stormSrc.buffer = bedBuf;
     stormSrc.loop = true;
 
     this.stormFilter = this.ctx.createBiquadFilter();
     this.stormFilter.type = 'bandpass';
-    this.stormFilter.frequency.value = 920;
-    this.stormFilter.Q.value = 1.15;
+    this.stormFilter.frequency.value = 720;
+    this.stormFilter.Q.value = 1.25;
 
     this.stormGain = this.ctx.createGain();
-    this.stormGain.gain.value = 0.0;
+    this.stormGain.gain.value = 0.025;
 
     stormSrc.connect(this.stormFilter);
     this.stormFilter.connect(this.stormGain);
     this.stormGain.connect(this.dryBus);
     stormSrc.start();
 
+    // 4. Rain patter layer
     if (this.whiteNoiseBuffer) {
       const rainSrc = this.ctx.createBufferSource();
       rainSrc.buffer = this.whiteNoiseBuffer;
@@ -218,32 +273,53 @@ export class NavalAudioEngine {
     stormFactor = 0,
     rainFactor = 0,
     windGust = 1,
-    coldFactor = 0
+    coldFactor = 0,
+    windStrength = 0.85
   ): void {
     if (!this.ctx || !this.oceanGain || !this.oceanFilter || !this.stormGain) return;
     const now = this.ctx.currentTime;
+    const clampedSpd = Math.min(1.4, Math.max(0, shipSpeedRatio));
     const swellWave = 0.5 + 0.5 * Math.sin(elapsedTime * 0.72);
-    const activeStorm = Math.max(stormFactor, weather === 'storm' ? 0.8 : weather === 'rain' ? 0.4 : 0);
-    const baseOcean = 0.11 + activeStorm * 0.12;
-    this.oceanGain.gain.setTargetAtTime(baseOcean + shipSpeedRatio * 0.095 + swellWave * 0.045, now, 0.25);
+    const lapRipple = 0.5 + 0.5 * Math.sin(elapsedTime * 2.15 + Math.sin(elapsedTime * 0.9));
+    const activeStorm = Math.max(stormFactor, weather === 'storm' ? 0.82 : weather === 'rain' ? 0.42 : 0);
+
+    // Ocean swell bed
+    const baseOcean = 0.115 + activeStorm * 0.115;
+    this.oceanGain.gain.setTargetAtTime(baseOcean + clampedSpd * 0.075 + swellWave * 0.048, now, 0.22);
     this.oceanFilter.frequency.setTargetAtTime(
-      260 + shipSpeedRatio * 380 + activeStorm * 320 + swellWave * 95,
+      215 + clampedSpd * 340 + activeStorm * 290 + swellWave * 95,
       now,
-      0.25
+      0.22
     );
-    const clampedGust = Math.min(1.45, Math.max(0.65, windGust));
-    const targetWind = (0.025 + activeStorm * 0.20 + shipSpeedRatio * 0.045) * clampedGust;
-    this.stormGain.gain.setTargetAtTime(targetWind, now, 0.35);
-    if (this.stormFilter) {
-      this.stormFilter.frequency.setTargetAtTime(
-        640 + activeStorm * 480 + (windGust - 0.8) * 360,
+
+    // Demir: gentle hull water lapping | Yarım/Tam: rising bow-cut water rush & higher frequency
+    if (this.bowGain && this.bowFilter) {
+      const idleLapGain = (1 - Math.min(1, clampedSpd * 4)) * (0.024 + lapRipple * 0.022);
+      const speedRushGain = Math.pow(clampedSpd, 0.9) * (0.165 + activeStorm * 0.045);
+      this.bowGain.gain.setTargetAtTime(idleLapGain + speedRushGain, now, 0.2);
+      this.bowFilter.frequency.setTargetAtTime(
+        340 + lapRipple * 110 + clampedSpd * 980 + activeStorm * 220,
         now,
-        0.3
+        0.2
       );
     }
+
+    // Wind roar scales with ship speed, real wind strength, gusts & storm fronts
+    const clampedGust = Math.min(1.5, Math.max(0.6, windGust));
+    const windEffort = Math.max(0.25, windStrength * 0.55 + clampedSpd * 0.55);
+    const targetWind = (0.022 + activeStorm * 0.18 + clampedSpd * 0.075) * clampedGust * (0.7 + 0.3 * windEffort);
+    this.stormGain.gain.setTargetAtTime(targetWind, now, 0.28);
+    if (this.stormFilter) {
+      this.stormFilter.frequency.setTargetAtTime(
+        480 + clampedSpd * 420 + activeStorm * 460 + (windGust - 0.8) * 320,
+        now,
+        0.28
+      );
+    }
+
     if (this.rainGain) {
       const liquidRain = rainFactor * (1 - coldFactor * 0.75);
-      this.rainGain.gain.setTargetAtTime(liquidRain * 0.14, now, 0.35);
+      this.rainGain.gain.setTargetAtTime(liquidRain * 0.145, now, 0.3);
     }
   }
 
@@ -254,7 +330,12 @@ export class NavalAudioEngine {
    * - Deep black-powder chest-punch shockwave
    * - Thick rolling smoke roar + timber gun-carriage recoil + distant sea echo
    */
-  public playCannonFire(count = 5, distanceAtten = 1): void {
+  public playCannonFire(
+    count = 5,
+    distanceAtten = 1,
+    staggerStep = 0.044,
+    isGrandSalvo = false
+  ): void {
     if (
       !this.enabled ||
       !this.ctx ||
@@ -267,14 +348,16 @@ export class NavalAudioEngine {
       return;
     }
 
-    const vol = Math.min(1, Math.max(0.14, distanceAtten));
-    const shots = Math.min(Math.max(3, count), 7);
+    const vol = Math.min(1, Math.max(0.14, distanceAtten)) * (isGrandSalvo ? 1.12 : 1.0);
+    const maxShots = isGrandSalvo ? 12 : 8;
+    const shots = Math.min(Math.max(3, count), maxShots);
+    const step = Math.min(0.055, Math.max(0.022, staggerStep));
     const now = this.ctx.currentTime;
 
     for (let i = 0; i < shots; i++) {
       const frac = shots > 1 ? i / (shots - 1) : 0.5;
-      const pan = (frac - 0.5) * 1.15;
-      const delay = i * 0.044 + Math.random() * 0.028;
+      const pan = (frac - 0.5) * 1.18;
+      const delay = i * step + Math.random() * 0.022;
       const t = now + delay;
 
       // 1. Crisp supersonic muzzle crack (short high-passed transient snap)
@@ -639,45 +722,95 @@ export class NavalAudioEngine {
     const vol = Math.min(1, Math.max(0.12, distanceAtten));
     const t = this.ctx.currentTime;
 
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(heavy ? 680 : 1140, t);
-    bp.Q.value = 1.5;
+    // 1. Heavy oak hull thump
+    const thump = this.ctx.createOscillator();
+    const tG = this.ctx.createGain();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(heavy ? 115 : 138, t);
+    thump.frequency.exponentialRampToValueAtTime(32, t + (heavy ? 0.28 : 0.19));
+    tG.gain.setValueAtTime((heavy ? 0.52 : 0.36) * vol, t);
+    tG.gain.exponentialRampToValueAtTime(0.001, t + (heavy ? 0.31 : 0.21));
+    thump.connect(tG);
+    tG.connect(this.dryBus);
+    tG.connect(this.reverbBus);
+    thump.start(t);
+    thump.stop(t + 0.34);
 
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime((heavy ? 0.72 : 0.48) * vol, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + (heavy ? 0.52 : 0.30));
+    // 2. Timber splinter & cracking plank bursts
+    const crackCount = heavy ? 3 : 2;
+    for (let c = 0; c < crackCount; c++) {
+      const ct = t + c * 0.036 + Math.random() * 0.015;
+      const src = this.ctx.createBufferSource();
+      src.buffer = c === 0 && this.whiteNoiseBuffer ? this.whiteNoiseBuffer : this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime((heavy ? 760 : 1180) + c * 420, ct);
+      bp.frequency.exponentialRampToValueAtTime(320, ct + 0.18);
+      bp.Q.value = 1.8;
 
-    noise.connect(bp);
-    bp.connect(gain);
-    gain.connect(this.dryBus);
-    gain.connect(this.reverbBus);
-    noise.start(t, Math.random(), 0.55);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime((heavy ? 0.58 : 0.42) * vol * (1 - c * 0.2), ct);
+      gain.gain.exponentialRampToValueAtTime(0.001, ct + (heavy ? 0.36 : 0.24));
+
+      src.connect(bp);
+      bp.connect(gain);
+      this.connectPanned(gain, (c - 0.5) * 0.28, this.dryBus);
+      gain.connect(this.reverbBus);
+      src.start(ct, Math.random() * 0.8, 0.4);
+    }
   }
 
   public playWaterSplash(intensity = 1, distanceAtten = 1): void {
     if (!this.enabled || !this.ctx || !this.dryBus || !this.whiteNoiseBuffer) return;
-    const vol = Math.min(1, Math.max(0.08, distanceAtten)) * Math.min(1.25, intensity);
+    const vol = Math.min(1, Math.max(0.08, distanceAtten)) * Math.min(1.3, intensity);
     const t = this.ctx.currentTime;
 
+    // 1. Low seawater cavity "plump"
+    const cavity = this.ctx.createOscillator();
+    const cG = this.ctx.createGain();
+    cavity.type = 'sine';
+    cavity.frequency.setValueAtTime(195 + Math.random() * 45, t);
+    cavity.frequency.exponentialRampToValueAtTime(58, t + 0.18);
+    cG.gain.setValueAtTime(0.24 * vol, t);
+    cG.gain.exponentialRampToValueAtTime(0.001, t + 0.20);
+    cavity.connect(cG);
+    cG.connect(this.dryBus);
+    cavity.start(t);
+    cavity.stop(t + 0.22);
+
+    // 2. High-frequency filtered water column spray burst
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.whiteNoiseBuffer;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
-    bp.frequency.setValueAtTime(1850, t);
-    bp.frequency.exponentialRampToValueAtTime(260, t + 0.68);
-    bp.Q.value = 0.65;
+    bp.frequency.setValueAtTime(2450, t);
+    bp.frequency.exponentialRampToValueAtTime(320, t + 0.72);
+    bp.Q.value = 0.62;
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.36 * vol, t);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.74);
+    gain.gain.setValueAtTime(0.38 * vol, t);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.76);
 
     noise.connect(bp);
     bp.connect(gain);
     gain.connect(this.dryBus);
-    noise.start(t, Math.random() * 0.7, 0.78);
+    if (this.reverbBus) gain.connect(this.reverbBus);
+    noise.start(t, Math.random() * 0.7, 0.8);
+
+    // 3. Secondary water-droplet fall shimmer
+    const tail = this.ctx.createBufferSource();
+    tail.buffer = this.whiteNoiseBuffer;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.setValueAtTime(2800, t + 0.16);
+    const tG = this.ctx.createGain();
+    tG.gain.setValueAtTime(0.001, t + 0.15);
+    tG.gain.linearRampToValueAtTime(0.14 * vol, t + 0.26);
+    tG.gain.exponentialRampToValueAtTime(0.001, t + 0.82);
+    tail.connect(hp);
+    hp.connect(tG);
+    tG.connect(this.dryBus);
+    tail.start(t + 0.15, Math.random() * 0.5, 0.7);
   }
 
   public playShipSink(): void {
@@ -703,23 +836,64 @@ export class NavalAudioEngine {
   public playThunder(pan = 0): void {
     if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !this.noiseBuffer) return;
     const t = this.ctx.currentTime;
+
+    // Sharp cloud-crack snap followed by rolling deep thunder rumble
+    if (this.whiteNoiseBuffer) {
+      const snap = this.ctx.createBufferSource();
+      snap.buffer = this.whiteNoiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1250, t);
+      bp.Q.value = 0.7;
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.24, t);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+      snap.connect(bp);
+      bp.connect(sg);
+      this.connectPanned(sg, pan, this.reverbBus);
+      snap.start(t, Math.random() * 0.5, 0.25);
+    }
+
     const noise = this.ctx.createBufferSource();
     noise.buffer = this.noiseBuffer;
     const lp = this.ctx.createBiquadFilter();
     lp.type = 'lowpass';
     lp.frequency.setValueAtTime(640, t);
-    lp.frequency.exponentialRampToValueAtTime(58, t + 2.9);
+    lp.frequency.exponentialRampToValueAtTime(52, t + 3.1);
 
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.01, t);
-    g.gain.linearRampToValueAtTime(0.68, t + 0.10);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 2.95);
+    g.gain.linearRampToValueAtTime(0.66, t + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 3.15);
 
     noise.connect(lp);
     lp.connect(g);
     this.connectPanned(g, pan, this.dryBus);
     g.connect(this.reverbBus);
-    noise.start(t, Math.random() * 0.35, 3.0);
+    noise.start(t, Math.random() * 0.35, 3.2);
+  }
+
+  public playDistantThunder(pan = 0): void {
+    const srcBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const t = this.ctx.currentTime;
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = srcBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(290, t);
+    lp.frequency.exponentialRampToValueAtTime(44, t + 3.5);
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.005, t);
+    g.gain.linearRampToValueAtTime(0.32, t + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 3.6);
+
+    noise.connect(lp);
+    lp.connect(g);
+    this.connectPanned(g, pan, this.dryBus);
+    g.connect(this.reverbBus);
+    noise.start(t, Math.random() * 0.8, 3.7);
   }
 
   public playChainShotFire(distanceAtten = 1): void {
@@ -853,6 +1027,76 @@ export class NavalAudioEngine {
       g.connect(this.dryBus);
       osc.start(t + idx * 0.055);
       osc.stop(t + idx * 0.055 + 0.38);
+    });
+  }
+
+  public playLootPickup(kind: 'gold' | 'repair' | 'ammo'): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
+    const t = this.ctx.currentTime;
+    const freqs =
+      kind === 'repair'
+        ? [523.25, 659.25, 783.99, 1046.5]
+        : kind === 'ammo'
+        ? [392.0, 587.33, 880.0]
+        : [987.77, 1318.5, 1760.0, 2093.0];
+    freqs.forEach((freq, idx) => {
+      if (!this.ctx || !this.dryBus || !this.reverbBus) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = kind === 'ammo' ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t + idx * 0.045);
+      g.gain.setValueAtTime(kind === 'gold' ? 0.14 : 0.16, t + idx * 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.32);
+      osc.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbBus);
+      osc.start(t + idx * 0.045);
+      osc.stop(t + idx * 0.045 + 0.36);
+    });
+  }
+
+  public playQuestComplete(): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
+    const t = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((freq, idx) => {
+      if (!this.ctx || !this.dryBus || !this.reverbBus) return;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = idx < 3 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t + idx * 0.07);
+      g.gain.setValueAtTime(0.15, t + idx * 0.07);
+      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.07 + 0.65);
+      osc.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbBus);
+      osc.start(t + idx * 0.07);
+      osc.stop(t + idx * 0.07 + 0.7);
+    });
+  }
+
+  public playWaveHorn(isBoss = false): void {
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
+    const t = this.ctx.currentTime;
+    const freqs = isBoss ? [73.42, 110.0, 146.83] : [130.81, 196.0];
+    freqs.forEach((freq, idx) => {
+      if (!this.ctx || !this.dryBus || !this.reverbBus) return;
+      const osc = this.ctx.createOscillator();
+      const lp = this.ctx.createBiquadFilter();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * (isBoss ? 0.92 : 1.01), t + (isBoss ? 1.5 : 0.95));
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(isBoss ? 480 : 620, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(idx === 0 ? 0.14 : 0.085, t + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (isBoss ? 1.65 : 1.05));
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbBus);
+      osc.start(t);
+      osc.stop(t + (isBoss ? 1.7 : 1.1));
     });
   }
 
@@ -1102,10 +1346,11 @@ export class NavalAudioEngine {
   }
 
   /**
-   * Raising anchor / unfurling sails windlass & canvas billow cue
+   * Raising anchor / unfurling sails windlass, hemp rope creak & canvas billow cue
    */
   public playSailSet(level: number, fromAnchored = false): void {
-    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !this.noiseBuffer) return;
+    const srcBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
     const now = this.ctx.currentTime;
 
     if (fromAnchored) {
@@ -1126,24 +1371,126 @@ export class NavalAudioEngine {
       }
     }
 
-    // Canvas sail billow & rigging snap
-    const sailT = fromAnchored ? now + 0.14 : now;
+    // Hemp pulley squeak + wooden yardarm rigging creak
+    const creakT = fromAnchored ? now + 0.08 : now;
+    const rope = this.ctx.createOscillator();
+    const ropeLp = this.ctx.createBiquadFilter();
+    const ropeG = this.ctx.createGain();
+    rope.type = 'sawtooth';
+    rope.frequency.setValueAtTime(118, creakT);
+    rope.frequency.linearRampToValueAtTime(84, creakT + 0.28);
+    ropeLp.type = 'bandpass';
+    ropeLp.frequency.setValueAtTime(340, creakT);
+    ropeLp.Q.value = 3.8;
+    ropeG.gain.setValueAtTime(0.001, creakT);
+    ropeG.gain.linearRampToValueAtTime(0.14, creakT + 0.05);
+    ropeG.gain.exponentialRampToValueAtTime(0.001, creakT + 0.34);
+    rope.connect(ropeLp);
+    ropeLp.connect(ropeG);
+    ropeG.connect(this.dryBus);
+    ropeG.connect(this.reverbBus);
+    rope.start(creakT);
+    rope.stop(creakT + 0.36);
+
+    // Canvas sail billow & multi-flap cloth snap
+    const sailT = fromAnchored ? now + 0.14 : now + 0.04;
     const whoosh = this.ctx.createBufferSource();
-    whoosh.buffer = this.noiseBuffer;
+    whoosh.buffer = srcBuf;
     const bp = this.ctx.createBiquadFilter();
     bp.type = 'bandpass';
     bp.frequency.setValueAtTime(320, sailT);
-    bp.frequency.exponentialRampToValueAtTime(level >= 2 ? 980 : 680, sailT + 0.16);
-    bp.frequency.exponentialRampToValueAtTime(240, sailT + 0.45);
+    bp.frequency.exponentialRampToValueAtTime(level >= 2 ? 1050 : 720, sailT + 0.18);
+    bp.frequency.exponentialRampToValueAtTime(240, sailT + 0.54);
     bp.Q.value = 0.85;
     const wg = this.ctx.createGain();
     wg.gain.setValueAtTime(0.001, sailT);
-    wg.gain.linearRampToValueAtTime(level >= 2 ? 0.28 : 0.19, sailT + 0.08);
-    wg.gain.exponentialRampToValueAtTime(0.001, sailT + 0.48);
+    wg.gain.linearRampToValueAtTime(level >= 2 ? 0.32 : 0.22, sailT + 0.08);
+    wg.gain.exponentialRampToValueAtTime(0.001, sailT + 0.58);
     whoosh.connect(bp);
     bp.connect(wg);
     wg.connect(this.dryBus);
     wg.connect(this.reverbBus);
-    whoosh.start(sailT, 0.1, 0.52);
+    whoosh.start(sailT, 0.1, 0.62);
+
+    // Crisp cloth flutter ripples as the sail catches the wind
+    const flaps = level >= 2 ? 3 : 2;
+    for (let f = 0; f < flaps; f++) {
+      const ft = sailT + 0.09 + f * 0.11;
+      const flap = this.ctx.createBufferSource();
+      flap.buffer = srcBuf;
+      const fBp = this.ctx.createBiquadFilter();
+      fBp.type = 'bandpass';
+      fBp.frequency.setValueAtTime(480 + f * 90, ft);
+      fBp.Q.value = 1.4;
+      const fG = this.ctx.createGain();
+      fG.gain.setValueAtTime(0.001, ft);
+      fG.gain.linearRampToValueAtTime(0.18 * (1 - f * 0.2), ft + 0.025);
+      fG.gain.exponentialRampToValueAtTime(0.001, ft + 0.095);
+      flap.connect(fBp);
+      fBp.connect(fG);
+      this.connectPanned(fG, (f % 2 === 0 ? -0.35 : 0.35), this.dryBus);
+      flap.start(ft, Math.random() * 0.8, 0.12);
+    }
+  }
+
+  /**
+   * Strained mast/hemp rope creak + canvas sail flutter during hard turns or heavy crosswinds
+   */
+  public playTurnRiggingAndFlutter(intensity = 0.7, sailDeploy = 1.0, pan = 0): void {
+    const srcBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const vol = Math.min(1, Math.max(0.15, intensity));
+    const now = this.ctx.currentTime;
+
+    // 1. Strained oak mast & hemp rope groan
+    const creak = this.ctx.createOscillator();
+    const creakBp = this.ctx.createBiquadFilter();
+    const creakG = this.ctx.createGain();
+    creak.type = 'sawtooth';
+    const baseF = 82 + Math.random() * 24;
+    creak.frequency.setValueAtTime(baseF, now);
+    creak.frequency.linearRampToValueAtTime(baseF * 0.72, now + 0.38);
+    creakBp.type = 'bandpass';
+    creakBp.frequency.setValueAtTime(280 + Math.random() * 120, now);
+    creakBp.Q.value = 4.4;
+    creakG.gain.setValueAtTime(0.001, now);
+    creakG.gain.linearRampToValueAtTime(0.11 * vol, now + 0.07);
+    creakG.gain.exponentialRampToValueAtTime(0.001, now + 0.44);
+    creak.connect(creakBp);
+    creakBp.connect(creakG);
+    this.connectPanned(creakG, pan * 0.65, this.dryBus);
+    creakG.connect(this.reverbBus);
+    creak.start(now);
+    creak.stop(now + 0.48);
+
+    // 2. Canvas cloth luffing/flutter snaps when sails are deployed
+    if (sailDeploy > 0.25) {
+      const snaps = sailDeploy > 0.7 ? 3 : 2;
+      for (let i = 0; i < snaps; i++) {
+        const ft = now + 0.04 + i * 0.088;
+        const flt = this.ctx.createBufferSource();
+        flt.buffer = srcBuf;
+        const fBp = this.ctx.createBiquadFilter();
+        fBp.type = 'bandpass';
+        fBp.frequency.setValueAtTime(520 + Math.random() * 180, ft);
+        fBp.Q.value = 1.5;
+        const fG = this.ctx.createGain();
+        fG.gain.setValueAtTime(0.001, ft);
+        fG.gain.linearRampToValueAtTime(0.14 * vol * sailDeploy, ft + 0.018);
+        fG.gain.exponentialRampToValueAtTime(0.001, ft + 0.085);
+        flt.connect(fBp);
+        fBp.connect(fG);
+        this.connectPanned(fG, pan, this.dryBus);
+        flt.start(ft, Math.random() * 1.2, 0.11);
+      }
+    }
+  }
+
+  public dispose(): void {
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+    }
+    this.unlocked = false;
   }
 }

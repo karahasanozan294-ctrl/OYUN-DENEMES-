@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Anchor, Check, Compass, Crown, Shield, Sparkles, Users, Wind, X } from 'lucide-react';
+import { Anchor, Check, Compass, Crown, Shield, Ship, Sparkles, Users, Wind, X } from 'lucide-react';
 import {
   CAPTAINS_CATALOG,
   CREW_CATALOG,
@@ -11,6 +11,12 @@ import {
   getCaptainById,
   getShipAbility,
 } from '../game/crewData';
+import {
+  ALLIED_FLEET_CATALOG,
+  AlliedShipSpec,
+  FleetOrderMode,
+  MAX_ALLIED_FLEET,
+} from '../game/fleetQuestData';
 import { getShipById } from '../game/shipsData';
 import { PlayerProgress, isDevBuild } from '../game/storage';
 
@@ -21,6 +27,8 @@ interface CrewModalProps {
   onBuyCaptain: (captain: CaptainSpec) => void;
   onAssignCrew: (role: CrewRole, memberId: string | null) => void;
   onBuyCrew: (member: CrewMemberSpec) => void;
+  onBuyAlliedShip: (ally: AlliedShipSpec) => void;
+  onSetFleetOrder: (order: FleetOrderMode) => void;
 }
 
 function formatCaptainBonuses(captain: CaptainSpec): string[] {
@@ -50,8 +58,10 @@ export const CrewModal: React.FC<CrewModalProps> = ({
   onBuyCaptain,
   onAssignCrew,
   onBuyCrew,
+  onBuyAlliedShip,
+  onSetFleetOrder,
 }) => {
-  const [tab, setTab] = useState<'captains' | 'crew'>('captains');
+  const [tab, setTab] = useState<'captains' | 'crew' | 'fleet'>('captains');
   const devFree = isDevBuild();
 
   const activeShip = getShipById(progress.selectedShipId);
@@ -161,7 +171,16 @@ export const CrewModal: React.FC<CrewModalProps> = ({
               }`}
             >
               <Compass className="h-3.5 w-3.5" />
-              Mürettebat (4 Görev)
+              Mürettebat
+            </button>
+            <button
+              onClick={() => setTab('fleet')}
+              className={`min-h-[40px] flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
+                tab === 'fleet' ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Ship className="h-3.5 w-3.5" />
+              Müttefik Filo ({progress.ownedFleetIds.length}/{MAX_ALLIED_FLEET})
             </button>
           </div>
 
@@ -269,7 +288,7 @@ export const CrewModal: React.FC<CrewModalProps> = ({
                 );
               })}
             </div>
-          ) : (
+          ) : tab === 'crew' ? (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
               {CREW_ROLE_META.map((roleMeta) => {
                 const candidates = CREW_CATALOG.filter((m) => m.role === roleMeta.role);
@@ -364,6 +383,106 @@ export const CrewModal: React.FC<CrewModalProps> = ({
                   </div>
                 );
               })}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-cyan-500/30 bg-[#0b1b2b] p-3.5">
+                <div>
+                  <div className="font-display text-sm font-bold text-cyan-200">
+                    Eskort Korsan Filosu ({progress.ownedFleetIds.length}/{MAX_ALLIED_FLEET})
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-300">
+                    Müttefik gemiler V formasyonunda seyreder ve düşmanlara otomatik borda ateşi açar.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {([
+                    ['follow', 'Beni Takip Et'],
+                    ['attack', 'Serbest Saldırı'],
+                  ] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => onSetFleetOrder(mode)}
+                      className={`min-h-[42px] rounded-lg px-3.5 text-xs font-bold whitespace-nowrap transition-colors ${
+                        progress.fleetOrder === mode
+                          ? mode === 'attack'
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-cyan-500 text-slate-950'
+                          : 'border border-slate-700 bg-[#0d1c2d] text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
+                {ALLIED_FLEET_CATALOG.map((ally) => {
+                  const owned = progress.ownedFleetIds.includes(ally.id);
+                  const fleetFull = progress.ownedFleetIds.length >= MAX_ALLIED_FLEET;
+                  const canAfford = !owned && !fleetFull && (devFree || progress.gold >= ally.cost);
+
+                  return (
+                    <div
+                      key={ally.id}
+                      className={`flex flex-col justify-between gap-3 rounded-xl border p-4 ${
+                        owned
+                          ? 'border-cyan-400/70 bg-cyan-950/20'
+                          : 'border-slate-800 bg-[#0d1c2d]'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h3 className="font-display text-base font-bold text-white truncate">
+                              {ally.name}
+                            </h3>
+                            <div className="mt-0.5 text-xs text-cyan-300">{ally.roleLabel}</div>
+                          </div>
+                          <span className="shrink-0 font-mono-num text-xs font-semibold">
+                            {owned ? (
+                              <span className="text-cyan-300">Filoda</span>
+                            ) : (
+                              <span className="text-amber-400">{ally.cost} Altın</span>
+                            )}
+                          </span>
+                        </div>
+                        <p className="mt-2 text-xs leading-relaxed text-slate-300">{ally.desc}</p>
+                        <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs font-mono-num text-slate-200">
+                          <span>Gövde ×{ally.hpMult.toFixed(2)}</span>
+                          <span>Ateş ×{ally.dmgMult.toFixed(2)}</span>
+                          <span>Hız ×{ally.speedMult.toFixed(2)}</span>
+                        </div>
+                      </div>
+                      {owned ? (
+                        <div className="flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-cyan-400/45 bg-cyan-950/50 text-xs font-semibold text-cyan-200">
+                          <Check className="h-4 w-4" />
+                          Aktif Müttefik
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onBuyAlliedShip(ally)}
+                          disabled={!canAfford}
+                          className={`min-h-[44px] w-full rounded-lg px-4 text-xs font-bold transition-colors ${
+                            canAfford
+                              ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
+                              : 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {fleetFull
+                            ? 'Filo Dolu (3/3)'
+                            : devFree
+                            ? 'Ücretsiz Filoya Kat'
+                            : `Filoya Kat · ${ally.cost} Altın`}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>

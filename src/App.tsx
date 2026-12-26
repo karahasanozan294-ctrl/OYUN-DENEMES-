@@ -2,10 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CrewModal } from './components/CrewModal';
 import { GameHUD } from './components/GameHUD';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { ShipyardModal } from './components/ShipyardModal';
+import { PortCityModal } from './components/PortCityModal';
+import { ShipyardModal, CosmeticCategory } from './components/ShipyardModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { GameHudSnapshot, NavalEngine } from './game/NavalEngine';
 import { CaptainSpec, CrewMemberSpec, CrewRole } from './game/crewData';
+import { FigureheadId, HullStyleId, SailColorId, SailEmblemId } from './game/customizationData';
+import { AlliedShipSpec, FleetOrderMode, MAX_ALLIED_FLEET } from './game/fleetQuestData';
+import {
+  BountyContractDef,
+  LOOT_CRATE_SELL_PRICE,
+  TAVERN_MORALE_COST,
+  TradeGoodId,
+  getPortCityById,
+} from './game/portCityData';
 import { WorldRegionId, getRegionById } from './game/regions';
 import {
   GraphicsSettings,
@@ -20,6 +30,7 @@ import {
 import {
   ControlMode,
   PlayerProgress,
+  getShipCustomization,
   getShipUpgrades,
   isDevBuild,
   loadProgress,
@@ -72,6 +83,33 @@ const INITIAL_HUD: GameHudSnapshot = {
   inIceZone: false,
   regionId: 'caribbean',
   rudderSteer: 0,
+  windAngleDeg: 36,
+  windRelativeDeg: 36,
+  windEfficiencyPct: 103,
+  allies: [],
+  loots: [],
+  hazards: [],
+  fleetOrder: 'follow',
+  wave: 1,
+  waveTitle: 'DALGA 1: Kaçakçı Filosu Yaklaşıyor',
+  waveBannerTimer: 0,
+  waveIntermissionSec: 0,
+  waveEnemiesLeft: 0,
+  bestWave: 1,
+  bossHud: null,
+  activeQuest: {
+    id: 'sink_enemies',
+    title: '3 Düşman Gemisi Batır',
+    progress: 0,
+    target: 3,
+    rewardGold: 650,
+  },
+  inFogBank: false,
+  nearWaterspout: false,
+  ports: [],
+  safeHarborName: null,
+  dockablePort: null,
+  inHostilePortRange: false,
 };
 
 export function App() {
@@ -83,6 +121,7 @@ export function App() {
   const [shipyardOpen, setShipyardOpen] = useState(false);
   const [crewOpen, setCrewOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
+  const [activePortId, setActivePortId] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
 
   // Sync progress changes to localStorage
@@ -113,6 +152,13 @@ export function App() {
         soundEnabled: initial.soundEnabled,
         captainId: initial.selectedCaptainId,
         assignedCrew: initial.assignedCrew,
+        customization: getShipCustomization(initial, initial.selectedShipId),
+        ownedFleetIds: initial.ownedFleetIds,
+        fleetOrder: initial.fleetOrder,
+        bestWave: initial.bestWave,
+        completedQuests: initial.completedQuests,
+        activeQuestId: initial.activeQuestId,
+        activeQuestProgress: initial.activeQuestProgress,
       },
       {
         onHudUpdate: (snapshot) => setHud(snapshot),
@@ -124,10 +170,40 @@ export function App() {
             shipsSunk: prev.shipsSunk + 1,
           }));
         },
-        onLootCollected: (gold) => {
+        onLootCollected: (gold, _heal, _kind) => {
           setProgress((prev) => ({
             ...prev,
             gold: prev.gold + gold,
+            lootCrates: prev.lootCrates + 1,
+          }));
+        },
+        onBountyCompleted: (bountyId, rewardGold) => {
+          setProgress((prev) => ({
+            ...prev,
+            gold: prev.gold + rewardGold,
+            activeBountyId: prev.activeBountyId === bountyId ? null : prev.activeBountyId,
+          }));
+        },
+        onQuestReward: (gold, nextQuestId, completedTotal) => {
+          setProgress((prev) => ({
+            ...prev,
+            gold: prev.gold + gold,
+            completedQuests: completedTotal,
+            activeQuestId: nextQuestId,
+            activeQuestProgress: 0,
+          }));
+        },
+        onQuestProgress: (questId, questProgress) => {
+          setProgress((prev) => ({
+            ...prev,
+            activeQuestId: questId,
+            activeQuestProgress: questProgress,
+          }));
+        },
+        onWaveAdvance: (_wave, bestWave) => {
+          setProgress((prev) => ({
+            ...prev,
+            bestWave: Math.max(prev.bestWave, bestWave),
           }));
         },
         onPlayerSunk: () => {
@@ -148,11 +224,23 @@ export function App() {
     };
   }, []);
 
+  // Toggle Shipyard Showcase Camera & Pause Mode
+  useEffect(() => {
+    engineRef.current?.setShipyardMode(shipyardOpen);
+  }, [shipyardOpen]);
+
+  // Pause combat while docked inside a Port City Menu
+  useEffect(() => {
+    engineRef.current?.setPortModalOpen(Boolean(activePortId));
+  }, [activePortId]);
+
   const handleSelectShip = useCallback((shipId: string) => {
     setProgress((prev) => {
       const next = { ...prev, selectedShipId: shipId };
       const upg = getShipUpgrades(next, shipId);
-      engineRef.current?.spawnPlayerShip(shipId, upg, false);
+      const custom = getShipCustomization(next, shipId);
+      engineRef.current?.spawnPlayerShip(shipId, upg, false, custom);
+      engineRef.current?.audio.playGoldChime();
       return next;
     });
   }, []);
@@ -177,7 +265,9 @@ export function App() {
           },
         },
       };
-      engineRef.current?.spawnPlayerShip(ship.id, next.upgrades[ship.id], false);
+      const custom = getShipCustomization(next, ship.id);
+      engineRef.current?.spawnPlayerShip(ship.id, next.upgrades[ship.id], false, custom);
+      engineRef.current?.audio.playGoldChime();
       return next;
     });
   }, []);
@@ -201,18 +291,68 @@ export function App() {
       };
 
       if (prev.selectedShipId === shipId) {
-        engineRef.current?.spawnPlayerShip(shipId, updatedUpgrades, false);
+        const custom = getShipCustomization(next, shipId);
+        engineRef.current?.spawnPlayerShip(shipId, updatedUpgrades, false, custom);
       }
       engineRef.current?.audio.playGoldChime();
       return next;
     });
   }, []);
 
+  const handleSelectOrBuyCosmetic = useCallback(
+    (
+      category: CosmeticCategory,
+      id: HullStyleId | SailColorId | SailEmblemId | FigureheadId,
+      cost: number
+    ) => {
+      setProgress((prev) => {
+        const shipId = prev.selectedShipId;
+        const curCustom = getShipCustomization(prev, shipId);
+        if (curCustom[category] === id) return prev;
+
+        const ownedKeyMap = {
+          hullStyle: 'hullStyles',
+          sailColor: 'sailColors',
+          sailEmblem: 'sailEmblems',
+          figurehead: 'figureheads',
+        } as const;
+        const listKey = ownedKeyMap[category];
+        const currentOwned = prev.ownedCosmetics[listKey] as string[];
+        const alreadyOwned = cost === 0 || currentOwned.includes(id);
+
+        if (!alreadyOwned && prev.gold < cost) return prev;
+
+        const nextOwned = alreadyOwned
+          ? prev.ownedCosmetics
+          : {
+              ...prev.ownedCosmetics,
+              [listKey]: [...currentOwned, id],
+            };
+
+        const nextCustom = { ...curCustom, [category]: id };
+        engineRef.current?.applyPlayerCustomization(nextCustom);
+        engineRef.current?.audio.playGoldChime();
+
+        return {
+          ...prev,
+          gold: alreadyOwned ? prev.gold : prev.gold - cost,
+          ownedCosmetics: nextOwned,
+          customizations: {
+            ...prev.customizations,
+            [shipId]: nextCustom,
+          },
+        };
+      });
+    },
+    []
+  );
+
   const handleRepairShip = useCallback(() => {
     const ship = getShipById(progress.selectedShipId);
     const upg = getShipUpgrades(progress, ship.id);
     if (hud.isSunk) {
-      engineRef.current?.spawnPlayerShip(ship.id, upg, false);
+      const custom = getShipCustomization(progress, ship.id);
+      engineRef.current?.spawnPlayerShip(ship.id, upg, false, custom);
     } else {
       engineRef.current?.repairPlayerShip();
     }
@@ -320,29 +460,119 @@ export function App() {
     });
   }, []);
 
+  const handleBuyAlliedShip = useCallback((allySpec: AlliedShipSpec) => {
+    setProgress((prev) => {
+      const effectiveCost = isDevBuild() ? 0 : allySpec.cost;
+      if (
+        prev.ownedFleetIds.includes(allySpec.id) ||
+        prev.ownedFleetIds.length >= MAX_ALLIED_FLEET ||
+        prev.gold < effectiveCost
+      ) {
+        return prev;
+      }
+      const nextIds = [...prev.ownedFleetIds, allySpec.id];
+      engineRef.current?.syncAlliedFleet(nextIds, prev.fleetOrder);
+      engineRef.current?.audio.playGoldChime();
+      return {
+        ...prev,
+        gold: prev.gold - effectiveCost,
+        ownedFleetIds: nextIds,
+      };
+    });
+  }, []);
+
+  const handleSetFleetOrder = useCallback((order: FleetOrderMode) => {
+    engineRef.current?.setFleetOrder(order);
+    setProgress((prev) => ({ ...prev, fleetOrder: order }));
+  }, []);
+
+  const handleSellLootCrates = useCallback(() => {
+    setProgress((prev) => {
+      if (prev.lootCrates <= 0) return prev;
+      const gain = prev.lootCrates * LOOT_CRATE_SELL_PRICE;
+      engineRef.current?.audio.playGoldChime();
+      return {
+        ...prev,
+        gold: prev.gold + gain,
+        lootCrates: 0,
+      };
+    });
+  }, []);
+
+  const handleBuyTradeGood = useCallback((goodId: TradeGoodId, price: number) => {
+    setProgress((prev) => {
+      if (prev.gold < price) return prev;
+      engineRef.current?.audio.playGoldChime();
+      return {
+        ...prev,
+        gold: prev.gold - price,
+        tradeCargo: {
+          ...prev.tradeCargo,
+          [goodId]: (prev.tradeCargo[goodId] || 0) + 1,
+        },
+      };
+    });
+  }, []);
+
+  const handleSellTradeGood = useCallback((goodId: TradeGoodId, price: number) => {
+    setProgress((prev) => {
+      const held = prev.tradeCargo[goodId] || 0;
+      if (held <= 0) return prev;
+      engineRef.current?.audio.playGoldChime();
+      return {
+        ...prev,
+        gold: prev.gold + price,
+        tradeCargo: {
+          ...prev.tradeCargo,
+          [goodId]: held - 1,
+        },
+      };
+    });
+  }, []);
+
+  const handleBoostMorale = useCallback(() => {
+    setProgress((prev) => {
+      if (prev.crewMorale >= 100 || prev.gold < TAVERN_MORALE_COST) return prev;
+      engineRef.current?.audio.playQuestComplete();
+      return {
+        ...prev,
+        gold: prev.gold - TAVERN_MORALE_COST,
+        crewMorale: 100,
+      };
+    });
+  }, []);
+
+  const handleAcceptBounty = useCallback((bounty: BountyContractDef) => {
+    setProgress((prev) => ({
+      ...prev,
+      activeBountyId: bounty.id,
+    }));
+    engineRef.current?.spawnBountyTarget(bounty);
+    setActivePortId(null);
+  }, []);
+
   // Keyboard shortcut: M toggles World Map
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyM' && !shipyardOpen && !crewOpen) {
+      if (e.code === 'KeyM' && !shipyardOpen && !crewOpen && !activePortId) {
         setMapOpen((v) => !v);
       } else if (e.code === 'Escape') {
         setMapOpen(false);
         setShipyardOpen(false);
         setCrewOpen(false);
+        setActivePortId(null);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shipyardOpen, crewOpen]);
+  }, [shipyardOpen, crewOpen, activePortId]);
 
   const handleToggleSound = useCallback(() => {
-    setProgress((prev) => {
-      const nextSound = !prev.soundEnabled;
-      engineRef.current?.setSoundEnabled(nextSound);
-      if (nextSound) engineRef.current?.unlockAudio();
-      return { ...prev, soundEnabled: nextSound };
-    });
-  }, []);
+    const nextSound = !progress.soundEnabled;
+    if (nextSound) engineRef.current?.unlockAudio();
+    engineRef.current?.setSoundEnabled(nextSound);
+    setProgress((prev) => ({ ...prev, soundEnabled: nextSound }));
+  }, [progress.soundEnabled]);
 
   return (
     <main className="relative h-dvh w-screen overflow-hidden bg-[#06101a]">
@@ -364,14 +594,15 @@ export function App() {
         </div>
       )}
 
-      {/* Interactive Naval Combat HUD */}
-      <GameHUD
-        hud={hud}
-        progress={progress}
-        onOpenShipyard={() => {
-          engineRef.current?.unlockAudio();
-          setShipyardOpen(true);
-        }}
+      {/* Interactive Naval Combat HUD (hidden during Shipyard Showcase) */}
+      {!shipyardOpen && (
+        <GameHUD
+          hud={hud}
+          progress={progress}
+          onOpenShipyard={() => {
+            engineRef.current?.unlockAudio();
+            setShipyardOpen(true);
+          }}
         onOpenCrew={() => {
           engineRef.current?.unlockAudio();
           setCrewOpen(true);
@@ -380,6 +611,11 @@ export function App() {
           engineRef.current?.unlockAudio();
           setMapOpen(true);
         }}
+        onEnterPort={(portId) => {
+          engineRef.current?.unlockAudio();
+          setActivePortId(portId);
+        }}
+        onSetFleetOrder={handleSetFleetOrder}
         onFireBroadside={(side) => engineRef.current?.fireBroadside(side)}
         onFireHeavy={() => engineRef.current?.fireHeavyCannons()}
         onFireMortar={() => engineRef.current?.fireMortar()}
@@ -401,7 +637,8 @@ export function App() {
         onToggleSound={handleToggleSound}
         onRepairRespawn={handleRepairShip}
         onUnlockAudio={() => engineRef.current?.unlockAudio()}
-      />
+        />
+      )}
 
       {/* World Atlas & Region Travel Map */}
       {mapOpen && (
@@ -422,26 +659,54 @@ export function App() {
           onBuyCaptain={handleBuyCaptain}
           onAssignCrew={handleAssignCrew}
           onBuyCrew={handleBuyCrew}
+          onBuyAlliedShip={handleBuyAlliedShip}
+          onSetFleetOrder={handleSetFleetOrder}
         />
       )}
 
-      {/* Shipyard & Legendary Ships Modal */}
+      {/* Shipyard Customization Showcase Drawer */}
       {shipyardOpen && (
         <ShipyardModal
           progress={progress}
+          hudHp={hud.hp}
+          hudMaxHp={hud.maxHp}
           onClose={() => setShipyardOpen(false)}
-          onSelectShip={(id) => {
-            handleSelectShip(id);
-            setShipyardOpen(false);
-          }}
+          onSelectShip={handleSelectShip}
           onBuyShip={handleBuyShip}
           onUpgradeShip={handleUpgradeShip}
-          onRepairShip={() => {
-            handleRepairShip();
-            setShipyardOpen(false);
-          }}
+          onRepairShip={handleRepairShip}
+          onSelectOrBuyCosmetic={handleSelectOrBuyCosmetic}
+          onOrbitCamera={(dy, dp) => engineRef.current?.orbitShipyardCamera(dy, dp)}
+          onZoomCamera={(d) => engineRef.current?.zoomShipyardCamera(d)}
+          onFocusCamera={(focus) => engineRef.current?.setShipyardFocus(focus)}
+          onBuyAlliedShip={handleBuyAlliedShip}
+          onSetFleetOrder={handleSetFleetOrder}
         />
       )}
+      {/* Interactive Caribbean Port City Menu */}
+      {activePortId && (() => {
+        const portDef = getPortCityById(activePortId);
+        if (!portDef) return null;
+        return (
+          <PortCityModal
+            port={portDef}
+            progress={progress}
+            hudHp={hud.hp}
+            hudMaxHp={hud.maxHp}
+            onClose={() => setActivePortId(null)}
+            onSellLootCrates={handleSellLootCrates}
+            onBuyGood={handleBuyTradeGood}
+            onSellGood={handleSellTradeGood}
+            onBoostMorale={handleBoostMorale}
+            onAcceptBounty={handleAcceptBounty}
+            onRepairShip={handleRepairShip}
+            onOpenShipyard={() => {
+              setActivePortId(null);
+              setShipyardOpen(true);
+            }}
+          />
+        );
+      })()}
     </main>
   );
 }
