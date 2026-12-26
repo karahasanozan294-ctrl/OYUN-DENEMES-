@@ -397,7 +397,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                       Gövde Kaplaması
                     </h3>
                   </div>
-                  <div className="flex gap-2 overflow-x-auto pb-1 touch-pan-x">
+                  <div className="flex gap-2 overflow-x-auto pb-2 px-[20px] touch-pan-x custom-scroll">
                     {HULL_STYLES.map((style) => {
                       const owned = style.cost === 0 || progress.ownedCosmetics.hullStyles.includes(style.id);
                       const selected = activeCustom.hullStyle === style.id;
@@ -408,7 +408,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                           type="button"
                           onClick={() => onSelectOrBuyCosmetic('hullStyle', style.id, style.cost)}
                           disabled={!selected && !affordable}
-                          className={`flex min-h-[54px] min-w-[148px] shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
+                          className={`flex min-h-[52px] min-w-[148px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                             selected
                               ? 'border-amber-400 bg-amber-950/35'
                               : affordable
@@ -416,7 +416,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                               : 'border-slate-800 bg-[#0a1522]/60 opacity-55 cursor-not-allowed'
                           }`}
                         >
-                          <div className="flex h-8 w-8 shrink-0 overflow-hidden rounded-md border border-slate-600/80">
+                          <div className="flex h-7 w-7 shrink-0 overflow-hidden rounded-md border border-slate-600/80">
                             <span className="h-full w-2/3" style={{ backgroundColor: style.swatchPrimary }} />
                             <span className="h-full w-1/3" style={{ backgroundColor: style.swatchStripe }} />
                           </div>
@@ -442,10 +442,10 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
 
                 {/* Sail Color */}
                 <div>
-                  <h3 className="mb-1.5 text-xs font-bold tracking-wider text-amber-300/95 uppercase">
+                  <h3 className="mb-1.5 text-xs font-bold tracking-wider text-amber-300/95 uppercase px-[20px]">
                     Yelken Rengi
                   </h3>
-                  <div className="flex gap-2 overflow-x-auto pb-1 touch-pan-x">
+                  <div className="flex gap-2 overflow-x-auto pb-2 px-[20px] touch-pan-x custom-scroll">
                     {SAIL_COLORS.map((sail) => {
                       const owned = sail.cost === 0 || progress.ownedCosmetics.sailColors.includes(sail.id);
                       const selected = activeCustom.sailColor === sail.id;
@@ -459,7 +459,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                             if (focusAngle === 'prow') handleFocus('sails');
                           }}
                           disabled={!selected && !affordable}
-                          className={`flex min-h-[50px] min-w-[132px] shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
+                          className={`flex min-h-[48px] min-w-[132px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                             selected
                               ? 'border-amber-400 bg-amber-950/35'
                               : affordable
@@ -468,7 +468,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                           }`}
                         >
                           <span
-                            className="h-7 w-7 shrink-0 rounded-md border border-slate-500/80"
+                            className="h-6 w-6 shrink-0 rounded-md border border-slate-500/80"
                             style={{ backgroundColor: sail.swatchHex }}
                           />
                           <div className="min-w-0 flex-1">
@@ -493,10 +493,10 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
 
                 {/* Sail Emblem */}
                 <div>
-                  <h3 className="mb-1.5 text-xs font-bold tracking-wider text-amber-300/95 uppercase">
+                  <h3 className="mb-1.5 text-xs font-bold tracking-wider text-amber-300/95 uppercase px-[20px]">
                     Korsan Arması
                   </h3>
-                  <div className="flex gap-2 overflow-x-auto pb-1 touch-pan-x">
+                  <div className="flex gap-2 overflow-x-auto pb-2 px-[20px] touch-pan-x custom-scroll">
                     {SAIL_EMBLEMS.map((emb) => {
                       const owned = emb.cost === 0 || progress.ownedCosmetics.sailEmblems.includes(emb.id);
                       const selected = activeCustom.sailEmblem === emb.id;
@@ -510,7 +510,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                             if (focusAngle === 'prow') handleFocus('sails');
                           }}
                           disabled={!selected && !affordable}
-                          className={`flex min-h-[54px] min-w-[130px] shrink-0 items-center gap-2.5 rounded-xl border px-3 py-2 text-left transition-colors ${
+                          className={`flex min-h-[52px] min-w-[130px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                             selected
                               ? 'border-amber-400 bg-amber-950/35'
                               : affordable
@@ -518,8 +518,8 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                               : 'border-slate-800 bg-[#0a1522]/60 opacity-55 cursor-not-allowed'
                           }`}
                         >
-                          <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${selected ? 'border-amber-400/60 bg-amber-500/20 text-amber-300' : 'border-slate-700 bg-slate-900/70 text-slate-200'}`}>
-                            <EmblemIcon id={emb.id} className="h-5 w-5" />
+                          <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border ${selected ? 'border-amber-400/60 bg-amber-500/20 text-amber-300' : 'border-slate-700 bg-slate-900/70 text-slate-200'}`}>
+                            <EmblemIcon id={emb.id} className="h-4 w-4" />
                           </div>
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-bold text-slate-100">{emb.label}</div>
@@ -543,10 +543,10 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
 
                 {/* Prow Figurehead */}
                 <div>
-                  <h3 className="mb-1.5 text-xs font-bold tracking-wider text-amber-300/95 uppercase">
+                  <h3 className="mb-1.5 text-xs font-bold tracking-wider text-amber-300/95 uppercase px-[20px]">
                     Gemi Baş Heykeli
                   </h3>
-                  <div className="flex gap-2 overflow-x-auto pb-1 touch-pan-x">
+                  <div className="flex gap-2 overflow-x-auto pb-2 px-[20px] touch-pan-x custom-scroll">
                     {FIGUREHEAD_STYLES.map((fig) => {
                       const owned = fig.cost === 0 || progress.ownedCosmetics.figureheads.includes(fig.id);
                       const selected = activeCustom.figurehead === fig.id;
@@ -560,7 +560,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                             if (focusAngle !== 'prow') handleFocus('prow');
                           }}
                           disabled={!selected && !affordable}
-                          className={`flex min-h-[54px] min-w-[144px] shrink-0 flex-col justify-center rounded-xl border px-3 py-2 text-left transition-colors ${
+                          className={`flex min-h-[52px] min-w-[144px] shrink-0 flex-col justify-center rounded-xl border px-3 py-2 text-left transition-colors ${
                             selected
                               ? 'border-amber-400 bg-amber-950/35'
                               : affordable
@@ -702,7 +702,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
 
             {tab === 'fleet' && (
               <div className="space-y-2.5">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1.5 px-[20px]">
                   {([
                     ['all', 'Tümü'],
                     ['standard', 'Savaş'],
@@ -723,7 +723,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                   ))}
                 </div>
 
-                <div className="flex gap-2.5 overflow-x-auto pb-1.5 touch-pan-x">
+                <div className="flex gap-2.5 overflow-x-auto pb-2.5 px-[20px] touch-pan-x custom-scroll">
                   {filteredShips.map((ship) => {
                     const permanentlyOwned = ship.cost === 0 || progress.unlockedShips.includes(ship.id);
                     const unlocked = devFreeShips || permanentlyOwned;
@@ -734,7 +734,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                     return (
                       <div
                         key={ship.id}
-                        className={`flex w-[220px] shrink-0 flex-col justify-between gap-2 rounded-xl border p-3 ${
+                        className={`flex w-[210px] shrink-0 flex-col justify-between gap-2 rounded-xl border p-2.5 ${
                           active
                             ? 'border-amber-400 bg-amber-950/30'
                             : 'border-slate-700/80 bg-[#0d1c2d]/90'
@@ -743,14 +743,14 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                         <div>
                           <div className="flex items-center gap-1.5">
                             {ship.isLegendary && <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />}
-                            <span className="truncate font-display text-sm font-bold text-white">
+                            <span className="truncate font-display text-xs font-bold text-white">
                               {ship.name}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[11px] text-slate-400">
+                          <div className="mt-0.5 text-[10.5px] text-slate-400">
                             {ship.className} · {ship.cannonPairsPerSide * 2} Top
                           </div>
-                          <div className="mt-2 grid grid-cols-2 gap-1 text-[11px] font-mono-num text-slate-200">
+                          <div className="mt-1.5 grid grid-cols-2 gap-1 text-[10.5px] font-mono-num text-slate-200">
                             <span>Can: {sStats.maxHp}</span>
                             <span>Hız: {Math.round(sStats.maxSpeed * 0.65)}kt</span>
                             <span>Borda: {sStats.broadsideDmg}</span>
@@ -759,14 +759,14 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                         </div>
 
                         {active ? (
-                          <div className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/60 text-xs font-bold text-emerald-300">
-                            <Check className="h-4 w-4" /> Aktif Gemi
+                          <div className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 text-xs font-bold text-emerald-300">
+                            <Check className="h-3.5 w-3.5" /> Aktif Gemi
                           </div>
                         ) : unlocked ? (
                           <button
                             type="button"
                             onClick={() => onSelectShip(ship.id)}
-                            className="min-h-[40px] w-full rounded-lg bg-amber-500 text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors"
+                            className="min-h-[36px] w-full rounded-lg bg-amber-500 text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors"
                           >
                             Bu Gemiyi Seç
                           </button>
@@ -775,7 +775,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                             type="button"
                             onClick={() => onBuyShip(ship)}
                             disabled={!canBuy}
-                            className={`min-h-[40px] w-full rounded-lg text-xs font-bold transition-colors font-mono-num ${
+                            className={`min-h-[36px] w-full rounded-lg text-xs font-bold transition-colors font-mono-num ${
                               canBuy
                                 ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                                 : 'bg-slate-800 text-slate-500 cursor-not-allowed'
@@ -792,7 +792,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                 {/* Allied Pirate Fleet Section */}
                 {onBuyAlliedShip && (
                   <div className="border-t border-slate-800/80 pt-2.5 space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-[20px]">
                       <div className="text-xs font-bold text-cyan-200 font-display">
                         Müttefik Korsan Filosu ({progress.ownedFleetIds.length}/{MAX_ALLIED_FLEET})
                       </div>
@@ -821,7 +821,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                       )}
                     </div>
 
-                    <div className="flex gap-2.5 overflow-x-auto pb-1 touch-pan-x">
+                    <div className="flex gap-2.5 overflow-x-auto pb-2 px-[20px] touch-pan-x custom-scroll">
                       {ALLIED_FLEET_CATALOG.map((ally) => {
                         const owned = progress.ownedFleetIds.includes(ally.id);
                         const fleetFull = progress.ownedFleetIds.length >= MAX_ALLIED_FLEET;
@@ -830,33 +830,33 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                         return (
                           <div
                             key={ally.id}
-                            className={`flex w-[220px] shrink-0 flex-col justify-between gap-2 rounded-xl border p-3 ${
+                            className={`flex w-[210px] shrink-0 flex-col justify-between gap-2 rounded-xl border p-2.5 ${
                               owned
                                 ? 'border-cyan-400/70 bg-cyan-950/30'
                                 : 'border-slate-700/80 bg-[#0d1c2d]/90'
                             }`}
                           >
                             <div>
-                              <div className="truncate font-display text-sm font-bold text-white">
+                              <div className="truncate font-display text-xs font-bold text-white">
                                 {ally.name}
                               </div>
-                              <div className="mt-0.5 text-[11px] text-cyan-300/90">
+                              <div className="mt-0.5 text-[10.5px] text-cyan-300/90">
                                 {ally.roleLabel}
                               </div>
-                              <p className="mt-1 text-[10.5px] leading-snug text-slate-300 line-clamp-2">
+                              <p className="mt-1 text-[10px] leading-snug text-slate-300 line-clamp-2">
                                 {ally.desc}
                               </p>
                             </div>
                             {owned ? (
-                              <div className="flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-950/60 text-xs font-bold text-cyan-200">
-                                <Check className="h-4 w-4" /> Filoda Görevli
+                              <div className="flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-950/60 text-xs font-bold text-cyan-200">
+                                <Check className="h-3.5 w-3.5" /> Filoda Görevli
                               </div>
                             ) : (
                               <button
                                 type="button"
                                 onClick={() => onBuyAlliedShip(ally)}
                                 disabled={!canBuy}
-                                className={`min-h-[38px] w-full rounded-lg text-xs font-bold transition-colors font-mono-num ${
+                                className={`min-h-[36px] w-full rounded-lg text-xs font-bold transition-colors font-mono-num ${
                                   canBuy
                                     ? 'bg-cyan-500 text-slate-950 hover:bg-cyan-400'
                                     : 'bg-slate-800 text-slate-500 cursor-not-allowed'
