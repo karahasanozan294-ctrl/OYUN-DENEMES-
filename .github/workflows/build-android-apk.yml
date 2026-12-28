@@ -15,15 +15,15 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
 
       - name: Setup Java 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
@@ -299,6 +299,7 @@ jobs:
           PY
 
           npx cap sync android
+          rm -rf android/app/src/main/assets/public/assets/aistudio
 
       - name: Build Debug APK
         working-directory: android
@@ -327,9 +328,10 @@ jobs:
             TAG="v1.0.${{ github.run_number }}-r${{ github.run_attempt }}"
           fi
           NOTES="Otomatik Android APK derlemesi (#${{ github.run_number }}). Android telefonunda doğrudan indirip kurabilirsin."
+          ERR_FILE=$(mktemp)
 
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            if gh release upload "$TAG" Karayip-Sancaklari.apk --repo "${{ github.repository }}" --clobber; then
+            if gh release upload "$TAG" Karayip-Sancaklari.apk --repo "${{ github.repository }}" --clobber 2>"$ERR_FILE"; then
               echo "ok=true" >> "$GITHUB_OUTPUT"
               echo "url=https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_OUTPUT"
               exit 0
@@ -340,15 +342,17 @@ jobs:
               --target "${{ github.sha }}" \
               --title "Karayip Sancaklari $TAG" \
               --notes "$NOTES" \
-              --latest; then
+              --latest 2>"$ERR_FILE"; then
               echo "ok=true" >> "$GITHUB_OUTPUT"
               echo "url=https://github.com/${{ github.repository }}/releases/tag/$TAG" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
 
+          ERR_MSG=$(tr '\n' ' ' < "$ERR_FILE" | head -c 260)
           echo "ok=false" >> "$GITHUB_OUTPUT"
-          echo "::warning::GitHub Release oluşturulamadı. Repo Settings -> Actions -> General -> Workflow permissions bölümünden 'Read and write permissions' seçeneğini açın."
+          echo "err=$ERR_MSG" >> "$GITHUB_OUTPUT"
+          echo "::warning::GitHub Release oluşturulamadı ($ERR_MSG). Repo Settings -> Actions -> General -> Workflow permissions bölümünden 'Read and write permissions' seçeneğini açın."
           exit 1
 
       - name: Clean old workflow artifacts to free storage
@@ -506,6 +510,7 @@ jobs:
           ARTIFACT_OUTCOME: ${{ steps.gh_artifact.outcome }}
           RELEASE_OK: ${{ steps.gh_release.outputs.ok }}
           RELEASE_URL: ${{ steps.gh_release.outputs.url }}
+          RELEASE_ERR: ${{ steps.gh_release.outputs.err }}
           DRIVE_STATUS: ${{ steps.gdrive.outputs.status }}
           DRIVE_LINK: ${{ steps.gdrive.outputs.link }}
         run: |
@@ -522,9 +527,20 @@ jobs:
             echo "- **GitHub Releases:** ${RELEASE_OK:-false} (${RELEASE_URL:-yok})"
             echo "- **GitHub Artifact:** ${ARTIFACT_OUTCOME:-skipped}"
             echo "- **Google Drive:** ${DRIVE_STATUS:-skipped} (${DRIVE_LINK:-yok})"
+            if [ "$RELEASE_OK" != "true" ]; then
+              echo ""
+              echo "### Çözüm: GitHub Releases (500 MB Artifact Kotasına Takılmaz)"
+              echo "1. GitHub deponuzda **Settings -> Actions -> General -> Workflow permissions** bölümüne gidin."
+              echo "2. **Read and write permissions** seçeneğini işaretleyip **Save** butonuna basın."
+              echo "3. Bu workflow'u yeniden çalıştırın (**Re-run all jobs**). APK doğrudan **Releases** sekmesinde yayınlanacaktır."
+              if [ -n "$RELEASE_ERR" ]; then
+                echo ""
+                echo "> Release hata detayı: \`$RELEASE_ERR\`"
+              fi
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
           if [ "$RELEASE_OK" != "true" ] && [ "$DRIVE_STATUS" != "uploaded" ] && [ "$ARTIFACT_OUTCOME" != "success" ]; then
-            echo "::error::APK derlendi ($APK_SIZE) ancak hiçbir kanala yüklenemedi. Repo Settings -> Actions -> General -> Workflow permissions bölümünden 'Read and write permissions' açın veya Google Drive secret bilgilerini girin."
+            echo "::error::APK derlendi ($APK_SIZE) ancak yüklenemedi. GitHub Artifact kotası doluysa beklemeden çözüm için Repo Settings -> Actions -> General -> Workflow permissions -> 'Read and write permissions' seçeneğini açın; böylece APK kotasız GitHub Releases sekmesine yüklenir."
             exit 1
           fi

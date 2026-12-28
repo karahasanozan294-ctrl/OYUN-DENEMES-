@@ -523,12 +523,12 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud, onOpenMap }) =>
     <button
       type="button"
       onClick={onOpenMap}
-      className="hud-minimap pointer-events-auto relative h-[96px] w-[96px] sm:h-[112px] sm:w-[112px] shrink-0 rounded-full shadow-xl transition-transform active:scale-95 focus:outline-none"
+      className="hud-minimap pointer-events-auto relative h-[78px] w-[78px] sm:h-[92px] sm:w-[92px] shrink-0 rounded-full shadow-xl transition-transform active:scale-95 focus:outline-none"
       title="Pusulalı Mini Harita — Büyük Haritayı Aç (Tab / M)"
       aria-label="Korsan pusulası ve tam ekran dünya haritasını aç"
     >
       <canvas ref={canvasRef} className="h-full w-full block rounded-full" />
-      <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full border border-amber-500/45 bg-[#07131e]/92 px-1.5 py-px font-mono-num text-[9px] font-bold text-amber-200 leading-none">
+      <span className="hud-minimap-badge pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full border border-amber-500/45 bg-[#07131e]/92 px-1.5 py-px font-mono-num text-[8.5px] font-bold text-amber-200 leading-none">
         Harita
       </span>
     </button>
