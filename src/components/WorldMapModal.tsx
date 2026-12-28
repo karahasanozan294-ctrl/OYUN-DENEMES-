@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Compass, MapPin, Navigation, Snowflake, Flame, Landmark, Mountain, Sun, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { Compass, MapPin, Navigation, Snowflake, Flame, Landmark, Mountain, Plus, Minus, RotateCcw, Sun, X } from 'lucide-react';
 import { GameHudSnapshot } from '../game/NavalEngine';
 import { RegionConfig, RegionIslandSpec, WORLD_REGIONS, WorldRegionId } from '../game/regions';
 import { ContinentSpec, IslandBiome } from '../game/worldBuilder';
@@ -72,6 +72,28 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const [focusedIsland, setFocusedIsland] = useState<RegionIslandSpec | null>(null);
   const [focusedContinent, setFocusedContinent] = useState<ContinentSpec | null>(null);
   const [selectedTarget, setSelectedTarget] = useState<SelectedMapTarget | null>(null);
+  const [zoom, setZoom] = useState<number>(1);
+  const [pan, setPan] = useState<{ x: number; z: number }>({ x: 0, z: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+
+  const svgRef = useRef<SVGSVGElement>(null);
+  const dragRef = useRef<{
+    active: boolean;
+    pointerId: number;
+    startClientX: number;
+    startClientY: number;
+    startPanX: number;
+    startPanZ: number;
+    moved: boolean;
+  }>({
+    active: false,
+    pointerId: -1,
+    startClientX: 0,
+    startClientY: 0,
+    startPanX: 0,
+    startPanZ: 0,
+    moved: false,
+  });
 
   const exploredSet = useMemo(() => new Set(hud.exploredCells || ['0_0']), [hud.exploredCells]);
 
@@ -128,6 +150,92 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const mapCenterX = isHere && Math.hypot(hud.playerX, hud.playerZ) > 520 ? hud.playerX : 0;
   const mapCenterZ = isHere && Math.hypot(hud.playerX, hud.playerZ) > 520 ? hud.playerZ : 0;
   const viewHalf = 800;
+  const effHalf = viewHalf / zoom;
+  const viewCenterX = mapCenterX + pan.x;
+  const viewCenterZ = mapCenterZ + pan.z;
+
+  const clampPan = (px: number, pz: number): { x: number; z: number } => ({
+    x: Math.max(-680, Math.min(680, px)),
+    z: Math.max(-680, Math.min(680, pz)),
+  });
+
+  const handleZoomBy = (factor: number) => {
+    setZoom((z) => Math.max(0.75, Math.min(2.8, Number((z * factor).toFixed(2)))));
+  };
+
+  const handleResetView = () => {
+    setZoom(1);
+    setPan({ x: 0, z: 0 });
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    dragRef.current = {
+      active: true,
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startPanX: pan.x,
+      startPanZ: pan.z,
+      moved: false,
+    };
+    setIsDragging(true);
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== e.pointerId) return;
+    const dx = e.clientX - d.startClientX;
+    const dy = e.clientY - d.startClientY;
+    if (!d.moved && Math.hypot(dx, dy) > 6) {
+      d.moved = true;
+    }
+    if (!d.moved) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const scale = (effHalf * 2) / Math.max(1, Math.min(rect.width, rect.height));
+    setPan(clampPan(d.startPanX - dx * scale, d.startPanZ - dy * scale));
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragRef.current;
+    if (!d.active || d.pointerId !== e.pointerId) return;
+    const wasMoved = d.moved;
+    d.active = false;
+    setIsDragging(false);
+    e.currentTarget.releasePointerCapture?.(e.pointerId);
+
+    // Quick tap/click on empty sea drops a custom waypoint marker
+    if (!wasMoved && isHere && svgRef.current && e.target === svgRef.current) {
+      const svg = svgRef.current;
+      const ctm = svg.getScreenCTM();
+      if (ctm) {
+        const pt = svg.createSVGPoint();
+        pt.x = e.clientX;
+        pt.y = e.clientY;
+        const w = pt.matrixTransform(ctm.inverse());
+        const wx = Math.round(w.x);
+        const wz = Math.round(w.y);
+        setFocusedIsland(null);
+        setFocusedContinent(null);
+        setSelectedTarget({
+          id: `custom_${wx}_${wz}`,
+          name: 'Özel Rota Noktası',
+          subtitle: `Açık Deniz (${wx}, ${wz})`,
+          x: wx,
+          z: wz,
+        });
+      }
+    }
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    handleZoomBy(factor);
+  };
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#090604]/88 p-2.5 sm:p-5">
@@ -169,6 +277,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     setSelectedId(region.id);
                     setFocusedIsland(null);
                     setFocusedContinent(null);
+                    setSelectedTarget(null);
+                    setZoom(1);
+                    setPan({ x: 0, z: 0 });
                   }}
                   className={`flex w-full items-center gap-3 rounded-xl border p-2.5 text-left transition-colors ${
                     active
@@ -281,69 +392,112 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
             </div>
 
-            {/* Interactive SVG Nautical Parchment Chart */}
+            {/* Interactive SVG Nautical Parchment Chart (Pan + Zoom + Waypoint) */}
             <div
+              onWheel={handleWheel}
               className="relative aspect-[16/10] sm:aspect-[16/9] w-full overflow-hidden rounded-xl border-2 border-amber-500/45 shadow-inner"
               style={{
                 background:
                   'radial-gradient(circle at 50% 48%, #4d371e 0%, #332312 60%, #1e140a 100%)',
               }}
             >
+              {/* Zoom & Recenter Toolbar */}
+              <div className="pointer-events-auto absolute top-2 right-2 z-10 flex items-center gap-1 rounded-lg border border-amber-500/45 bg-[#140d07]/90 p-1 shadow-lg">
+                <button
+                  type="button"
+                  onClick={() => handleZoomBy(1.25)}
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-amber-200 hover:bg-amber-900/60"
+                  title="Yakınlaştır"
+                  aria-label="Yakınlaştır"
+                >
+                  <Plus className="h-4 w-4" />
+                </button>
+                <span className="min-w-[34px] text-center font-mono-num text-[10px] font-bold text-amber-300">
+                  {Math.round(zoom * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleZoomBy(1 / 1.25)}
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-amber-200 hover:bg-amber-900/60"
+                  title="Uzaklaştır"
+                  aria-label="Uzaklaştır"
+                >
+                  <Minus className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetView}
+                  className="flex h-8 w-8 items-center justify-center rounded-md text-amber-200 hover:bg-amber-900/60"
+                  title="Görünümü Sıfırla"
+                  aria-label="Görünümü Sıfırla"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
               <svg
-                viewBox={`${mapCenterX - viewHalf} ${mapCenterZ - viewHalf} ${viewHalf * 2} ${viewHalf * 2}`}
-                className="h-full w-full select-none"
+                ref={svgRef}
+                viewBox={`${viewCenterX - effHalf} ${viewCenterZ - effHalf} ${effHalf * 2} ${effHalf * 2}`}
+                className={`h-full w-full select-none touch-none ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
                 preserveAspectRatio="xMidYMid meet"
+                onPointerDown={handlePointerDown}
+                onPointerMove={handlePointerMove}
+                onPointerUp={handlePointerUp}
+                onPointerCancel={handlePointerUp}
               >
-                {/* Latitude / Longitude aged ink grid lines */}
-                {[-640, -480, -320, -160, 0, 160, 320, 480, 640].map((v) => (
-                  <g key={`grid_${v}`}>
-                    <line
-                      x1={mapCenterX - viewHalf}
-                      y1={mapCenterZ + v}
-                      x2={mapCenterX + viewHalf}
-                      y2={mapCenterZ + v}
-                      stroke="rgba(217,164,65,0.16)"
-                      strokeWidth={v === 0 ? '3.5' : '1.6'}
-                      strokeDasharray={v === 0 ? '14 8' : undefined}
+                {/* Non-interactive parchment backdrop markings */}
+                <g pointerEvents="none">
+                  {/* Latitude / Longitude aged ink grid lines */}
+                  {[-640, -480, -320, -160, 0, 160, 320, 480, 640].map((v) => (
+                    <g key={`grid_${v}`}>
+                      <line
+                        x1={mapCenterX - viewHalf}
+                        y1={mapCenterZ + v}
+                        x2={mapCenterX + viewHalf}
+                        y2={mapCenterZ + v}
+                        stroke="rgba(217,164,65,0.16)"
+                        strokeWidth={v === 0 ? '3.5' : '1.6'}
+                        strokeDasharray={v === 0 ? '14 8' : undefined}
+                      />
+                      <line
+                        x1={mapCenterX + v}
+                        y1={mapCenterZ - viewHalf}
+                        x2={mapCenterX + v}
+                        y2={mapCenterZ + viewHalf}
+                        stroke="rgba(217,164,65,0.16)"
+                        strokeWidth={v === 0 ? '3.5' : '1.6'}
+                        strokeDasharray={v === 0 ? '14 8' : undefined}
+                      />
+                    </g>
+                  ))}
+                  {[260, 520].map((r) => (
+                    <circle
+                      key={r}
+                      cx={mapCenterX}
+                      cy={mapCenterZ}
+                      r={r}
+                      fill="none"
+                      stroke="rgba(217,164,65,0.14)"
+                      strokeWidth="2"
+                      strokeDasharray="12 10"
                     />
-                    <line
-                      x1={mapCenterX + v}
-                      y1={mapCenterZ - viewHalf}
-                      x2={mapCenterX + v}
-                      y2={mapCenterZ + viewHalf}
-                      stroke="rgba(217,164,65,0.16)"
-                      strokeWidth={v === 0 ? '3.5' : '1.6'}
-                      strokeDasharray={v === 0 ? '14 8' : undefined}
-                    />
+                  ))}
+
+                  {/* Cardinal Bearings */}
+                  <text x={mapCenterX} y={mapCenterZ - viewHalf + 42} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">N</text>
+                  <text x={mapCenterX} y={mapCenterZ + viewHalf - 22} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">S</text>
+                  <text x={mapCenterX + viewHalf - 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">E</text>
+                  <text x={mapCenterX - viewHalf + 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">W</text>
+
+                  {/* Ornate Corner Compass Rose */}
+                  <g transform={`translate(${mapCenterX + viewHalf - 155}, ${mapCenterZ - viewHalf + 155})`} opacity="0.72">
+                    <circle cx="0" cy="0" r="88" fill="rgba(25,16,8,0.55)" stroke="#d9a441" strokeWidth="3" />
+                    <circle cx="0" cy="0" r="64" fill="none" stroke="rgba(217,164,65,0.5)" strokeWidth="1.8" strokeDasharray="6 6" />
+                    <polygon points="0,-78 14,-14 78,0 14,14 0,78 -14,14 -78,0 -14,-14" fill="#d9a441" stroke="#2c1c0f" strokeWidth="2.5" />
+                    <polygon points="0,-52 9,-9 52,0 9,9 0,52 -9,9 -52,0 -9,-9" fill="#fef08a" />
+                    <circle cx="0" cy="0" r="10" fill="#2c1c0f" stroke="#fef08a" strokeWidth="2.5" />
+                    <text x="0" y="-94" textAnchor="middle" fill="#fde68a" fontSize="22" fontWeight="800">N</text>
                   </g>
-                ))}
-                {[260, 520].map((r) => (
-                  <circle
-                    key={r}
-                    cx={mapCenterX}
-                    cy={mapCenterZ}
-                    r={r}
-                    fill="none"
-                    stroke="rgba(217,164,65,0.14)"
-                    strokeWidth="2"
-                    strokeDasharray="12 10"
-                  />
-                ))}
-
-                {/* Cardinal Bearings */}
-                <text x={mapCenterX} y={mapCenterZ - viewHalf + 42} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">K</text>
-                <text x={mapCenterX} y={mapCenterZ + viewHalf - 22} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">G</text>
-                <text x={mapCenterX + viewHalf - 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">D</text>
-                <text x={mapCenterX - viewHalf + 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">B</text>
-
-                {/* Ornate Corner Compass Rose */}
-                <g transform={`translate(${mapCenterX + viewHalf - 155}, ${mapCenterZ - viewHalf + 155})`} opacity="0.72">
-                  <circle cx="0" cy="0" r="88" fill="rgba(25,16,8,0.55)" stroke="#d9a441" strokeWidth="3" />
-                  <circle cx="0" cy="0" r="64" fill="none" stroke="rgba(217,164,65,0.5)" strokeWidth="1.8" strokeDasharray="6 6" />
-                  <polygon points="0,-78 14,-14 78,0 14,14 0,78 -14,14 -78,0 -14,-14" fill="#d9a441" stroke="#2c1c0f" strokeWidth="2.5" />
-                  <polygon points="0,-52 9,-9 52,0 9,9 0,52 -9,9 -52,0 -9,-9" fill="#fef08a" />
-                  <circle cx="0" cy="0" r="10" fill="#2c1c0f" stroke="#fef08a" strokeWidth="2.5" />
-                  <text x="0" y="-94" textAnchor="middle" fill="#fde68a" fontSize="22" fontWeight="800">K</text>
                 </g>
 
                 {/* Flanking Continents */}
@@ -357,9 +511,18 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <g
                       key={cont.name}
                       className="cursor-pointer"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragRef.current.moved) return;
                         setFocusedContinent(cont);
                         setFocusedIsland(null);
+                        setSelectedTarget({
+                          id: `cont_${cont.name}`,
+                          name: cont.cityName || cont.name,
+                          subtitle: `${cont.name} · ${getBiomeFill(cont.biome).label}`,
+                          x: portWx,
+                          z: portWz,
+                        });
                       }}
                     >
                       <g transform={`translate(${cont.x}, ${cont.z}) rotate(${deg})`}>
@@ -437,9 +600,18 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     <g
                       key={`${isl.name}_${Math.round(isl.x)}_${Math.round(isl.z)}`}
                       className="cursor-pointer"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragRef.current.moved) return;
                         setFocusedIsland(isl);
                         setFocusedContinent(null);
+                        setSelectedTarget({
+                          id: `isl_${isl.name}`,
+                          name: isl.name,
+                          subtitle: getBiomeFill(isl.biome).label,
+                          x: isl.x,
+                          z: isl.z,
+                        });
                       }}
                     >
                       {/* Shallow coastal halo */}
@@ -513,7 +685,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       key={leg.id}
                       transform={`translate(${leg.x}, ${leg.z})`}
                       className="cursor-pointer"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragRef.current.moved) return;
                         setSelectedTarget({
                           id: `leg_${leg.id}`,
                           name: leg.name,
@@ -569,7 +743,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       key={f.id}
                       transform={`translate(${f.x}, ${f.z})`}
                       className="cursor-pointer"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragRef.current.moved) return;
                         setSelectedTarget({
                           id: f.id,
                           name: f.name,
@@ -619,7 +795,9 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       key={w.id}
                       transform={`translate(${w.x}, ${w.z})`}
                       className="cursor-pointer"
-                      onClick={() => {
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (dragRef.current.moved) return;
                         setSelectedTarget({
                           id: `wreck_${w.id}`,
                           name: w.name,
@@ -667,23 +845,41 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
                 {/* Dashed Gold Route Line to Active Waypoint */}
                 {isHere && hud.activeWaypoint && (
-                  <line
-                    x1={hud.playerX}
-                    y1={hud.playerZ}
-                    x2={hud.activeWaypoint.x}
-                    y2={hud.activeWaypoint.z}
-                    stroke="#fde047"
-                    strokeWidth="6"
-                    strokeDasharray="16 10"
-                    strokeLinecap="round"
-                    opacity="0.92"
-                    pointerEvents="none"
-                  />
+                  <g pointerEvents="none">
+                    <line
+                      x1={hud.playerX}
+                      y1={hud.playerZ}
+                      x2={hud.activeWaypoint.x}
+                      y2={hud.activeWaypoint.z}
+                      stroke="#fde047"
+                      strokeWidth="6"
+                      strokeDasharray="16 10"
+                      strokeLinecap="round"
+                      opacity="0.92"
+                    />
+                    <g transform={`translate(${hud.activeWaypoint.x}, ${hud.activeWaypoint.z})`}>
+                      <circle cx="0" cy="0" r="24" fill="rgba(253,224,71,0.18)" stroke="#fde047" strokeWidth="3" />
+                      <polygon
+                        points="0,-16 5,-5 16,0 5,5 0,16 -5,5 -16,0 -5,-5"
+                        fill="#fde047"
+                        stroke="#451a03"
+                        strokeWidth="2.5"
+                      />
+                    </g>
+                  </g>
+                )}
+
+                {/* Pending custom target pin preview */}
+                {isHere && selectedTarget && (
+                  <g transform={`translate(${selectedTarget.x}, ${selectedTarget.z})`} pointerEvents="none">
+                    <circle cx="0" cy="0" r="30" fill="none" stroke="#fef08a" strokeWidth="3" strokeDasharray="7 5" opacity="0.9" />
+                    <circle cx="0" cy="0" r="7" fill="#fde047" stroke="#451a03" strokeWidth="2" />
+                  </g>
                 )}
 
                 {/* Live player ship gold arrow */}
                 {isHere && (
-                  <g transform={`translate(${hud.playerX}, ${hud.playerZ}) rotate(${hud.headingDeg})`}>
+                  <g transform={`translate(${hud.playerX}, ${hud.playerZ}) rotate(${hud.headingDeg})`} pointerEvents="none">
                     <circle cx="0" cy="0" r="22" fill="rgba(251,191,36,0.2)" stroke="#fde047" strokeWidth="2.5" />
                     <polygon points="0,-16 10,12 0,6 -10,12" fill="#fbbf24" stroke="#2c1c0f" strokeWidth="2.5" />
                   </g>
@@ -709,7 +905,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </span>
                   ) : (
                     <span className="truncate">
-                      {selectedRegion.homeIslands.length} ana ada · Kale/Efsanevi/Enkaz ikonuna dokunarak rota çiz
+                      Sürükle &amp; yakınlaştır · Ada, kale, efsanevi veya açık denize dokunarak rota çiz
                     </span>
                   )}
                 </div>

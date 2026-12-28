@@ -83,6 +83,9 @@ interface GameHUDProps {
   onToggleSound: () => void;
   onRepairRespawn: () => void;
   onUnlockAudio: () => void;
+  customBossTrackName: string | null;
+  onSelectCustomBossMusic: (file: File) => void;
+  onClearCustomBossMusic: () => void;
 }
 
 function getTimeLabel(t: number): string {
@@ -134,9 +137,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onToggleSound,
   onRepairRespawn,
   onUnlockAudio,
+  customBossTrackName,
+  onSelectCustomBossMusic,
+  onClearCustomBossMusic,
 }) => {
   const [showAtmosphere, setShowAtmosphere] = useState(false);
   const [zenMode, setZenMode] = useState(false);
+  const bossMusicInputRef = useRef<HTMLInputElement>(null);
   const { isSupported: fsSupported, isFullscreen, toggleFullscreen } = useFullscreen();
 
   const joyRef = useRef<HTMLDivElement>(null);
@@ -189,13 +196,25 @@ export const GameHUD: React.FC<GameHUDProps> = ({
     { level: 2, label: 'Tam' },
   ];
 
+  const cutsceneActive = Boolean(hud.legendaryCutscene?.active);
+  const hideHud = zenMode || cutsceneActive;
+
+  // Hide redundant locked target bar when it duplicates the active Boss HUD bar
+  const showLockedTarget =
+    Boolean(hud.lockedTargetName) &&
+    !(hud.bossHud && (hud.lockedTargetIsBoss || hud.lockedTargetName?.includes(hud.bossHud.name)));
+
   return (
-    <div className="pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden">
-      {/* Full-screen Camera Orbit Gesture Layer */}
+    <div className="hud-root pointer-events-none fixed inset-0 z-10 flex flex-col justify-between overflow-hidden max-h-dvh">
+      {/* Full-screen Camera Orbit Gesture Layer (tapping anywhere restores HUD from Cinematic Eye mode) */}
       <div
         className="pointer-events-auto absolute inset-0 z-0"
         onPointerDown={(e) => {
           onUnlockAudio();
+          if (zenMode && !cutsceneActive) {
+            setZenMode(false);
+            return;
+          }
           if (camPointerId.current === null) {
             camPointerId.current = e.pointerId;
             lastCamPos.current = { x: e.clientX, y: e.clientY };
@@ -220,11 +239,27 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         }}
       />
 
+      {/* Assassin's Creed Black Flag-style Legendary Ship Cinematic Intro Letterbox Overlay */}
+      {cutsceneActive && hud.legendaryCutscene && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex flex-col justify-between">
+          <div className="w-full h-[14vh] min-h-[48px] bg-black/95 border-b border-amber-500/30 transition-all duration-500" />
+          <div className="flex flex-col items-center justify-end pb-4 px-4 text-center">
+            <div className="text-[11px] sm:text-xs font-bold uppercase tracking-[0.28em] text-rose-400 drop-shadow-[0_2px_6px_rgba(0,0,0,0.95)]">
+              {hud.legendaryCutscene.subtitle}
+            </div>
+            <h2 className="mt-1 font-display text-2xl sm:text-5xl font-black uppercase tracking-widest text-transparent bg-clip-text bg-gradient-to-b from-amber-200 via-amber-400 to-rose-500 drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)]">
+              {hud.legendaryCutscene.name}
+            </h2>
+          </div>
+          <div className="w-full h-[14vh] min-h-[48px] bg-black/95 border-t border-amber-500/30 transition-all duration-500" />
+        </div>
+      )}
+
       {/* TOP BAR + TARGET LOCK (Never overlaps central 3D ship) */}
       <div className="relative z-20 flex w-full min-w-0 flex-col gap-1.5 hud-safe-top">
         <header className="flex w-full min-w-0 items-start justify-between gap-1.5 sm:gap-2">
           {/* Left: Compact Ship Status + Wave/Quest/Fleet Cards */}
-          {!zenMode ? (
+          {!hideHud ? (
             <div className="hud-left-stack pointer-events-auto flex flex-1 flex-col items-start gap-1.5 min-w-0 max-w-[200px] sm:max-w-[244px]">
               {/* Compact Ship HP & Gold Card */}
               <div className="hud-left-card w-full rounded-xl border border-amber-500/25 bg-[#07131e]/88 px-2 py-1.5 sm:px-3 sm:py-2 shadow-lg min-w-0">
@@ -340,7 +375,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
           {/* Desktop Center AC Pirates Duel Target & Telegraph */}
           <div className="hidden lg:flex flex-col items-center gap-1.5">
-            {!zenMode && hud.lockedTargetName && (
+            {!hideHud && showLockedTarget && (
               <div
                 className={`rounded-xl border bg-[#07131e]/90 px-4 py-1.5 text-center shadow-lg min-w-[260px] ${
                   hud.lockedTargetWeakPoint > 0
@@ -380,7 +415,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </div>
             )}
 
-            {!zenMode && hud.incomingAttack && (
+            {!hideHud && hud.incomingAttack && (
               <div className="rounded-lg border border-rose-500/75 bg-rose-950/92 px-3.5 py-1 text-center shadow-lg min-w-[240px]">
                 <div className="flex items-center justify-between gap-3 text-[11px] font-bold text-rose-100">
                   <span>
@@ -419,12 +454,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           {/* Right: Compact Action Buttons + Brass Compass Minimap */}
           <div className="pointer-events-auto flex min-w-0 max-w-[68%] sm:max-w-none flex-col items-end gap-1.5 shrink-0">
             <div className="flex max-w-full flex-wrap items-center justify-end gap-1 sm:gap-1.5">
-            {!zenMode && (
+            {!hideHud && (
               <>
                 <button
                   onClick={onOpenMap}
                   className="hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-sky-400/45 bg-sky-950/88 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-sky-100 hover:bg-sky-900/90 transition-colors whitespace-nowrap shrink-0"
-                  title="Dünya Haritası (M)"
+                  title="Dünya Haritası (Tab / M)"
                   aria-label="Harita"
                 >
                   <MapIcon className="hud-top-icon h-3.5 w-3.5 sm:h-4 sm:w-4 shrink-0 text-sky-300" />
@@ -553,12 +588,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
             </button>
             </div>
-            {!zenMode && <MinimapRadar hud={hud} />}
+            {!hideHud && <MinimapRadar hud={hud} onOpenMap={onOpenMap} />}
           </div>
         </header>
 
         {/* Live Rotating Compass Waypoint Banner */}
-        {!zenMode && hud.activeWaypoint && (
+        {!hideHud && hud.activeWaypoint && (
           <div className="pointer-events-auto flex justify-center px-2">
             <div className="flex items-center gap-2 rounded-full border border-amber-400/65 bg-[#19120a]/92 px-3 py-1 text-xs font-bold text-amber-100 shadow-lg">
               <Navigation
@@ -579,113 +614,96 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         )}
 
-        {/* Wave Parchment Banner & Boss Health Bar */}
-        {!zenMode && hud.waveBannerTimer > 0 && (
-          <div className="pointer-events-none flex justify-center px-2">
-            <div className="rounded-lg border-2 border-amber-500/70 bg-[#1e150b]/92 px-4 py-1.5 text-center shadow-xl">
-              <div className="font-display text-xs sm:text-sm font-bold tracking-wide text-amber-200">
-                {hud.waveTitle}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {!zenMode && hud.bossHud && (
-          <div className="pointer-events-none flex justify-center px-2">
-            <div
-              className={`w-full max-w-[320px] sm:max-w-[390px] rounded-xl border-2 px-3 py-1.5 shadow-2xl ${
-                hud.bossHud.theme === 'ghost_green'
-                  ? 'border-emerald-400/75 bg-[#051a17]/92'
-                  : hud.bossHud.theme === 'leviathan'
-                  ? 'border-amber-400/80 bg-[#0b1322]/92'
-                  : 'border-rose-500/80 bg-[#1d0a0c]/92'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs">
-                <span className="flex items-center gap-1 font-display font-bold text-amber-100 truncate">
-                  <Crown
-                    className={`h-3.5 w-3.5 shrink-0 ${
-                      hud.bossHud.theme === 'ghost_green' ? 'text-emerald-300' : 'text-amber-400'
-                    }`}
-                  />
-                  {hud.bossHud.name}
-                </span>
-                <span className="font-mono-num text-[10px] sm:text-[11px] text-slate-300 shrink-0">
-                  {hud.bossHud.dist}m · {hud.bossHud.hp}/{hud.bossHud.maxHp}
-                </span>
-              </div>
-              <div className="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-900">
-                <div
-                  className={`h-full transition-all duration-150 ${
-                    hud.bossHud.theme === 'ghost_green'
-                      ? 'bg-emerald-400'
-                      : hud.bossHud.theme === 'leviathan'
-                      ? 'bg-amber-400'
-                      : 'bg-rose-500'
-                  }`}
-                  style={{
-                    width: `${Math.max(0, Math.min(100, (hud.bossHud.hp / Math.max(1, hud.bossHud.maxHp)) * 100))}%`,
-                  }}
-                />
-              </div>
-              <div className="mt-0.5 text-center text-[9.5px] font-semibold tracking-wider text-slate-300 uppercase">
-                {hud.bossHud.subtitle}
-              </div>
-              {hud.bossHud.mechanicHint && (
-                <div
-                  className={`mt-1 rounded px-1.5 py-0.5 text-center text-[10px] font-bold ${
-                    hud.bossHud.enraged
-                      ? 'bg-orange-600/35 text-orange-200 border border-orange-400/50'
-                      : 'bg-amber-500/15 text-amber-200 border border-amber-400/30'
-                  }`}
-                >
-                  {hud.bossHud.mechanicHint}
+        {/* Ultra-compact Top-Center Status Bars (Boss / Fort / Wave) — keeps center ship 100% unobstructed */}
+        {!hideHud && (hud.bossHud || hud.fortSiegeHud || hud.waveBannerTimer > 0) && (
+          <div className="hud-top-center-status pointer-events-none flex flex-col items-center gap-1 px-2">
+            {hud.waveBannerTimer > 0 && (
+              <div className="rounded-md border border-amber-500/60 bg-[#1e150b]/85 px-3 py-0.5 text-center shadow-lg">
+                <div className="font-display text-[10px] sm:text-xs font-bold tracking-wide text-amber-200 truncate">
+                  {hud.waveTitle}
                 </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* Coastal Fort Siege Status Bar */}
-        {!zenMode && hud.fortSiegeHud && (
-          <div className="pointer-events-none flex justify-center px-2">
-            <div
-              className={`w-full max-w-[290px] sm:max-w-[340px] rounded-xl border px-3 py-1.5 shadow-xl ${
-                hud.fortSiegeHud.captured
-                  ? 'border-emerald-400/70 bg-[#051a15]/90'
-                  : 'border-rose-400/75 bg-[#1b0a0e]/90'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold">
-                <span className={hud.fortSiegeHud.captured ? 'text-emerald-200 truncate' : 'text-rose-100 truncate'}>
-                  {hud.fortSiegeHud.captured ? 'Dost Kale · ' : 'Kale Kuşatması · '}
-                  {hud.fortSiegeHud.name}
-                </span>
-                <span className="font-mono-num text-[10px] text-amber-200 shrink-0">
-                  {hud.fortSiegeHud.captured
-                    ? 'Tamir Alanı'
-                    : `Kule: ${hud.fortSiegeHud.towersAlive}/${hud.fortSiegeHud.towersTotal}`}
-                </span>
               </div>
-              {!hud.fortSiegeHud.captured && (
-                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+            )}
+
+            {hud.bossHud && (
+              <div
+                className={`w-full max-w-[300px] sm:max-w-[340px] rounded-lg border px-2.5 py-1 shadow-xl backdrop-blur-xs ${
+                  hud.bossHud.theme === 'ghost_green'
+                    ? 'border-emerald-400/65 bg-[#051a17]/78'
+                    : hud.bossHud.theme === 'leviathan'
+                    ? 'border-amber-400/70 bg-[#0b1322]/78'
+                    : 'border-rose-500/70 bg-[#1d0a0c]/78'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] leading-tight">
+                  <span className="flex items-center gap-1 font-display font-bold text-amber-100 truncate">
+                    <Crown
+                      className={`h-3 w-3 shrink-0 ${
+                        hud.bossHud.theme === 'ghost_green' ? 'text-emerald-300' : 'text-amber-400'
+                      }`}
+                    />
+                    <span className="truncate">{hud.bossHud.name}</span>
+                  </span>
+                  <span className="font-mono-num text-[9.5px] sm:text-[10px] text-amber-200/90 shrink-0">
+                    {hud.bossHud.dist}m · {hud.bossHud.hp}/{hud.bossHud.maxHp}
+                  </span>
+                </div>
+                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-900/90">
                   <div
-                    className="h-full bg-rose-500 transition-all duration-150"
+                    className={`h-full transition-all duration-150 ${
+                      hud.bossHud.theme === 'ghost_green'
+                        ? 'bg-emerald-400'
+                        : hud.bossHud.theme === 'leviathan'
+                        ? 'bg-amber-400'
+                        : 'bg-rose-500'
+                    }`}
                     style={{
-                      width: `${Math.max(0, Math.min(100, (hud.fortSiegeHud.hp / Math.max(1, hud.fortSiegeHud.maxHp)) * 100))}%`,
+                      width: `${Math.max(0, Math.min(100, (hud.bossHud.hp / Math.max(1, hud.bossHud.maxHp)) * 100))}%`,
                     }}
                   />
                 </div>
-              )}
-            </div>
+              </div>
+            )}
+
+            {hud.fortSiegeHud && (
+              <div
+                className={`w-full max-w-[270px] sm:max-w-[310px] rounded-lg border px-2.5 py-0.5 shadow-lg backdrop-blur-xs ${
+                  hud.fortSiegeHud.captured
+                    ? 'border-emerald-400/65 bg-[#051a15]/78'
+                    : 'border-rose-400/65 bg-[#1b0a0e]/78'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 text-[9.5px] sm:text-[11px] font-bold leading-tight">
+                  <span className={hud.fortSiegeHud.captured ? 'text-emerald-200 truncate' : 'text-rose-100 truncate'}>
+                    {hud.fortSiegeHud.captured ? 'Dost · ' : 'Kale · '}
+                    {hud.fortSiegeHud.name}
+                  </span>
+                  <span className="font-mono-num text-[9.5px] text-amber-200 shrink-0">
+                    {hud.fortSiegeHud.captured
+                      ? 'Tamir'
+                      : `${hud.fortSiegeHud.towersAlive}/${hud.fortSiegeHud.towersTotal} Kule`}
+                  </span>
+                </div>
+                {!hud.fortSiegeHud.captured && (
+                  <div className="mt-0.5 h-1 w-full overflow-hidden rounded-full bg-slate-900/90">
+                    <div
+                      className="h-full bg-rose-500 transition-all duration-150"
+                      style={{
+                        width: `${Math.max(0, Math.min(100, (hud.fortSiegeHud.hp / Math.max(1, hud.fortSiegeHud.maxHp)) * 100))}%`,
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {/* Mobile Target & Telegraph Strip right under top bar (never covers center ship) */}
-        {!zenMode && (hud.lockedTargetName || hud.incomingAttack || hud.nearbyEvent) && (
+        {/* Mobile Target & Telegraph Strip (suppressed when it duplicates active Boss bar) */}
+        {!hideHud && (showLockedTarget || hud.incomingAttack || hud.nearbyEvent) && (
           <div className="flex lg:hidden flex-col gap-1 px-0.5">
             <div className="flex items-center justify-between gap-2">
-              {hud.lockedTargetName ? (
+              {showLockedTarget ? (
                 <div
                   className={`rounded-lg border bg-[#07131e]/90 px-2.5 py-1 w-48 ${
                     hud.lockedTargetWeakPoint > 0 ? 'border-yellow-400/75' : 'border-rose-500/35'
@@ -734,7 +752,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       </div>
 
       {/* Atmosphere / Weather / Graphics Drawer */}
-      {showAtmosphere && !zenMode && (
+      {showAtmosphere && !hideHud && (
         <div className="hud-safe-drawer pointer-events-auto absolute z-30 w-72 sm:w-80 overflow-y-auto rounded-2xl border border-amber-500/30 bg-[#081523]/95 p-4 shadow-2xl space-y-3.5">
           <div className="flex items-center justify-between border-b border-slate-800 pb-2">
             <span className="font-display text-sm font-bold text-amber-100">Atmosfer & Grafik</span>
@@ -1128,6 +1146,51 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
 
           <div className="border-t border-slate-800 pt-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                <Music className="h-3.5 w-3.5 text-amber-300" />
+                <span>Efsanevi Gemi Müziği</span>
+              </div>
+              {customBossTrackName && (
+                <button
+                  type="button"
+                  onClick={onClearCustomBossMusic}
+                  className="rounded border border-rose-500/40 bg-rose-950/60 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200 hover:bg-rose-900/70"
+                >
+                  Kaldır
+                </button>
+              )}
+            </div>
+            <input
+              ref={bossMusicInputRef}
+              type="file"
+              accept="audio/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  onUnlockAudio();
+                  onSelectCustomBossMusic(file);
+                }
+                e.currentTarget.value = '';
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => bossMusicInputRef.current?.click()}
+              className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-950/45 px-2.5 text-[11px] font-semibold text-amber-100 hover:bg-amber-900/55 transition-colors"
+            >
+              <Music className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span className="truncate">Efsanevi Gemi Müziği Seç (.mp3)</span>
+            </button>
+            <p className="text-[10px] text-slate-400 leading-snug truncate">
+              {customBossTrackName
+                ? `Kayıtlı: ${customBossTrackName}`
+                : 'Varsayılan: legendary_battle.mp3 (yoksa yerleşik orkestra)'}
+            </p>
+          </div>
+
+          <div className="border-t border-slate-800 pt-3 space-y-2">
             <div className="text-xs font-semibold text-amber-200">Kontrol Şekli (Dümen)</div>
             <div className="grid grid-cols-3 gap-1.5">
               {(
@@ -1181,7 +1244,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* Interactive Port Docking Button (when inside golden mooring ring) */}
-      {!zenMode && !hud.isSunk && hud.dockablePort && (
+      {!hideHud && !hud.isSunk && hud.dockablePort && (
         <div className="hud-dock-prompt pointer-events-auto fixed left-1/2 -translate-x-1/2 z-30 flex max-w-[90vw] flex-col items-center gap-1">
           {hud.dockablePort.hostile ? (
             <div className="rounded-xl border border-rose-500/75 bg-rose-950/92 px-4 py-2 text-xs font-bold text-rose-100 shadow-xl whitespace-nowrap">
@@ -1205,7 +1268,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* Shipwreck Treasure Salvage 3s Progress Bar & Boarding-to-Recruit Prompt */}
-      {!zenMode && !hud.isSunk && (hud.salvageHud || hud.boardableEnemy) && (
+      {!hideHud && !hud.isSunk && (hud.salvageHud || hud.boardableEnemy) && (
         <div className="pointer-events-auto fixed left-1/2 bottom-28 sm:bottom-32 -translate-x-1/2 z-30 flex max-w-[90vw] flex-col items-center gap-2">
           {hud.salvageHud && (
             <div className="w-[240px] sm:w-[290px] rounded-xl border border-amber-400/75 bg-[#120d06]/94 px-3.5 py-2 shadow-2xl">
@@ -1278,7 +1341,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
       )}
 
       {/* BOTTOM CONTROLS: Guaranteed zero horizontal overflow on portrait & Android landscape phones */}
-      {!zenMode && (
+      {!hideHud && (
         <footer className="relative z-20 flex w-full min-w-0 items-end justify-between gap-1.5 sm:gap-2 hud-safe-bottom">
           {/* Bottom-Left: Independent Sail Bar + Switchable Helm Wheel / Rudder Buttons / Joystick */}
           <div className="pointer-events-auto flex min-w-0 flex-col gap-1 sm:gap-1.5 shrink">
@@ -1541,14 +1604,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
 
               <div className="hud-kbd-hint hidden lg:block text-[11px] text-slate-300/85 px-1.5">
-                WASD: Dümen · Space/Q/E: Borda · F: Ağır · X: Döner Top · C: Zincir · R: Havan · B: Siper · V: Yetenek · T: Yaylım · G: Borda · M: Harita
+                WASD: Dümen · Space/Q/E: Borda · F: Ağır · X: Döner Top · C: Zincir · R: Havan · B: Siper · V: Yetenek · T: Yaylım · G: Borda · Tab/M: Harita
               </div>
             </div>
           </div>
 
-          {/* Bottom-Right: Signature Ship Ability + Captain Volley Reset + AC Pirates Weapon Arsenal */}
-          <div className="pointer-events-auto flex min-w-0 max-w-full flex-col items-end gap-1 sm:gap-2 shrink-0">
-            <div className="flex max-w-full items-center justify-end gap-1 sm:gap-1.5 flex-wrap">
+          {/* Bottom-Right: Signature Ship Ability + Captain Volley Reset + AC Pirates Weapon Arsenal (2-row compact grid) */}
+          <div className="hud-right-controls pointer-events-auto flex min-w-0 max-w-full flex-col items-end gap-1 sm:gap-2 shrink-0">
+            <div className="hud-ability-row flex max-w-full items-center justify-end gap-1 sm:gap-1.5 flex-wrap">
               {hud.swivelTarget && (
                 <button
                   type="button"

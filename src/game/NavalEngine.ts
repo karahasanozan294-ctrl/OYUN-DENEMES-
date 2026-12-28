@@ -83,6 +83,8 @@ import {
   getEnemyDispersionByClass,
 } from './navalAi';
 import { SeaShantyPlayer } from './seaShanties';
+import { BossMusicPlayer } from './bossMusic';
+import { loadCustomBossTrack } from './customAudioDb';
 import type { BoardingRewardChoice, BoardingTargetInfo } from '../components/BoardingModal';
 
 export interface HudShipBlip {
@@ -120,6 +122,7 @@ export interface GameHudSnapshot {
   speedKnots: number;
   sailLevel: number;
   headingDeg: number;
+  camYawOffsetDeg: number;
   playerX: number;
   playerZ: number;
   broadsideCd: number;
@@ -222,6 +225,7 @@ export interface GameHudSnapshot {
   inCombat: boolean;
   exploredCells: string[];
   boardingTarget: BoardingTargetInfo | null;
+  legendaryCutscene: { active: boolean; name: string; subtitle: string } | null;
 }
 
 interface ChargingAttack {
@@ -518,16 +522,20 @@ function createBroadsideArcShaderMaterial(
   });
 }
 
-export function detectSoftwareWebGL(): boolean {
+export function detectSoftwareWebGL(
+  existingGl?: WebGLRenderingContext | WebGL2RenderingContext | null
+): boolean {
   try {
-    const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    let gl: WebGLRenderingContext | WebGL2RenderingContext | null = existingGl ?? null;
+    if (!gl) {
+      const canvas = document.createElement('canvas');
+      gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+    }
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
     const gpu = String(gl.getParameter(param) || '');
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render|Subzero|WARP/i.test(gpu);
   } catch {
     return true;
   }
@@ -540,6 +548,7 @@ export class NavalEngine {
 
   private isSoftwareGl: boolean;
   private isLowSpec: boolean;
+  private contextLost = false;
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
@@ -567,6 +576,15 @@ export class NavalEngine {
   private foghornWasNearBoss = false;
   private heavyAmmo = 15;
   private shantyPlayer = new SeaShantyPlayer();
+  private bossMusic = new BossMusicPlayer();
+  private introducedLegendaryIds = new Set<string>();
+  private cutsceneState: {
+    ship: ActiveShip;
+    timer: number;
+    duration: number;
+    name: string;
+    subtitle: string;
+  } | null = null;
   private exploredSet = new Set<string>(['0_0']);
   private lastExploredKey = '';
   private activeWaypoint: { id: string; name: string; x: number; z: number } | null = null;
@@ -807,13 +825,29 @@ export class NavalEngine {
 
     this.audio = new NavalAudioEngine();
     this.audio.setEnabled(initialSettings.soundEnabled);
+    // Load user-selected Legendary Ship battle track from IndexedDB if present
+    loadCustomBossTrack()
+      .then((rec) => {
+        if (!this.disposed && rec) {
+          this.bossMusic.setCustomTrack(rec.blob, rec.name);
+        }
+      })
+      .catch(() => {
+        // Fallback smoothly to ./audio/legendary_battle.mp3 or synthesized boss theme
+      });
 
-    this.isSoftwareGl = detectSoftwareWebGL();
+    this.isSoftwareGl = false;
+    this.isLowSpec = false;
+
+    // Initialize renderer first so we inspect its own GL context without calling loseContext() on a throwaway canvas
+    this.initRenderer();
+    this.isSoftwareGl = detectSoftwareWebGL(this.renderer.getContext());
     const isMobileTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     const profile = getQualityProfile(this.quality, isMobileTouch);
     this.isLowSpec = this.isSoftwareGl || profile.isLowSpec;
+    this.renderer.shadowMap.enabled = !this.isLowSpec;
+    this.applyQualityPixelRatio();
 
-    this.initRenderer();
     this.initScene(initialShipId, initialUpgrades);
     this.initPostProcessing();
 
@@ -827,30 +861,40 @@ export class NavalEngine {
     };
 
     window.addEventListener('resize', this.boundOnResize);
+    window.addEventListener('orientationchange', this.boundOnResize);
     window.addEventListener('keydown', this.boundOnKeyDown);
     window.addEventListener('keyup', this.boundOnKeyUp);
     window.addEventListener('pointerdown', this.boundOnFirstGesture, { capture: true, passive: true });
     window.addEventListener('touchstart', this.boundOnFirstGesture, { capture: true, passive: true });
 
     this.clock.start();
-    this.tick();
+    // Defer the first render one frame so canvas layout & WebGL context stabilize before shader compilation
+    if (this.isSoftwareGl) {
+      this.frameId = window.setTimeout(this.tick, 16);
+    } else {
+      this.frameId = requestAnimationFrame(this.tick);
+    }
   }
 
   private initRenderer(): void {
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
-      powerPreference: 'high-performance',
+      antialias: true,
+      powerPreference: 'default',
+      alpha: false,
+      depth: true,
+      stencil: false,
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
-    this.renderer.setSize(w, h);
     this.applyQualityPixelRatio();
+    this.renderer.setSize(w, h);
     this.renderer.shadowMap.enabled = !this.isLowSpec;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // PCFSoftShadowMap was removed in Three.js r187; use PCFShadowMap
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
 
     const canvas = this.renderer.domElement;
     canvas.style.display = 'block';
@@ -858,40 +902,61 @@ export class NavalEngine {
     canvas.style.height = '100%';
     canvas.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
+      this.contextLost = true;
       this.callbacks.onContextLost(true);
     });
     canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
       this.callbacks.onContextLost(false);
+      this.applyGraphicsState();
+      if (!this.disposed) {
+        this.frameId = requestAnimationFrame(this.tick);
+      }
     });
 
     this.container.appendChild(canvas);
   }
 
   private initPostProcessing(): void {
-    if (this.isSoftwareGl) {
+    const gl = this.renderer.getContext();
+    const hasHalfFloatRender = this.renderer.capabilities.isWebGL2
+      ? Boolean(
+          gl.getExtension('EXT_color_buffer_float') ||
+            gl.getExtension('EXT_color_buffer_half_float')
+        )
+      : Boolean(gl.getExtension('EXT_color_buffer_half_float'));
+
+    if (this.isSoftwareGl || this.contextLost || gl.isContextLost() || !hasHalfFloatRender) {
       this.composer = null;
       this.bloomPass = null;
       this.enhancePass = null;
       return;
     }
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    const composer = new EffectComposer(this.renderer);
-    composer.addPass(new RenderPass(this.scene, this.camera));
 
-    // Half-res subtle HDR Bloom ONLY for lanterns, dusk windows, muzzle flashes & fireballs (prevents water/hull whiteout)
-    const bloom = new UnrealBloomPass(
-      new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
-      this.graphics.bloomStrength,
-      0.24, // radius
-      1.26  // threshold
-    );
-    composer.addPass(bloom);
-    composer.addPass(new OutputPass());
+    try {
+      const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+      const initPr = this.renderer.getPixelRatio();
+      const rt = new THREE.WebGLRenderTarget(
+        Math.max(1, Math.floor(w * initPr)),
+        Math.max(1, Math.floor(h * initPr)),
+        { type: THREE.HalfFloatType }
+      );
+      const composer = new EffectComposer(this.renderer, rt);
+      composer.addPass(new RenderPass(this.scene, this.camera));
 
-    // Display-space GPU enhancement pass (CAS-style unsharp clarity, vibrance, contrast, vignette)
-    const initPr = this.renderer.getPixelRatio();
-    const enhanceShader = {
+      // Half-res subtle HDR Bloom ONLY for lanterns, dusk windows, muzzle flashes & fireballs (prevents water/hull whiteout)
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+        this.graphics.bloomStrength,
+        0.24, // radius
+        1.26  // threshold
+      );
+      composer.addPass(bloom);
+      composer.addPass(new OutputPass());
+
+      // Display-space GPU enhancement pass (CAS-style unsharp clarity, vibrance, contrast, vignette)
+      const enhanceShader = {
       uniforms: {
         tDiffuse: { value: null },
         uResolution: { value: new THREE.Vector2(Math.max(1, Math.floor(w * initPr)), Math.max(1, Math.floor(h * initPr))) },
@@ -966,6 +1031,11 @@ export class NavalEngine {
     this.enhancePass = enhancePass;
     this.composer = composer;
     this.applyGraphicsState();
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+      this.enhancePass = null;
+    }
   }
 
   private applyQualityPixelRatio(): void {
@@ -1019,14 +1089,25 @@ export class NavalEngine {
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.FogExp2(0x8dc9e6, 0.00125);
 
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(56, w / h, 0.5, 1400);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
+    this.camera = new THREE.PerspectiveCamera(w > h ? 60 : 56, w / h, 0.5, 1400);
 
-    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
-    this.scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    this.scene.environmentIntensity = 0.98;
-    pmremGenerator.dispose();
+    if (!this.contextLost && !this.renderer.getContext().isContextLost()) {
+      let pmremGenerator: THREE.PMREMGenerator | null = null;
+      let envScene: RoomEnvironment | null = null;
+      try {
+        pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+        envScene = new RoomEnvironment();
+        this.scene.environment = pmremGenerator.fromScene(envScene, 0.04).texture;
+        this.scene.environmentIntensity = 0.98;
+      } catch {
+        this.scene.environment = null;
+      } finally {
+        envScene?.dispose();
+        pmremGenerator?.dispose();
+      }
+    }
 
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.textures = createProceduralTextureSet(maxAniso);
@@ -3216,12 +3297,14 @@ export class NavalEngine {
 
   private handleResize(): void {
     if (this.disposed) return;
-    const w = this.container.clientWidth || window.innerWidth;
-    const h = this.container.clientHeight || window.innerHeight;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
     this.camera.aspect = w / h;
+    // Slightly wider panoramic FOV in landscape mode
+    this.camera.fov = w > h ? 60 : 56;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(w, h);
     this.applyQualityPixelRatio();
+    this.renderer.setSize(w, h);
     if (this.composer) {
       this.composer.setSize(w, h);
     }
@@ -3277,6 +3360,13 @@ export class NavalEngine {
 
   private tick = (): void => {
     if (this.disposed) return;
+    if (this.contextLost || this.renderer.getContext().isContextLost()) {
+      if (!this.contextLost) {
+        this.contextLost = true;
+        this.callbacks.onContextLost(true);
+      }
+      return;
+    }
 
     const rawDt = this.clock.getDelta();
     const dt = Math.min(rawDt, 0.05);
@@ -3471,11 +3561,57 @@ export class NavalEngine {
         }
       }
 
-      // Sea Shanties auto-play out of combat at Full Sail (Tam Yelken)
+      // Legendary Ship 600m Cinematic Intro Cutscene & Boss Battle Music trigger
+      if (this.cutsceneState) {
+        this.cutsceneState.timer -= dt;
+        if (this.cutsceneState.timer <= 0 || this.cutsceneState.ship.sinking) {
+          this.cutsceneState = null;
+        }
+      } else if (!this.playerShip.sinking && !this.boardingTargetShip) {
+        for (let i = 0; i < this.enemies.length; i++) {
+          const e = this.enemies[i];
+          if (e.sinking || !e.legendaryId || this.introducedLegendaryIds.has(e.legendaryId)) continue;
+          const d = Math.hypot(e.x - this.playerShip.x, e.z - this.playerShip.z);
+          if (d <= 600) {
+            this.introducedLegendaryIds.add(e.legendaryId);
+            const legDef = getLegendaryById(e.legendaryId);
+            this.cutsceneState = {
+              ship: e,
+              timer: 3.5,
+              duration: 3.5,
+              name: e.spec.name,
+              subtitle: legDef?.subtitle || e.bossSubtitle || 'EFSANEVİ GEMİ',
+            };
+            this.bossMusic.start();
+            this.audio.playLegendaryFoghorn(1.0);
+            break;
+          }
+        }
+      }
+
+      // Maintain Legendary battle music while near any active legendary ship (+ smooth 2s fade-out)
+      const nearAliveLegendary = this.enemies.some(
+        (e) =>
+          !e.sinking &&
+          Boolean(e.legendaryId) &&
+          Math.hypot(e.x - this.playerShip.x, e.z - this.playerShip.z) <= 680
+      );
+      if (nearAliveLegendary || this.cutsceneState) {
+        if (!this.bossMusic.isPlaying) this.bossMusic.start();
+      } else if (this.bossMusic.isPlaying) {
+        this.bossMusic.stop();
+      }
+      if (this.bossMusic.isAudible) {
+        this.bossMusic.update(dt, this.audio.getAudioRouting());
+      }
+
+      // Sea Shanties auto-play out of combat at Full Sail (paused during boss music & cutscenes)
       const inCombatNow = this.isPlayerInCombat();
       this.shantyPlayer.update(
         dt,
         !inCombatNow &&
+          !this.bossMusic.isPlaying &&
+          !this.cutsceneState &&
           this.sailLevel === 2 &&
           !this.playerShip.sinking &&
           !this.shipyardMode &&
@@ -3810,10 +3946,20 @@ export class NavalEngine {
       this.windStrength
     );
 
-    if (this.composer && !this.isSoftwareGl) {
-      this.composer.render();
-    } else {
-      this.renderer.render(this.scene, this.camera);
+    if (!this.contextLost && !this.renderer.getContext().isContextLost()) {
+      if (this.composer && !this.isSoftwareGl) {
+        try {
+          this.composer.render();
+        } catch {
+          this.composer.dispose();
+          this.composer = null;
+          this.bloomPass = null;
+          this.enhancePass = null;
+          this.renderer.render(this.scene, this.camera);
+        }
+      } else {
+        this.renderer.render(this.scene, this.camera);
+      }
     }
 
     this.hudTimer += dt;
@@ -5310,6 +5456,8 @@ export class NavalEngine {
             this.showBanner(`${survivingTwin.spec.name} ÖFKELENDİ! Alevli güllelerle hızlandı!`);
           } else if (legDef) {
             this.defeatedLegendaryIds.add(legDef.id);
+            this.bossMusic.stop();
+            this.bossMusic.playVictoryFanfare(this.audio.getAudioRouting());
             this.audio.playQuestComplete();
             this.callbacks.onLegendaryDefeated?.(
               legDef.id,
@@ -5592,9 +5740,46 @@ export class NavalEngine {
       return;
     }
 
+    // 3.5s Cinematic Intro Cutscene focusing on the Legendary Ship's prow slicing waves
+    if (this.cutsceneState && !this.cutsceneState.ship.sinking) {
+      const boss = this.cutsceneState.ship;
+      const tNorm = 1 - Math.max(0, this.cutsceneState.timer) / Math.max(0.1, this.cutsceneState.duration);
+      const bH = boss.heading;
+      const bL = boss.spec.hullLength * (boss.legendaryScale ?? 1.45);
+      // Sweep dramatically across the front 3/4 prow arc
+      const sweepAngle = bH + Math.PI + THREE.MathUtils.lerp(-0.68, 0.55, tNorm);
+      const prowDist = Math.max(46, bL * 1.15);
+      _v2.set(
+        boss.x + Math.sin(sweepAngle) * prowDist,
+        boss.model.root.position.y + THREE.MathUtils.lerp(9.5, 13.5, tNorm),
+        boss.z + Math.cos(sweepAngle) * prowDist
+      );
+      _v3.set(
+        boss.x - Math.sin(bH) * (bL * 0.2),
+        boss.model.root.position.y + 6.5,
+        boss.z - Math.cos(bH) * (bL * 0.2)
+      );
+      this.currentCamPos.x = THREE.MathUtils.damp(this.currentCamPos.x, _v2.x, 4.2, dt);
+      this.currentCamPos.y = THREE.MathUtils.damp(this.currentCamPos.y, _v2.y, 4.2, dt);
+      this.currentCamPos.z = THREE.MathUtils.damp(this.currentCamPos.z, _v2.z, 4.2, dt);
+      this.currentLookAt.x = THREE.MathUtils.damp(this.currentLookAt.x, _v3.x, 5.2, dt);
+      this.currentLookAt.y = THREE.MathUtils.damp(this.currentLookAt.y, _v3.y, 5.2, dt);
+      this.currentLookAt.z = THREE.MathUtils.damp(this.currentLookAt.z, _v3.z, 5.2, dt);
+      this.camera.position.copy(this.currentCamPos);
+      this.camera.lookAt(this.currentLookAt);
+      return;
+    }
+
+    const viewW = this.container.clientWidth || window.innerWidth;
+    const viewH = this.container.clientHeight || window.innerHeight;
+    const isLandscape = viewW > viewH;
+    // In landscape mode, pull camera 35% farther back and slightly higher for wide sea & enemy view
+    const effectiveDist = isLandscape ? this.camDistance * 1.35 : this.camDistance;
+    const extraHeight = isLandscape ? 3.2 : 0;
+
     const totalYaw = ship.heading + this.camYawOffset;
-    const horizDist = Math.cos(this.camPitch) * this.camDistance;
-    const vertDist = Math.sin(this.camPitch) * this.camDistance + 3.5;
+    const horizDist = Math.cos(this.camPitch) * effectiveDist;
+    const vertDist = Math.sin(this.camPitch) * effectiveDist + 3.5 + extraHeight;
 
     _v2.set(
       ship.x + Math.sin(totalYaw) * horizDist,
@@ -5642,6 +5827,7 @@ export class NavalEngine {
       speedKnots: Math.round(this.playerShip.speed * 0.65),
       sailLevel: this.sailLevel,
       headingDeg: Math.round(deg),
+      camYawOffsetDeg: Math.round((this.camYawOffset * 180) / Math.PI),
       playerX: this.playerShip.x,
       playerZ: this.playerShip.z,
       broadsideCd: this.playerShip.broadsideTimer,
@@ -5853,15 +6039,28 @@ export class NavalEngine {
             canRecruit: this.ownedFleetIds.length < MAX_ALLIED_FLEET,
           }
         : null,
+      legendaryCutscene: this.cutsceneState
+        ? {
+            active: true,
+            name: this.cutsceneState.name,
+            subtitle: this.cutsceneState.subtitle,
+          }
+        : null,
     });
+  }
+
+  public setCustomBossMusic(blob: Blob | null, name?: string): void {
+    this.bossMusic.setCustomTrack(blob, name);
   }
 
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.frameId);
     clearTimeout(this.frameId);
+    this.bossMusic.dispose();
 
     window.removeEventListener('resize', this.boundOnResize);
+    window.removeEventListener('orientationchange', this.boundOnResize);
     window.removeEventListener('keydown', this.boundOnKeyDown);
     window.removeEventListener('keyup', this.boundOnKeyUp);
     window.removeEventListener('pointerdown', this.boundOnFirstGesture, true);

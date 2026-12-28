@@ -1,32 +1,26 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { GameHudSnapshot } from '../game/NavalEngine';
 
 interface MinimapRadarProps {
   hud: GameHudSnapshot;
+  onOpenMap: () => void;
 }
 
 /**
- * Circular Brass Pirate Compass & Minimap Radar (HTML5 2D Canvas).
- * - Rotating K / D / G / B compass ring synchronized to ship heading
+ * Black Flag Brass Pirate Compass & Minimap Radar (HTML5 2D Canvas).
+ * - Rotating gold N / E / S / W compass ring synchronized to ship heading
  * - Bright turquoise wind arrow around the bezel
- * - Live islands, allies, enemies, pulsing boss skull/crown, floating loot, waterspouts & fog banks
- * - Edge-clamped indicators for off-range targets
- * - Tap to toggle radar zoom range (220m ↔ 380m)
- * - Throttled ~22 FPS redraw loop for mobile 60 FPS smoothness
+ * - Translucent camera FOV view cone anchored at the center Jackdaw icon
+ * - Live islands, allies, enemies, forts, Legendary Ships, active waypoint route line & edge marker
+ * - Tap (or press Tab / M on PC) to open full-screen Parchment World Map
  */
-export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
+export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud, onOpenMap }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hudRef = useRef<GameHudSnapshot>(hud);
-  const [zoomedOut, setZoomedOut] = useState(false);
-  const zoomedOutRef = useRef(false);
 
   useEffect(() => {
     hudRef.current = hud;
   }, [hud]);
-
-  useEffect(() => {
-    zoomedOutRef.current = zoomedOut;
-  }, [zoomedOut]);
 
   useEffect(() => {
     const draw = () => {
@@ -36,7 +30,7 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
       if (!ctx) return;
 
       const snap = hudRef.current;
-      const range = zoomedOutRef.current ? 380 : 220;
+      const range = 300;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const cssSize = 112;
       if (canvas.width !== cssSize * dpr || canvas.height !== cssSize * dpr) {
@@ -97,6 +91,35 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
       ctx.lineTo(cx + innerR, cy);
       ctx.moveTo(cx, cy - innerR);
       ctx.lineTo(cx, cy + innerR);
+      ctx.stroke();
+
+      // 1b. Camera View Cone (Black Flag translucent golden/white FOV wedge from Jackdaw)
+      const camYawRad = ((snap.camYawOffsetDeg || 0) * Math.PI) / 180;
+      const coneCenter = -Math.PI / 2 - camYawRad;
+      const halfFov = (29 * Math.PI) / 180;
+      const coneGrad = ctx.createRadialGradient(cx, cy, 4, cx, cy, innerR * 0.94);
+      coneGrad.addColorStop(0, 'rgba(254, 243, 199, 0.30)');
+      coneGrad.addColorStop(0.55, 'rgba(251, 191, 36, 0.13)');
+      coneGrad.addColorStop(1, 'rgba(251, 191, 36, 0.0)');
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, innerR * 0.94, coneCenter - halfFov, coneCenter + halfFov);
+      ctx.closePath();
+      ctx.fillStyle = coneGrad;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(253, 230, 138, 0.24)';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(
+        cx + Math.cos(coneCenter - halfFov) * innerR * 0.88,
+        cy + Math.sin(coneCenter - halfFov) * innerR * 0.88
+      );
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(
+        cx + Math.cos(coneCenter + halfFov) * innerR * 0.88,
+        cy + Math.sin(coneCenter + halfFov) * innerR * 0.88
+      );
       ctx.stroke();
 
       // 2. Fog Banks (translucent turquoise cloud discs)
@@ -382,6 +405,45 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
         }
       }
 
+      // 7c. Active Waypoint Dashed Gold Route & Edge-Clamped Star Marker
+      if (snap.activeWaypoint) {
+        const [wrx, wry] = toRadar(snap.activeWaypoint.x, snap.activeWaypoint.z);
+        const wDist = Math.hypot(wrx, wry);
+        const clampR = innerR - 2;
+        const wpx = wDist > clampR ? (wrx / wDist) * clampR : wrx;
+        const wpy = wDist > clampR ? (wry / wDist) * clampR : wry;
+
+        ctx.save();
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = 'rgba(253, 224, 71, 0.72)';
+        ctx.lineWidth = 1.1;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + wpx, cy + wpy);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const wpPulse = 0.9 + 0.16 * Math.sin(nowSec * 6.5);
+        ctx.translate(cx + wpx, cy + wpy);
+        ctx.scale(wpPulse, wpPulse);
+        ctx.beginPath();
+        ctx.moveTo(0, -5);
+        ctx.lineTo(1.8, -1.6);
+        ctx.lineTo(5, 0);
+        ctx.lineTo(1.8, 1.6);
+        ctx.lineTo(0, 5);
+        ctx.lineTo(-1.8, 1.6);
+        ctx.lineTo(-5, 0);
+        ctx.lineTo(-1.8, -1.6);
+        ctx.closePath();
+        ctx.fillStyle = '#fde047';
+        ctx.fill();
+        ctx.strokeStyle = '#78350f';
+        ctx.lineWidth = 0.9;
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // 8. Player Ship Center Arrow (gold-white, forward = UP)
       ctx.save();
       ctx.translate(cx, cy);
@@ -411,12 +473,12 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
       ctx.lineWidth = 1.0;
       ctx.stroke();
 
-      // 10. Rotating Compass Cardinal Letters (K, D, G, B)
+      // 10. Rotating Gold Compass Cardinal Letters (N, E, S, W)
       const cardinals: [string, number][] = [
-        ['K', 0],
-        ['D', Math.PI / 2],
-        ['G', Math.PI],
-        ['B', (Math.PI * 3) / 2],
+        ['N', 0],
+        ['E', Math.PI / 2],
+        ['S', Math.PI],
+        ['W', (Math.PI * 3) / 2],
       ];
       ctx.font = 'bold 8.5px sans-serif';
       ctx.textAlign = 'center';
@@ -427,7 +489,7 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
         const a = worldAng - headRad - Math.PI / 2;
         const lx = cx + Math.cos(a) * labelR;
         const ly = cy + Math.sin(a) * labelR;
-        ctx.fillStyle = letter === 'K' ? '#fbbf24' : 'rgba(226, 232, 240, 0.85)';
+        ctx.fillStyle = letter === 'N' ? '#fde047' : 'rgba(251, 191, 36, 0.88)';
         ctx.fillText(letter, lx, ly);
       }
 
@@ -460,14 +522,14 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
   return (
     <button
       type="button"
-      onClick={() => setZoomedOut((z) => !z)}
+      onClick={onOpenMap}
       className="hud-minimap pointer-events-auto relative h-[96px] w-[96px] sm:h-[112px] sm:w-[112px] shrink-0 rounded-full shadow-xl transition-transform active:scale-95 focus:outline-none"
-      title={`Korsan Pusulası · Yakınlaştırma: ${zoomedOut ? '380m' : '220m'} (dokun)`}
-      aria-label="Korsan pusulası ve mini harita yakınlaştırma"
+      title="Pusulalı Mini Harita — Büyük Haritayı Aç (Tab / M)"
+      aria-label="Korsan pusulası ve tam ekran dünya haritasını aç"
     >
       <canvas ref={canvasRef} className="h-full w-full block rounded-full" />
       <span className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full border border-amber-500/45 bg-[#07131e]/92 px-1.5 py-px font-mono-num text-[9px] font-bold text-amber-200 leading-none">
-        {zoomedOut ? '380m' : '220m'}
+        Harita
       </span>
     </button>
   );

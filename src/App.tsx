@@ -7,6 +7,7 @@ import { PortCityModal } from './components/PortCityModal';
 import { ShipyardModal, CosmeticCategory } from './components/ShipyardModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { GameHudSnapshot, NavalEngine } from './game/NavalEngine';
+import { clearCustomBossTrack, loadCustomBossTrack, saveCustomBossTrack } from './game/customAudioDb';
 import { CaptainSpec, CrewMemberSpec, CrewRole } from './game/crewData';
 import { FigureheadId, HULL_STYLES, HullStyleId, SAIL_COLORS, SailColorId, SailEmblemId } from './game/customizationData';
 import { AlliedShipSpec, FleetOrderMode, MAX_ALLIED_FLEET } from './game/fleetQuestData';
@@ -45,6 +46,7 @@ const INITIAL_HUD: GameHudSnapshot = {
   speedKnots: 0,
   sailLevel: 2,
   headingDeg: 0,
+  camYawOffsetDeg: 0,
   playerX: 0,
   playerZ: 0,
   broadsideCd: 0,
@@ -131,6 +133,7 @@ const INITIAL_HUD: GameHudSnapshot = {
   inCombat: false,
   exploredCells: ['0_0'],
   boardingTarget: null,
+  legendaryCutscene: null,
 };
 
 export function App() {
@@ -145,6 +148,23 @@ export function App() {
   const [mapOpen, setMapOpen] = useState(false);
   const [activePortId, setActivePortId] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
+  const [customBossTrackName, setCustomBossTrackName] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadCustomBossTrack()
+      .then((rec) => {
+        if (!cancelled && rec) {
+          setCustomBossTrackName(rec.name);
+        }
+      })
+      .catch(() => {
+        // Ignore IndexedDB unavailability
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Sync progress changes to localStorage & ref
   useEffect(() => {
@@ -696,10 +716,11 @@ export function App() {
     setActivePortId(null);
   }, []);
 
-  // Keyboard shortcut: M toggles World Map
+  // Keyboard shortcut: Tab or M toggles World Map
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === 'KeyM' && !shipyardOpen && !crewOpen && !activePortId) {
+      if ((e.code === 'Tab' || e.code === 'KeyM') && !shipyardOpen && !crewOpen && !activePortId) {
+        e.preventDefault();
         setMapOpen((v) => !v);
       } else if (e.code === 'Escape') {
         setMapOpen(false);
@@ -711,6 +732,26 @@ export function App() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [shipyardOpen, crewOpen, activePortId]);
+
+  const handleSelectCustomBossMusic = useCallback((file: File) => {
+    saveCustomBossTrack(file)
+      .then((rec) => {
+        setCustomBossTrackName(rec.name);
+        engineRef.current?.setCustomBossMusic(rec.blob, rec.name);
+      })
+      .catch(() => {
+        setCustomBossTrackName(file.name);
+        engineRef.current?.setCustomBossMusic(file, file.name);
+      });
+  }, []);
+
+  const handleClearCustomBossMusic = useCallback(() => {
+    clearCustomBossTrack().catch(() => {
+      // Ignore storage error
+    });
+    setCustomBossTrackName(null);
+    engineRef.current?.setCustomBossMusic(null);
+  }, []);
 
   const handleToggleSound = useCallback(() => {
     const nextSound = !progress.soundEnabled;
@@ -788,6 +829,9 @@ export function App() {
         onToggleSound={handleToggleSound}
         onRepairRespawn={handleRepairShip}
         onUnlockAudio={() => engineRef.current?.unlockAudio()}
+        customBossTrackName={customBossTrackName}
+        onSelectCustomBossMusic={handleSelectCustomBossMusic}
+        onClearCustomBossMusic={handleClearCustomBossMusic}
         />
       )}
 
