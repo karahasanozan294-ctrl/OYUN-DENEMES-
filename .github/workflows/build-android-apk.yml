@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   build-apk:
@@ -314,28 +315,6 @@ jobs:
           cp android/app/build/outputs/apk/debug/app-debug.apk Karayip-Sancaklari.apk
           ls -lh Karayip-Sancaklari.apk
 
-      - name: Clean old workflow artifacts to free storage
-        if: always() && hashFiles('Karayip-Sancaklari.apk') != ''
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          ARTIFACT_IDS=$(gh api "repos/${{ github.repository }}/actions/artifacts?per_page=50" --jq '.artifacts[].id' 2>/dev/null || true)
-          for id in $ARTIFACT_IDS; do
-            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" >/dev/null 2>&1 || true
-          done
-
-      - name: Upload APK as GitHub Artifact
-        id: gh_artifact
-        if: always() && hashFiles('Karayip-Sancaklari.apk') != ''
-        continue-on-error: true
-        uses: actions/upload-artifact@v4
-        with:
-          name: Karayip-Sancaklari-APK
-          path: Karayip-Sancaklari.apk
-          retention-days: 3
-          compression-level: 9
-
       - name: Publish APK to GitHub Releases
         id: gh_release
         if: always() && hashFiles('Karayip-Sancaklari.apk') != ''
@@ -371,6 +350,28 @@ jobs:
           echo "ok=false" >> "$GITHUB_OUTPUT"
           echo "::warning::GitHub Release oluşturulamadı. Repo Settings -> Actions -> General -> Workflow permissions bölümünden 'Read and write permissions' seçeneğini açın."
           exit 1
+
+      - name: Clean old workflow artifacts to free storage
+        if: always() && hashFiles('Karayip-Sancaklari.apk') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ARTIFACT_IDS=$(gh api --paginate "repos/${{ github.repository }}/actions/artifacts?per_page=100" --jq '.artifacts[].id' 2>/dev/null || true)
+          for id in $ARTIFACT_IDS; do
+            gh api -X DELETE "repos/${{ github.repository }}/actions/artifacts/$id" >/dev/null 2>&1 || true
+          done
+
+      - name: Upload APK as GitHub Artifact (fallback only)
+        id: gh_artifact
+        if: always() && hashFiles('Karayip-Sancaklari.apk') != '' && steps.gh_release.outputs.ok != 'true'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: Karayip-Sancaklari-APK
+          path: Karayip-Sancaklari.apk
+          retention-days: 1
+          compression-level: 9
 
       - name: Upload APK to Google Drive (specific folder only)
         id: gdrive
