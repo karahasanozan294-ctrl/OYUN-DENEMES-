@@ -20,8 +20,8 @@ const BAR_CHORDS: { bass: number; brass: number[] }[] = [
 const OSTINATO_SEMITONES = [0, 0, 12, 0, 3, 0, 7, 5];
 
 const DEFAULT_MP3_PATH = './audio/legendary_battle.mp3';
-const FADE_IN_SEC = 1.5;
-const FADE_OUT_SEC = 2.0;
+const FADE_IN_SEC = 2.0;
+const FADE_OUT_SEC = 2.5;
 const EXTERNAL_MAX_VOLUME = 0.58;
 
 export class BossMusicPlayer {
@@ -106,6 +106,11 @@ export class BossMusicPlayer {
     } else {
       this.finalizeStop();
     }
+  }
+
+  public stopImmediate(): void {
+    this.active = false;
+    this.finalizeStop();
   }
 
   public update(
@@ -285,6 +290,12 @@ export class BossMusicPlayer {
     if (p && typeof p.then === 'function') {
       p.then(() => {
         this.playPromiseInFlight = false;
+        // Guard against race where player stopped/defeated boss while play() was resolving
+        if (!this.active && !this.fadingOut) {
+          el.pause();
+          el.currentTime = 0;
+          el.volume = 0;
+        }
       }).catch((err: unknown) => {
         this.playPromiseInFlight = false;
         const name = (err as { name?: string })?.name || '';

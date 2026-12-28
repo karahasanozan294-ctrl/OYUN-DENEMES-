@@ -1394,6 +1394,8 @@ export class NavalEngine {
     this.deckCrew = new DeckCrewSystem(spec, this.isLowSpec);
     model.root.add(this.deckCrew.group);
 
+    model.root.position.set(prevX, 0, prevZ);
+    model.root.rotation.y = prevHeading;
     this.scene.add(model.root);
     this.playerShip = {
       id: this.nextEntityId++,
@@ -1457,6 +1459,16 @@ export class NavalEngine {
       if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
       if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
     });
+
+    // Clear previous ship's Legendary battle audio/cutscene loop & re-arm for the newly selected active ship
+    this.bossMusic.stopImmediate();
+    this.cutsceneState = null;
+    this.foghornWasNearBoss = false;
+    this.foghornCooldown = 0;
+    this.warDrumTimer = 0;
+    if (!this.shipyardMode && !this.portModalOpen) {
+      this.syncLegendaryAudioAndCutscene(0, true);
+    }
   }
 
   public repairPlayerShip(): void {
@@ -1547,13 +1559,15 @@ export class NavalEngine {
     const findSafeCorner = (cx: number, cz: number, offset = 0): [number, number] => {
       const baseX = cx + offset;
       const baseZ = cz;
-      if (!this.isInsideIsland(baseX, baseZ, 52)) return [baseX, baseZ];
+      if (!this.isInsideIsland(baseX, baseZ, 52) && Math.hypot(baseX, baseZ) >= 720) {
+        return [baseX, baseZ];
+      }
       for (let r = 40; r <= 180; r += 35) {
         for (let a = 0; a < 8; a++) {
           const ang = (a / 8) * Math.PI * 2;
           const tx = baseX + Math.cos(ang) * r;
           const tz = baseZ + Math.sin(ang) * r;
-          if (!this.isInsideIsland(tx, tz, 52)) return [tx, tz];
+          if (!this.isInsideIsland(tx, tz, 52) && Math.hypot(tx, tz) >= 720) return [tx, tz];
         }
       }
       return [baseX, baseZ];
@@ -2182,6 +2196,9 @@ export class NavalEngine {
       for (let i = 0; i < this.enemyBroadsideArcs.length; i++) {
         this.enemyBroadsideArcs[i].mesh.visible = false;
       }
+    } else if (this.playerShip && !this.portModalOpen) {
+      // Immediately evaluate Legendary proximity audio/intro for whichever ship is now active
+      this.syncLegendaryAudioAndCutscene(0, true);
     }
   }
 
@@ -3443,6 +3460,13 @@ export class NavalEngine {
     }
 
     if (this.shipyardMode || this.portModalOpen) {
+      // Ensure legendary battle music stops cleanly when entering Shipyard or Port menu
+      if (this.bossMusic.isPlaying) {
+        this.bossMusic.stop();
+      }
+      if (this.bossMusic.isAudible) {
+        this.bossMusic.update(dt, this.audio.getAudioRouting());
+      }
       // Safe harbor showcase / docked city menu: gently bob ship, pause combat & movement
       if (this.shipyardMode) {
         this.playerShip.sailDeploy = THREE.MathUtils.damp(this.playerShip.sailDeploy, 1.0, 4.5, dt);
@@ -3561,56 +3585,15 @@ export class NavalEngine {
         }
       }
 
-      // Legendary Ship 600m Cinematic Intro Cutscene & Boss Battle Music trigger
-      if (this.cutsceneState) {
-        this.cutsceneState.timer -= dt;
-        if (this.cutsceneState.timer <= 0 || this.cutsceneState.ship.sinking) {
-          this.cutsceneState = null;
-        }
-      } else if (!this.playerShip.sinking && !this.boardingTargetShip) {
-        for (let i = 0; i < this.enemies.length; i++) {
-          const e = this.enemies[i];
-          if (e.sinking || !e.legendaryId || this.introducedLegendaryIds.has(e.legendaryId)) continue;
-          const d = Math.hypot(e.x - this.playerShip.x, e.z - this.playerShip.z);
-          if (d <= 600) {
-            this.introducedLegendaryIds.add(e.legendaryId);
-            const legDef = getLegendaryById(e.legendaryId);
-            this.cutsceneState = {
-              ship: e,
-              timer: 3.5,
-              duration: 3.5,
-              name: e.spec.name,
-              subtitle: legDef?.subtitle || e.bossSubtitle || 'EFSANEVİ GEMİ',
-            };
-            this.bossMusic.start();
-            this.audio.playLegendaryFoghorn(1.0);
-            break;
-          }
-        }
-      }
+      // Dynamic Legendary Ship intro cutscene & battle music using the currently active player ship
+      this.syncLegendaryAudioAndCutscene(dt, false);
 
-      // Maintain Legendary battle music while near any active legendary ship (+ smooth 2s fade-out)
-      const nearAliveLegendary = this.enemies.some(
-        (e) =>
-          !e.sinking &&
-          Boolean(e.legendaryId) &&
-          Math.hypot(e.x - this.playerShip.x, e.z - this.playerShip.z) <= 680
-      );
-      if (nearAliveLegendary || this.cutsceneState) {
-        if (!this.bossMusic.isPlaying) this.bossMusic.start();
-      } else if (this.bossMusic.isPlaying) {
-        this.bossMusic.stop();
-      }
-      if (this.bossMusic.isAudible) {
-        this.bossMusic.update(dt, this.audio.getAudioRouting());
-      }
-
-      // Sea Shanties auto-play out of combat at Full Sail (paused during boss music & cutscenes)
+      // Sea Shanties auto-play out of combat at Full Sail (silenced during boss music & cutscenes)
       const inCombatNow = this.isPlayerInCombat();
       this.shantyPlayer.update(
         dt,
         !inCombatNow &&
-          !this.bossMusic.isPlaying &&
+          !this.bossMusic.isAudible &&
           !this.cutsceneState &&
           this.sailLevel === 2 &&
           !this.playerShip.sinking &&
@@ -5456,7 +5439,7 @@ export class NavalEngine {
             this.showBanner(`${survivingTwin.spec.name} ÖFKELENDİ! Alevli güllelerle hızlandı!`);
           } else if (legDef) {
             this.defeatedLegendaryIds.add(legDef.id);
-            this.bossMusic.stop();
+            this.bossMusic.stopImmediate();
             this.bossMusic.playVictoryFanfare(this.audio.getAudioRouting());
             this.audio.playQuestComplete();
             this.callbacks.onLegendaryDefeated?.(
@@ -6047,6 +6030,75 @@ export class NavalEngine {
           }
         : null,
     });
+  }
+
+  private getActivePlayerPosition(): { x: number; z: number } {
+    const active = this.playerShip;
+    if (!active) return { x: this.currentRegion.spawnX, z: this.currentRegion.spawnZ };
+    return { x: active.x, z: active.z };
+  }
+
+  private syncLegendaryAudioAndCutscene(dt: number, immediateCheck = false): void {
+    const activeShip = this.playerShip;
+    if (!activeShip) return;
+    const pos = this.getActivePlayerPosition();
+
+    // Advance or trigger cinematic intro cutscene relative to the active player ship
+    if (this.cutsceneState) {
+      this.cutsceneState.timer -= dt;
+      if (this.cutsceneState.timer <= 0 || this.cutsceneState.ship.sinking) {
+        this.cutsceneState = null;
+      }
+    } else if (
+      !activeShip.sinking &&
+      !this.boardingTargetShip &&
+      !this.shipyardMode &&
+      !this.portModalOpen
+    ) {
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (e.sinking || !e.legendaryId || this.introducedLegendaryIds.has(e.legendaryId)) continue;
+        const d = Math.hypot(e.x - pos.x, e.z - pos.z);
+        if (d <= 600) {
+          this.introducedLegendaryIds.add(e.legendaryId);
+          const legDef = getLegendaryById(e.legendaryId);
+          this.cutsceneState = {
+            ship: e,
+            timer: 3.5,
+            duration: 3.5,
+            name: e.spec.name,
+            subtitle: legDef?.subtitle || e.bossSubtitle || 'EFSANEVİ GEMİ',
+          };
+          this.bossMusic.start();
+          this.audio.playLegendaryFoghorn(1.0);
+          break;
+        }
+      }
+    }
+
+    // Strict Legendary battle music hysteresis based on active player ship position:
+    // - Never plays at spawn / open sea
+    // - Starts with 2s fade-in at <= 650m
+    // - Stops with 2.5s fade-out + rewind at > 850m
+    let nearestLegendaryDist = Infinity;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (e.sinking || !e.legendaryId) continue;
+      const d = Math.hypot(e.x - pos.x, e.z - pos.z);
+      if (d < nearestLegendaryDist) nearestLegendaryDist = d;
+    }
+
+    if (activeShip.sinking) {
+      if (this.bossMusic.isAudible) this.bossMusic.stopImmediate();
+    } else if (nearestLegendaryDist <= 650) {
+      if (!this.bossMusic.isPlaying) this.bossMusic.start();
+    } else if (nearestLegendaryDist > 850) {
+      if (this.bossMusic.isPlaying) this.bossMusic.stop();
+    }
+
+    if (this.bossMusic.isAudible) {
+      this.bossMusic.update(immediateCheck ? 0.016 : dt, this.audio.getAudioRouting());
+    }
   }
 
   public setCustomBossMusic(blob: Blob | null, name?: string): void {

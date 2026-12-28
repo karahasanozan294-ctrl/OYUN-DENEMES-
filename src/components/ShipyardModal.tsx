@@ -235,34 +235,34 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
         aria-label="Gemiyi döndürmek için sürükle"
       />
 
-      {/* Compact Top Bar */}
+      {/* Compact Single-Row Top Bar */}
       <header
-        className="pointer-events-none fixed inset-x-0 top-0 z-50 flex flex-col gap-2 px-3 pt-3 sm:px-5 sm:pt-4"
-        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+        className="shipyard-header pointer-events-none fixed inset-x-0 top-0 z-50 flex flex-col gap-1 px-2.5 pt-2 sm:px-5 sm:pt-3"
+        style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
       >
-        <div className="pointer-events-auto flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-[#07101a]/88 px-3 py-2 shadow-xl">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <Anchor className="h-5 w-5 shrink-0 text-amber-400" />
+        <div className="shipyard-topbar pointer-events-auto flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-[#07101a]/88 px-2.5 py-1.5 shadow-xl">
+          <div className="flex min-w-0 items-center gap-2">
+            <Anchor className="h-4 w-4 shrink-0 text-amber-400 sm:h-5 sm:w-5" />
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h2 className="truncate font-display text-sm font-bold tracking-wide text-amber-100 sm:text-base">
+              <div className="flex items-center gap-1.5">
+                <h2 className="truncate font-display text-xs font-bold tracking-wide text-amber-100 sm:text-base">
                   {activeShip.name}
                 </h2>
-                {activeShip.isLegendary && <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />}
+                {activeShip.isLegendary && <Crown className="h-3 w-3 shrink-0 text-amber-400 sm:h-3.5 sm:w-3.5" />}
               </div>
-              <div className="flex items-center gap-2 text-[11px] text-slate-300 font-mono-num">
-                <span className="inline-flex items-center gap-1 font-semibold text-amber-300">
-                  <Coins className="h-3 w-3" />
+              <div className="flex items-center gap-1.5 text-[10px] text-slate-300 font-mono-num sm:text-[11px]">
+                <span className="inline-flex items-center gap-1 font-semibold text-amber-300 whitespace-nowrap">
+                  <Coins className="h-2.5 w-2.5 sm:h-3 sm:w-3" />
                   {progress.gold.toLocaleString('tr-TR')} Altın
                 </span>
                 <span aria-hidden="true" className="text-slate-600">·</span>
-                <span>{hpPct}% Gövde</span>
+                <span className="whitespace-nowrap">{hpPct}% Gövde</span>
               </div>
             </div>
           </div>
 
-          {/* Desktop Quick Camera Angles */}
-          <div className="hidden items-center gap-1 rounded-lg border border-slate-700/70 bg-[#0b1826]/90 p-1 md:flex">
+          {/* Inline Camera Angle Buttons (Desktop & Landscape Mobile) */}
+          <div className="flex items-center gap-0.5 rounded-lg border border-slate-700/70 bg-[#0b1826]/90 p-0.5 shrink-0">
             {([
               ['overview', 'Genel'],
               ['prow', 'Pruva'],
@@ -272,7 +272,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                 key={id}
                 type="button"
                 onClick={() => handleFocus(id)}
-                className={`min-h-[34px] rounded-md px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                className={`min-h-[28px] rounded-md px-2 text-[10.5px] font-semibold transition-colors whitespace-nowrap sm:min-h-[32px] sm:px-3 sm:text-xs ${
                   focusAngle === id
                     ? 'bg-amber-500 text-slate-950'
                     : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -286,42 +286,20 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500 px-3.5 text-xs font-bold text-slate-950 shadow-sm hover:bg-amber-400 transition-colors whitespace-nowrap sm:text-sm"
+            className="flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500 px-2.5 text-[11px] font-bold text-slate-950 shadow-sm hover:bg-amber-400 transition-colors whitespace-nowrap sm:min-h-[40px] sm:px-3.5 sm:text-sm"
           >
             <span className="hidden sm:inline">Denize Açıl</span>
-            <X className="h-4 w-4 sm:h-4 sm:w-4" />
+            <X className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
           </button>
         </div>
 
-        {/* Mobile Quick Camera Angles & Quiet Drag Hint */}
-        <div className="flex items-center justify-between gap-2 px-0.5 md:justify-center">
-          <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-slate-700/70 bg-[#07101a]/84 p-1 md:hidden">
-            {([
-              ['overview', 'Genel'],
-              ['prow', 'Pruva'],
-              ['sails', 'Yelken'],
-            ] as const).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => handleFocus(id)}
-                className={`min-h-[34px] rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                  focusAngle === id
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-300 hover:text-white'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          {!hasDragged && (
-            <span className="text-[11px] font-medium tracking-wide text-slate-200/80 drop-shadow">
+        {!hasDragged && (
+          <div className="hidden justify-center sm:flex">
+            <span className="text-[10.5px] font-medium tracking-wide text-slate-200/75 drop-shadow">
               Döndürmek için sürükle · Yakınlaştır
             </span>
-          )}
-        </div>
+          </div>
+        )}
       </header>
 
       {/* Bottom Translucent Nautical Customization Drawer */}
@@ -329,22 +307,22 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
         className="fixed inset-x-0 bottom-0 z-50 flex flex-col border-t border-amber-500/35 bg-[#07101a]/90 shadow-2xl"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        {/* Tab Strip + Collapse Handle */}
-        <div className="flex items-center justify-between gap-2 border-b border-slate-800/90 px-2.5 py-1.5 sm:px-4">
-          <div className="flex min-w-0 items-center gap-1 overflow-x-auto">
+        {/* Compact Tab Strip + Inline Fleet Filter + Collapse Handle */}
+        <div className="shipyard-tabbar flex items-center justify-between gap-1.5 border-b border-slate-800/90 px-2.5 py-1 sm:px-4 sm:py-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto custom-scroll">
             <button
               type="button"
               onClick={() => {
                 setTab('cosmetics');
                 setCollapsed(false);
               }}
-              className={`flex min-h-[42px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors sm:px-4 sm:text-sm ${
+              className={`shipyard-tab-btn flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors sm:min-h-[38px] sm:gap-1.5 sm:px-3.5 sm:text-xs ${
                 tab === 'cosmetics' && !collapsed
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-200 hover:bg-slate-800/80'
               }`}
             >
-              <Palette className="h-4 w-4 shrink-0" />
+              <Palette className="h-3.5 w-3.5 shrink-0" />
               Görünüm
             </button>
             <button
@@ -353,13 +331,13 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                 setTab('upgrades');
                 setCollapsed(false);
               }}
-              className={`flex min-h-[42px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors sm:px-4 sm:text-sm ${
+              className={`shipyard-tab-btn flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors sm:min-h-[38px] sm:gap-1.5 sm:px-3.5 sm:text-xs ${
                 tab === 'upgrades' && !collapsed
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-200 hover:bg-slate-800/80'
               }`}
             >
-              <Hammer className="h-4 w-4 shrink-0" />
+              <Hammer className="h-3.5 w-3.5 shrink-0" />
               Yükseltme
             </button>
             <button
@@ -368,30 +346,54 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                 setTab('fleet');
                 setCollapsed(false);
               }}
-              className={`flex min-h-[42px] items-center gap-1.5 rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors sm:px-4 sm:text-sm ${
+              className={`shipyard-tab-btn flex min-h-[32px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[11px] font-bold whitespace-nowrap transition-colors sm:min-h-[38px] sm:gap-1.5 sm:px-3.5 sm:text-xs ${
                 tab === 'fleet' && !collapsed
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-200 hover:bg-slate-800/80'
               }`}
             >
-              <Ship className="h-4 w-4 shrink-0" />
+              <Ship className="h-3.5 w-3.5 shrink-0" />
               Filo
             </button>
+
+            {tab === 'fleet' && !collapsed && (
+              <>
+                <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-slate-700/80" />
+                {([
+                  ['all', 'Tümü'],
+                  ['standard', 'Savaş'],
+                  ['legendary', 'Efsanevi'],
+                ] as const).map(([fId, label]) => (
+                  <button
+                    key={fId}
+                    type="button"
+                    onClick={() => setFleetFilter(fId)}
+                    className={`shipyard-filter-btn min-h-[28px] shrink-0 rounded-md px-2 text-[10.5px] font-bold whitespace-nowrap transition-colors sm:min-h-[32px] sm:px-2.5 sm:text-xs ${
+                      fleetFilter === fId
+                        ? 'border border-amber-400/70 bg-amber-500/25 text-amber-200'
+                        : 'border border-slate-700/70 bg-[#0d1c2d] text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
 
           <button
             type="button"
             onClick={() => setCollapsed((v) => !v)}
-            className="flex min-h-[42px] min-w-[42px] shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-[#0d1c2d]/90 text-slate-200 hover:border-amber-500/40 hover:text-amber-200 transition-colors"
+            className="shipyard-tab-btn flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center rounded-lg border border-slate-700/80 bg-[#0d1c2d]/90 text-slate-200 hover:border-amber-500/40 hover:text-amber-200 transition-colors sm:min-h-[36px] sm:min-w-[36px]"
             aria-label={collapsed ? 'Paneli aç' : 'Paneli küçült'}
           >
-            {collapsed ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+            {collapsed ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
         </div>
 
         {/* Scrollable Drawer Body */}
         {!collapsed && (
-          <div className="max-h-[40dvh] overflow-y-auto px-3 py-3 custom-scroll sm:max-h-[36dvh] sm:px-5">
+          <div className="shipyard-body max-h-[48dvh] overflow-y-auto px-2 py-2 custom-scroll sm:max-h-[40dvh] sm:px-5 sm:py-2.5">
             {tab === 'cosmetics' && (
               <div className="space-y-3.5">
                 {/* Hull Style */}
@@ -727,29 +729,8 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
             )}
 
             {tab === 'fleet' && (
-              <div className="space-y-2.5">
-                <div className="flex items-center gap-1.5 px-[20px]">
-                  {([
-                    ['all', 'Tümü'],
-                    ['standard', 'Savaş'],
-                    ['legendary', 'Efsanevi'],
-                  ] as const).map(([fId, label]) => (
-                    <button
-                      key={fId}
-                      type="button"
-                      onClick={() => setFleetFilter(fId)}
-                      className={`min-h-[38px] rounded-lg px-3 text-xs font-bold whitespace-nowrap transition-colors ${
-                        fleetFilter === fId
-                          ? 'bg-amber-500 text-slate-950'
-                          : 'border border-slate-700/80 bg-[#0d1c2d] text-slate-300 hover:text-white'
-                      }`}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex gap-2.5 overflow-x-auto pb-2.5 px-[20px] touch-pan-x custom-scroll">
+              <div className="space-y-2">
+                <div className="flex gap-2 overflow-x-auto pb-1.5 px-[20px] touch-pan-x custom-scroll">
                   {filteredShips.map((ship) => {
                     const permanentlyOwned = ship.cost === 0 || progress.unlockedShips.includes(ship.id);
                     const unlocked = devFreeShips || permanentlyOwned;
@@ -760,23 +741,23 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                     return (
                       <div
                         key={ship.id}
-                        className={`flex w-[210px] shrink-0 flex-col justify-between gap-2 rounded-xl border p-2.5 ${
+                        className={`shipyard-ship-card flex w-[196px] shrink-0 flex-col justify-between gap-1.5 rounded-xl border p-2 sm:w-[210px] sm:p-2.5 ${
                           active
                             ? 'border-amber-400 bg-amber-950/30'
                             : 'border-slate-700/80 bg-[#0d1c2d]/90'
                         }`}
                       >
                         <div>
-                          <div className="flex items-center gap-1.5">
-                            {ship.isLegendary && <Crown className="h-3.5 w-3.5 shrink-0 text-amber-400" />}
-                            <span className="truncate font-display text-xs font-bold text-white">
+                          <div className="flex items-center gap-1">
+                            {ship.isLegendary && <Crown className="h-3 w-3 shrink-0 text-amber-400" />}
+                            <span className="truncate font-display text-[11px] font-bold text-white sm:text-xs">
                               {ship.name}
                             </span>
                           </div>
-                          <div className="mt-0.5 text-[10.5px] text-slate-400">
+                          <div className="truncate text-[10px] text-slate-400">
                             {ship.className} · {ship.cannonPairsPerSide * 2} Top
                           </div>
-                          <div className="mt-1.5 grid grid-cols-2 gap-1 text-[10.5px] font-mono-num text-slate-200">
+                          <div className="mt-1 grid grid-cols-2 gap-x-2 gap-y-0.5 text-[10px] font-mono-num text-slate-200 sm:text-[10.5px]">
                             <span>Can: {sStats.maxHp}</span>
                             <span>Hız: {Math.round(sStats.maxSpeed * 0.65)}kt</span>
                             <span>Borda: {sStats.broadsideDmg}</span>
@@ -785,14 +766,14 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                         </div>
 
                         {active ? (
-                          <div className="flex min-h-[36px] items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 text-xs font-bold text-emerald-300">
+                          <div className="shipyard-ship-action flex min-h-[32px] items-center justify-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-950/60 text-[11px] font-bold text-emerald-300">
                             <Check className="h-3.5 w-3.5" /> Aktif Gemi
                           </div>
                         ) : unlocked ? (
                           <button
                             type="button"
                             onClick={() => onSelectShip(ship.id)}
-                            className="min-h-[36px] w-full rounded-lg bg-amber-500 text-xs font-bold text-slate-950 hover:bg-amber-400 transition-colors"
+                            className="shipyard-ship-action min-h-[32px] w-full rounded-lg bg-amber-500 text-[11px] font-bold text-slate-950 hover:bg-amber-400 transition-colors"
                           >
                             Bu Gemiyi Seç
                           </button>
@@ -801,7 +782,7 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                             type="button"
                             onClick={() => onBuyShip(ship)}
                             disabled={!canBuy}
-                            className={`min-h-[36px] w-full rounded-lg text-xs font-bold transition-colors font-mono-num ${
+                            className={`shipyard-ship-action min-h-[32px] w-full rounded-lg text-[11px] font-bold transition-colors font-mono-num ${
                               canBuy
                                 ? 'bg-amber-500 text-slate-950 hover:bg-amber-400'
                                 : 'bg-slate-800 text-slate-500 cursor-not-allowed'
