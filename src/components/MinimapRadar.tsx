@@ -230,6 +230,54 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
         }
       }
 
+      // 5c. Coastal Enemy / Friendly Forts (red/emerald squares)
+      if (snap.forts) {
+        for (let i = 0; i < snap.forts.length; i++) {
+          const ft = snap.forts[i];
+          const [rx, ry] = toRadar(ft.x, ft.z);
+          const dist = Math.hypot(rx, ry);
+          const clampR = innerR - 4;
+          const px = dist > clampR ? (rx / dist) * clampR : rx;
+          const py = dist > clampR ? (ry / dist) * clampR : ry;
+          ctx.save();
+          ctx.translate(cx + px, cy + py);
+          ctx.fillStyle = ft.captured ? '#10b981' : '#e11d48';
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = 1.0;
+          ctx.fillRect(-3.8, -3.8, 7.6, 7.6);
+          ctx.strokeRect(-3.8, -3.8, 7.6, 7.6);
+          ctx.restore();
+        }
+      }
+
+      // 5d. Golden Shipwreck Salvage Sites (pulsing gold diamonds)
+      if (snap.wrecks) {
+        for (let i = 0; i < snap.wrecks.length; i++) {
+          const wk = snap.wrecks[i];
+          const [rx, ry] = toRadar(wk.x, wk.z);
+          const dist = Math.hypot(rx, ry);
+          const clampR = innerR - 3;
+          const px = dist > clampR ? (rx / dist) * clampR : rx;
+          const py = dist > clampR ? (ry / dist) * clampR : ry;
+          const sc = 0.85 + Math.sin(nowSec * 5 + i) * 0.18;
+          ctx.save();
+          ctx.translate(cx + px, cy + py);
+          ctx.scale(sc, sc);
+          ctx.beginPath();
+          ctx.moveTo(0, -4);
+          ctx.lineTo(3.4, 0);
+          ctx.lineTo(0, 4);
+          ctx.lineTo(-3.4, 0);
+          ctx.closePath();
+          ctx.fillStyle = '#fde047';
+          ctx.fill();
+          ctx.strokeStyle = '#78350f';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
       // 6. Edge-Clamped Floating Loot Dots (gold / turquoise / orange)
       if (snap.loots) {
         for (let i = 0; i < snap.loots.length; i++) {
@@ -300,6 +348,35 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud }) => {
           ctx.fill();
           ctx.strokeStyle = '#07131e';
           ctx.lineWidth = 0.7;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // 7b. Corner Legendary Ship compass badges
+      if (snap.legendaryMarkers && snap.legendaryMarkers.length > 0) {
+        for (let i = 0; i < snap.legendaryMarkers.length; i++) {
+          const leg = snap.legendaryMarkers[i];
+          if (leg.defeated) continue;
+          const [rx, ry] = toRadar(leg.x, leg.z);
+          const dist = Math.hypot(rx, ry);
+          const clampR = innerR - 1;
+          const px = dist > clampR ? (rx / dist) * clampR : rx;
+          const py = dist > clampR ? (ry / dist) * clampR : ry;
+          const pulse = 0.85 + 0.18 * Math.sin(nowSec * 6.0 + i);
+          ctx.save();
+          ctx.translate(cx + px, cy + py);
+          ctx.scale(pulse, pulse);
+          ctx.beginPath();
+          ctx.moveTo(0, -5);
+          ctx.lineTo(4.2, 0);
+          ctx.lineTo(0, 5);
+          ctx.lineTo(-4.2, 0);
+          ctx.closePath();
+          ctx.fillStyle = '#9f1239';
+          ctx.fill();
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 1.2;
           ctx.stroke();
           ctx.restore();
         }

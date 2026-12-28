@@ -48,6 +48,10 @@ export interface PlayerProgress {
   tradeCargo: Record<TradeGoodId, number>;
   crewMorale: number;
   activeBountyId: string | null;
+  defeatedLegendaryIds: string[];
+  capturedFortIds: string[];
+  exploredCells: string[];
+  shantyEnabled: boolean;
 }
 
 const DEFAULT_UPGRADES: UpgradeLevels = {
@@ -109,6 +113,10 @@ export const DEFAULT_PROGRESS: PlayerProgress = {
   tradeCargo: { rum: 0, spices: 0, cloth: 0 },
   crewMorale: 85,
   activeBountyId: null,
+  defeatedLegendaryIds: [],
+  capturedFortIds: [],
+  exploredCells: ['0_0'],
+  shantyEnabled: true,
 };
 
 export function loadProgress(): PlayerProgress {
@@ -194,6 +202,16 @@ export function loadProgress(): PlayerProgress {
           ? Math.max(40, Math.min(100, Math.round(parsed.crewMorale)))
           : 85,
       activeBountyId: typeof parsed.activeBountyId === 'string' ? parsed.activeBountyId : null,
+      defeatedLegendaryIds: Array.isArray(parsed.defeatedLegendaryIds)
+        ? Array.from(new Set(parsed.defeatedLegendaryIds.filter((v): v is string => typeof v === 'string')))
+        : [],
+      capturedFortIds: Array.isArray(parsed.capturedFortIds)
+        ? Array.from(new Set(parsed.capturedFortIds.filter((v): v is string => typeof v === 'string')))
+        : [],
+      exploredCells: Array.isArray(parsed.exploredCells)
+        ? Array.from(new Set(parsed.exploredCells.filter((v): v is string => typeof v === 'string'))).slice(0, 600)
+        : ['0_0'],
+      shantyEnabled: typeof parsed.shantyEnabled === 'boolean' ? parsed.shantyEnabled : true,
     };
   } catch {
     return structuredClone(DEFAULT_PROGRESS);

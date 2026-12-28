@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { BoardingModal } from './components/BoardingModal';
 import { CrewModal } from './components/CrewModal';
 import { GameHUD } from './components/GameHUD';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -7,7 +8,7 @@ import { ShipyardModal, CosmeticCategory } from './components/ShipyardModal';
 import { WorldMapModal } from './components/WorldMapModal';
 import { GameHudSnapshot, NavalEngine } from './game/NavalEngine';
 import { CaptainSpec, CrewMemberSpec, CrewRole } from './game/crewData';
-import { FigureheadId, HullStyleId, SailColorId, SailEmblemId } from './game/customizationData';
+import { FigureheadId, HULL_STYLES, HullStyleId, SAIL_COLORS, SailColorId, SailEmblemId } from './game/customizationData';
 import { AlliedShipSpec, FleetOrderMode, MAX_ALLIED_FLEET } from './game/fleetQuestData';
 import {
   BountyContractDef,
@@ -20,6 +21,7 @@ import { WorldRegionId, getRegionById } from './game/regions';
 import {
   GraphicsSettings,
   QualityPreset,
+  SHIPS_CATALOG,
   ShipSpec,
   UpgradeKey,
   WeatherType,
@@ -97,6 +99,7 @@ const INITIAL_HUD: GameHudSnapshot = {
   waveEnemiesLeft: 0,
   bestWave: 1,
   bossHud: null,
+  legendaryMarkers: [],
   activeQuest: {
     id: 'sink_enemies',
     title: '3 Düşman Gemisi Batır',
@@ -110,6 +113,24 @@ const INITIAL_HUD: GameHudSnapshot = {
   safeHarborName: null,
   dockablePort: null,
   inHostilePortRange: false,
+  forts: [],
+  fortSiegeHud: null,
+  wrecks: [],
+  salvageHud: null,
+  volleyResetCd: 0,
+  volleyResetMaxCd: 24,
+  boardableEnemy: null,
+  heavyAmmo: 15,
+  heavyMaxAmmo: 15,
+  enemyInHeavyRange: false,
+  swivelTarget: null,
+  shantyPlaying: false,
+  shantyTrackTitle: 'Drunken Sailor',
+  shantyEnabled: true,
+  activeWaypoint: null,
+  inCombat: false,
+  exploredCells: ['0_0'],
+  boardingTarget: null,
 };
 
 export function App() {
@@ -117,6 +138,7 @@ export function App() {
   const engineRef = useRef<NavalEngine | null>(null);
 
   const [progress, setProgress] = useState<PlayerProgress>(() => loadProgress());
+  const progressRef = useRef<PlayerProgress>(progress);
   const [hud, setHud] = useState<GameHudSnapshot>(INITIAL_HUD);
   const [shipyardOpen, setShipyardOpen] = useState(false);
   const [crewOpen, setCrewOpen] = useState(false);
@@ -124,8 +146,9 @@ export function App() {
   const [activePortId, setActivePortId] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
 
-  // Sync progress changes to localStorage
+  // Sync progress changes to localStorage & ref
   useEffect(() => {
+    progressRef.current = progress;
     saveProgress(progress);
   }, [progress]);
 
@@ -159,6 +182,10 @@ export function App() {
         completedQuests: initial.completedQuests,
         activeQuestId: initial.activeQuestId,
         activeQuestProgress: initial.activeQuestProgress,
+        defeatedLegendaryIds: initial.defeatedLegendaryIds,
+        capturedFortIds: initial.capturedFortIds,
+        exploredCells: initial.exploredCells,
+        shantyEnabled: initial.shantyEnabled,
       },
       {
         onHudUpdate: (snapshot) => setHud(snapshot),
@@ -182,6 +209,20 @@ export function App() {
             ...prev,
             gold: prev.gold + rewardGold,
             activeBountyId: prev.activeBountyId === bountyId ? null : prev.activeBountyId,
+          }));
+        },
+        onLegendaryDefeated: (legendaryId, _name, rewardGold, rewardInfamy, rewardHull, rewardSail) => {
+          setProgress((prev) => ({
+            ...prev,
+            gold: prev.gold + rewardGold,
+            infamy: prev.infamy + rewardInfamy,
+            shipsSunk: prev.shipsSunk + 1,
+            defeatedLegendaryIds: Array.from(new Set([...(prev.defeatedLegendaryIds || []), legendaryId])),
+            ownedCosmetics: {
+              ...prev.ownedCosmetics,
+              hullStyles: Array.from(new Set([...prev.ownedCosmetics.hullStyles, rewardHull])),
+              sailColors: Array.from(new Set([...prev.ownedCosmetics.sailColors, rewardSail])),
+            },
           }));
         },
         onQuestReward: (gold, nextQuestId, completedTotal) => {
@@ -212,6 +253,102 @@ export function App() {
         onContextLost: (lost) => setContextLost(lost),
         onWeatherAutoChange: (weather) => {
           setProgress((prev) => ({ ...prev, weather }));
+        },
+        onFortCaptured: (fortId, _fortName, rewardGold) => {
+          setProgress((prev) => ({
+            ...prev,
+            gold: prev.gold + rewardGold,
+            infamy: prev.infamy + 450,
+            capturedFortIds: Array.from(new Set([...(prev.capturedFortIds || []), fortId])),
+          }));
+        },
+        onWreckSalvaged: (_wreckId, _wreckName, rewardGold, hasBlueprint) => {
+          setProgress((prev) => {
+            if (!hasBlueprint) {
+              return { ...prev, gold: prev.gold + rewardGold };
+            }
+            const lockedShips = SHIPS_CATALOG.filter((s) => !prev.unlockedShips.includes(s.id));
+            if (lockedShips.length === 0) {
+              return { ...prev, gold: prev.gold + rewardGold + 600 };
+            }
+            const picked = lockedShips[Math.floor(Math.random() * lockedShips.length)];
+            return {
+              ...prev,
+              gold: prev.gold + rewardGold,
+              unlockedShips: [...prev.unlockedShips, picked.id],
+              upgrades: {
+                ...prev.upgrades,
+                [picked.id]: prev.upgrades[picked.id] || {
+                  hull: 1,
+                  broadside: 1,
+                  heavy: 1,
+                  mortar: 1,
+                  sails: 1,
+                },
+              },
+            };
+          });
+        },
+        onBoardRecruitEnemy: (_shipName, shipClass) => {
+          const cur = progressRef.current;
+          if (cur.ownedFleetIds.length >= MAX_ALLIED_FLEET) return false;
+          const preferred =
+            shipClass === 'galleon'
+              ? 'ally_galleon'
+              : shipClass === 'frigate'
+              ? 'ally_frigate'
+              : shipClass === 'brig'
+              ? 'ally_brig'
+              : 'ally_schooner';
+          const fallbackOrder = ['ally_schooner', 'ally_brig', 'ally_frigate', 'ally_galleon'];
+          const pickId = !cur.ownedFleetIds.includes(preferred)
+            ? preferred
+            : fallbackOrder.find((id) => !cur.ownedFleetIds.includes(id));
+          if (!pickId) return false;
+          const nextIds = [...cur.ownedFleetIds, pickId];
+          engineRef.current?.syncAlliedFleet(nextIds, cur.fleetOrder);
+          setProgress((prev) =>
+            prev.ownedFleetIds.includes(pickId) || prev.ownedFleetIds.length >= MAX_ALLIED_FLEET
+              ? prev
+              : { ...prev, ownedFleetIds: [...prev.ownedFleetIds, pickId] }
+          );
+          return true;
+        },
+        onExploredCell: (cellKey) => {
+          setProgress((prev) =>
+            prev.exploredCells?.includes(cellKey)
+              ? prev
+              : { ...prev, exploredCells: [...(prev.exploredCells || ['0_0']), cellKey] }
+          );
+        },
+        onShantyToggle: (enabled) => {
+          setProgress((prev) => ({ ...prev, shantyEnabled: enabled }));
+        },
+        onBoardingReward: (choice, _targetName, shipClass) => {
+          if (choice !== 'recruit') return false;
+          const cur = progressRef.current;
+          if (cur.ownedFleetIds.length >= MAX_ALLIED_FLEET) return false;
+          const preferred =
+            shipClass === 'galleon'
+              ? 'ally_galleon'
+              : shipClass === 'frigate'
+              ? 'ally_frigate'
+              : shipClass === 'brig'
+              ? 'ally_brig'
+              : 'ally_schooner';
+          const fallbackOrder = ['ally_schooner', 'ally_brig', 'ally_frigate', 'ally_galleon'];
+          const pickId = !cur.ownedFleetIds.includes(preferred)
+            ? preferred
+            : fallbackOrder.find((id) => !cur.ownedFleetIds.includes(id));
+          if (!pickId) return false;
+          const nextIds = [...cur.ownedFleetIds, pickId];
+          engineRef.current?.syncAlliedFleet(nextIds, cur.fleetOrder);
+          setProgress((prev) =>
+            prev.ownedFleetIds.includes(pickId) || prev.ownedFleetIds.length >= MAX_ALLIED_FLEET
+              ? prev
+              : { ...prev, ownedFleetIds: [...prev.ownedFleetIds, pickId] }
+          );
+          return true;
         },
       }
     );
@@ -318,6 +455,14 @@ export function App() {
         } as const;
         const listKey = ownedKeyMap[category];
         const currentOwned = prev.ownedCosmetics[listKey] as string[];
+        const isLegendaryLocked =
+          (category === 'hullStyle' &&
+            Boolean(HULL_STYLES.find((h) => h.id === id)?.lockedByLegendary) &&
+            !currentOwned.includes(id)) ||
+          (category === 'sailColor' &&
+            Boolean(SAIL_COLORS.find((s) => s.id === id)?.lockedByLegendary) &&
+            !currentOwned.includes(id));
+        if (isLegendaryLocked) return prev;
         const alreadyOwned = cost === 0 || currentOwned.includes(id);
 
         if (!alreadyOwned && prev.gold < cost) return prev;
@@ -622,6 +767,12 @@ export function App() {
         onFireChain={() => engineRef.current?.fireChainShot()}
         onActivateBrace={() => engineRef.current?.activateBrace()}
         onActivateAbility={() => engineRef.current?.activateShipAbility()}
+        onActivateVolleyReset={() => engineRef.current?.activateVolleyReset()}
+        onFireSwivel={() => engineRef.current?.fireSwivelGun()}
+        onToggleShanty={() => engineRef.current?.toggleShanty()}
+        onNextShanty={() => engineRef.current?.nextShanty()}
+        onClearWaypoint={() => engineRef.current?.clearWaypoint()}
+        onBoardEnemy={() => engineRef.current?.startBoardingBattle()}
         onCycleSail={() => engineRef.current?.cycleSailLevel()}
         onSetSailLevel={(lvl) => engineRef.current?.setSailLevel(lvl)}
         onTouchControls={(steer, throttle) => engineRef.current?.setTouchControls(steer, throttle)}
@@ -640,13 +791,28 @@ export function App() {
         />
       )}
 
-      {/* World Atlas & Region Travel Map */}
+      {/* World Atlas & Parchment Open-World Map */}
       {mapOpen && (
         <WorldMapModal
           hud={hud}
           currentRegionId={progress.regionId}
           onClose={() => setMapOpen(false)}
           onTravelRegion={handleTravelRegion}
+          onSetWaypoint={(wp) => engineRef.current?.setWaypoint(wp)}
+          onClearWaypoint={() => engineRef.current?.clearWaypoint()}
+          onFastTravelFort={(fortId) => engineRef.current?.fastTravelToFort(fortId)}
+        />
+      )}
+
+      {/* Boarding Deck Battle Mini-Game Modal */}
+      {hud.boardingTarget && (
+        <BoardingModal
+          target={hud.boardingTarget}
+          onPlaySwivel={() => engineRef.current?.audio.playSwivelFire(1.0)}
+          onPlayExplosion={() => engineRef.current?.audio.playBarrelExplosion(1.0)}
+          onPlayCharge={() => engineRef.current?.audio.playCrewWarCry(1.0)}
+          onComplete={(choice) => engineRef.current?.completeBoardingBattle(choice)}
+          onCancel={() => engineRef.current?.cancelBoardingBattle()}
         />
       )}
 

@@ -1,5 +1,21 @@
-export type HullStyleId = 'classic' | 'black_crimson' | 'royal_navy' | 'ivory_galleon';
-export type SailColorId = 'default' | 'linen' | 'crimson' | 'midnight';
+export type HullStyleId =
+  | 'classic'
+  | 'black_crimson'
+  | 'royal_navy'
+  | 'ivory_galleon'
+  | 'el_impoluto_iron'
+  | 'dama_negra_obsidian'
+  | 'hms_prince_royal'
+  | 'twins_inferno';
+export type SailColorId =
+  | 'default'
+  | 'linen'
+  | 'crimson'
+  | 'midnight'
+  | 'impoluto_blood'
+  | 'dama_negra_gold'
+  | 'hms_prince_mist'
+  | 'twins_flame';
 export type SailEmblemId = 'default' | 'skull' | 'kraken' | 'compass' | 'crown';
 export type FigureheadId = 'default' | 'eagle' | 'mermaid' | 'dragon' | 'skull';
 
@@ -25,6 +41,7 @@ export interface HullStyleSpec {
   swatchPrimary: string;
   swatchStripe: string;
   trimHex: number;
+  lockedByLegendary?: string;
 }
 
 export interface SailColorSpec {
@@ -34,6 +51,7 @@ export interface SailColorSpec {
   hex: number;
   swatchHex: string;
   defaultEmblemHex: number;
+  lockedByLegendary?: string;
 }
 
 export interface SailEmblemSpec {
@@ -86,6 +104,46 @@ export const HULL_STYLES: HullStyleSpec[] = [
     swatchStripe: '#7d5724',
     trimHex: 0xcaa047,
   },
+  {
+    id: 'el_impoluto_iron',
+    label: 'El Impoluto Zırhı',
+    subtitle: 'Efsanevi kömür demir & kan kırmızısı',
+    cost: 0,
+    swatchPrimary: '#181416',
+    swatchStripe: '#a61c1c',
+    trimHex: 0xb92b27,
+    lockedByLegendary: 'El Impoluto',
+  },
+  {
+    id: 'dama_negra_obsidian',
+    label: 'La Dama Negra',
+    subtitle: 'Efsanevi obsidyen & eskitme altın',
+    cost: 0,
+    swatchPrimary: '#111216',
+    swatchStripe: '#c49635',
+    trimHex: 0xc49635,
+    lockedByLegendary: 'La Dama Negra',
+  },
+  {
+    id: 'hms_prince_royal',
+    label: 'HMS Prince Kraliyet',
+    subtitle: 'Efsanevi sis mavisi & zümrüt altın',
+    cost: 0,
+    swatchPrimary: '#132431',
+    swatchStripe: '#3a7a6a',
+    trimHex: 0xd1a954,
+    lockedByLegendary: 'HMS Prince',
+  },
+  {
+    id: 'twins_inferno',
+    label: 'İkizler Cehennem Zırhı',
+    subtitle: 'Efsanevi yanık çelik & kor turuncu',
+    cost: 0,
+    swatchPrimary: '#1b1412',
+    swatchStripe: '#d9480f',
+    trimHex: 0xe8590c,
+    lockedByLegendary: 'İkiz Gemiler',
+  },
 ];
 
 export const SAIL_COLORS: SailColorSpec[] = [
@@ -120,6 +178,42 @@ export const SAIL_COLORS: SailColorSpec[] = [
     hex: 0x1a1b21,
     swatchHex: '#1a1b21',
     defaultEmblemHex: 0xd8b154,
+  },
+  {
+    id: 'impoluto_blood',
+    label: 'Impoluto Kızılı',
+    cost: 0,
+    hex: 0x6b1111,
+    swatchHex: '#6b1111',
+    defaultEmblemHex: 0xe0b24c,
+    lockedByLegendary: 'El Impoluto',
+  },
+  {
+    id: 'dama_negra_gold',
+    label: 'Dama Altın Siyahı',
+    cost: 0,
+    hex: 0x171514,
+    swatchHex: '#231c15',
+    defaultEmblemHex: 0xd8aa3e,
+    lockedByLegendary: 'La Dama Negra',
+  },
+  {
+    id: 'hms_prince_mist',
+    label: 'Prens Hayalet Sisi',
+    cost: 0,
+    hex: 0x5c7f7c,
+    swatchHex: '#5c7f7c',
+    defaultEmblemHex: 0xeef7f5,
+    lockedByLegendary: 'HMS Prince',
+  },
+  {
+    id: 'twins_flame',
+    label: 'İkizler Alev Yelkeni',
+    cost: 0,
+    hex: 0x8f2d14,
+    swatchHex: '#b83c17',
+    defaultEmblemHex: 0xffd166,
+    lockedByLegendary: 'İkiz Gemiler',
   },
 ];
 

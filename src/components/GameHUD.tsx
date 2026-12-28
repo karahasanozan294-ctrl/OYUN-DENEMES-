@@ -15,6 +15,8 @@ import {
   Map as MapIcon,
   Maximize2,
   Minimize2,
+  Music,
+  Navigation,
   Shield,
   Ship,
   SlidersHorizontal,
@@ -24,6 +26,7 @@ import {
   Volume2,
   VolumeX,
   Waves,
+  X,
   Zap,
 } from 'lucide-react';
 import { useFullscreen } from '../hooks/useFullscreen';
@@ -59,6 +62,12 @@ interface GameHUDProps {
   onFireChain: () => void;
   onActivateBrace: () => void;
   onActivateAbility: () => void;
+  onActivateVolleyReset: () => void;
+  onFireSwivel: () => void;
+  onToggleShanty: () => void;
+  onNextShanty: () => void;
+  onClearWaypoint: () => void;
+  onBoardEnemy: () => void;
   onCycleSail: () => void;
   onSetSailLevel: (level: number) => void;
   onTouchControls: (steer: number, throttle: number) => void;
@@ -104,6 +113,12 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onFireChain,
   onActivateBrace,
   onActivateAbility,
+  onActivateVolleyReset,
+  onFireSwivel,
+  onToggleShanty,
+  onNextShanty,
+  onClearWaypoint,
+  onBoardEnemy,
   onCycleSail,
   onSetSailLevel,
   onTouchControls,
@@ -416,6 +431,44 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <span className="hud-top-label hidden sm:inline">Harita</span>
                 </button>
 
+                <div className="flex items-center overflow-hidden rounded-xl border border-amber-500/40 bg-[#1a130b]/92 shrink-0">
+                  <button
+                    onClick={() => {
+                      onUnlockAudio();
+                      onNextShanty();
+                    }}
+                    title={
+                      hud.shantyPlaying
+                        ? `Çalıyor: ${hud.shantyTrackTitle} (Değiştirmek için tıkla)`
+                        : hud.shantyEnabled
+                        ? `Şarkı: ${hud.shantyTrackTitle} (Tam yelkende çatışma dışı başlar)`
+                        : 'Korsan şarkısı kapalı (Açmak için tıkla)'
+                    }
+                    className={`hud-top-btn flex min-h-[34px] sm:min-h-[44px] items-center gap-1 px-2 sm:px-2.5 py-1 text-[11px] sm:text-xs font-bold transition-colors whitespace-nowrap ${
+                      hud.shantyPlaying
+                        ? 'text-amber-300 bg-amber-950/60'
+                        : hud.shantyEnabled
+                        ? 'text-amber-100 hover:bg-[#2a1e11]'
+                        : 'text-slate-500'
+                    }`}
+                  >
+                    <Music className={`hud-top-icon h-3.5 w-3.5 shrink-0 ${hud.shantyPlaying ? 'animate-pulse text-amber-300' : ''}`} />
+                    <span className="hidden md:inline max-w-[100px] truncate">{hud.shantyTrackTitle}</span>
+                    <span className="hud-top-label hidden sm:inline md:hidden">Şarkı</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      onUnlockAudio();
+                      onToggleShanty();
+                    }}
+                    title={hud.shantyEnabled ? 'Şarkıyı Kapat' : 'Şarkıyı Aç'}
+                    aria-label={hud.shantyEnabled ? 'Şarkıyı Kapat' : 'Şarkıyı Aç'}
+                    className="flex min-h-[34px] sm:min-h-[44px] items-center justify-center border-l border-amber-500/25 px-1.5 text-slate-300 hover:text-amber-200 hover:bg-[#2a1e11]"
+                  >
+                    {hud.shantyEnabled ? <Volume2 className="h-3 w-3 text-amber-300" /> : <VolumeX className="h-3 w-3 text-slate-500" />}
+                  </button>
+                </div>
+
                 <button
                   onClick={onOpenCrew}
                   className="hud-top-btn flex min-h-[34px] min-w-[34px] sm:min-h-[44px] items-center justify-center gap-1 rounded-xl border border-amber-400/45 bg-[#0a1b2b]/92 px-1.5 sm:px-3 py-1 text-[11px] sm:text-xs font-bold text-amber-100 hover:bg-[#11273d] transition-colors whitespace-nowrap shrink-0"
@@ -504,6 +557,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
           </div>
         </header>
 
+        {/* Live Rotating Compass Waypoint Banner */}
+        {!zenMode && hud.activeWaypoint && (
+          <div className="pointer-events-auto flex justify-center px-2">
+            <div className="flex items-center gap-2 rounded-full border border-amber-400/65 bg-[#19120a]/92 px-3 py-1 text-xs font-bold text-amber-100 shadow-lg">
+              <Navigation
+                className="h-4 w-4 text-amber-300 shrink-0 transition-transform duration-150"
+                style={{ transform: `rotate(${hud.activeWaypoint.relDeg}deg)` }}
+              />
+              <span className="truncate max-w-[160px] sm:max-w-[220px]">{hud.activeWaypoint.name}</span>
+              <span className="font-mono-num text-amber-300">{hud.activeWaypoint.dist}m</span>
+              <button
+                type="button"
+                onClick={onClearWaypoint}
+                className="ml-0.5 rounded-full p-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Rotayı temizle"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Wave Parchment Banner & Boss Health Bar */}
         {!zenMode && hud.waveBannerTimer > 0 && (
           <div className="pointer-events-none flex justify-center px-2">
@@ -556,6 +631,52 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               <div className="mt-0.5 text-center text-[9.5px] font-semibold tracking-wider text-slate-300 uppercase">
                 {hud.bossHud.subtitle}
               </div>
+              {hud.bossHud.mechanicHint && (
+                <div
+                  className={`mt-1 rounded px-1.5 py-0.5 text-center text-[10px] font-bold ${
+                    hud.bossHud.enraged
+                      ? 'bg-orange-600/35 text-orange-200 border border-orange-400/50'
+                      : 'bg-amber-500/15 text-amber-200 border border-amber-400/30'
+                  }`}
+                >
+                  {hud.bossHud.mechanicHint}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Coastal Fort Siege Status Bar */}
+        {!zenMode && hud.fortSiegeHud && (
+          <div className="pointer-events-none flex justify-center px-2">
+            <div
+              className={`w-full max-w-[290px] sm:max-w-[340px] rounded-xl border px-3 py-1.5 shadow-xl ${
+                hud.fortSiegeHud.captured
+                  ? 'border-emerald-400/70 bg-[#051a15]/90'
+                  : 'border-rose-400/75 bg-[#1b0a0e]/90'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs font-bold">
+                <span className={hud.fortSiegeHud.captured ? 'text-emerald-200 truncate' : 'text-rose-100 truncate'}>
+                  {hud.fortSiegeHud.captured ? 'Dost Kale · ' : 'Kale Kuşatması · '}
+                  {hud.fortSiegeHud.name}
+                </span>
+                <span className="font-mono-num text-[10px] text-amber-200 shrink-0">
+                  {hud.fortSiegeHud.captured
+                    ? 'Tamir Alanı'
+                    : `Kule: ${hud.fortSiegeHud.towersAlive}/${hud.fortSiegeHud.towersTotal}`}
+                </span>
+              </div>
+              {!hud.fortSiegeHud.captured && (
+                <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-900">
+                  <div
+                    className="h-full bg-rose-500 transition-all duration-150"
+                    style={{
+                      width: `${Math.max(0, Math.min(100, (hud.fortSiegeHud.hp / Math.max(1, hud.fortSiegeHud.maxHp)) * 100))}%`,
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1083,6 +1204,55 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         </div>
       )}
 
+      {/* Shipwreck Treasure Salvage 3s Progress Bar & Boarding-to-Recruit Prompt */}
+      {!zenMode && !hud.isSunk && (hud.salvageHud || hud.boardableEnemy) && (
+        <div className="pointer-events-auto fixed left-1/2 bottom-28 sm:bottom-32 -translate-x-1/2 z-30 flex max-w-[90vw] flex-col items-center gap-2">
+          {hud.salvageHud && (
+            <div className="w-[240px] sm:w-[290px] rounded-xl border border-amber-400/75 bg-[#120d06]/94 px-3.5 py-2 shadow-2xl">
+              <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-200">
+                <span className="truncate">
+                  {hud.salvageHud.needsSlowDown ? hud.salvageHud.name : 'Hazine Çıkarılıyor'}
+                </span>
+                <span className="font-mono-num text-amber-300 shrink-0">
+                  {hud.salvageHud.needsSlowDown
+                    ? 'Yavaşla!'
+                    : `%${Math.round(hud.salvageHud.progress * 100)}`}
+                </span>
+              </div>
+              {hud.salvageHud.needsSlowDown ? (
+                <div className="mt-1 text-center text-[10px] font-semibold text-amber-100/90">
+                  Demir veya Yarım Yelken konumuna geç
+                </div>
+              ) : (
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-amber-950">
+                  <div
+                    className="h-full bg-amber-400 transition-all duration-75"
+                    style={{ width: `${Math.max(0, Math.min(100, hud.salvageHud.progress * 100))}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          {hud.boardableEnemy && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUnlockAudio();
+                onBoardEnemy();
+              }}
+              className="flex min-h-[44px] items-center gap-2 rounded-xl border-2 border-cyan-300 bg-cyan-950/95 px-4 py-2 text-xs sm:text-sm font-bold text-cyan-100 shadow-2xl hover:bg-cyan-900 active:scale-95 transition-all whitespace-nowrap"
+            >
+              <Anchor className="h-4 w-4 text-amber-300 shrink-0" />
+              <span>
+                Borda · {hud.boardableEnemy.name} (%{hud.boardableEnemy.hpPct}) · G
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Sunk Overlay */}
       {hud.isSunk && (
         <div className="pointer-events-auto relative z-30 mx-auto my-auto flex flex-col items-center gap-3 rounded-2xl border border-rose-500/40 bg-[#08131f]/95 p-6 text-center shadow-2xl">
@@ -1371,13 +1541,64 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               )}
 
               <div className="hud-kbd-hint hidden lg:block text-[11px] text-slate-300/85 px-1.5">
-                WASD/Oklar: Dümen · Space/Q/E: Borda · F: Ağır · C: Zincir · R: Havan · B: Siper · V: Yetenek · M: Harita
+                WASD: Dümen · Space/Q/E: Borda · F: Ağır · X: Döner Top · C: Zincir · R: Havan · B: Siper · V: Yetenek · T: Yaylım · G: Borda · M: Harita
               </div>
             </div>
           </div>
 
-          {/* Bottom-Right: Signature Ship Ability + AC Pirates Weapon & Brace Arsenal */}
+          {/* Bottom-Right: Signature Ship Ability + Captain Volley Reset + AC Pirates Weapon Arsenal */}
           <div className="pointer-events-auto flex min-w-0 max-w-full flex-col items-end gap-1 sm:gap-2 shrink-0">
+            <div className="flex max-w-full items-center justify-end gap-1 sm:gap-1.5 flex-wrap">
+              {hud.swivelTarget && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUnlockAudio();
+                    onFireSwivel();
+                  }}
+                  title={`Zayıf Nokta Kritik Atışı (X) — ${hud.swivelTarget.name}`}
+                  className="hud-ability-btn flex min-h-[34px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border-2 border-yellow-300 bg-rose-700/95 px-2.5 py-1 text-[10px] sm:text-xs font-extrabold text-yellow-100 shadow-2xl animate-pulse active:scale-95 whitespace-nowrap"
+                >
+                  <Crosshair className="h-3.5 w-3.5 shrink-0 text-yellow-200" />
+                  <span>Döner Top!</span>
+                  <span className="font-mono-num text-[9.5px] sm:text-[11px]">X · {hud.swivelTarget.dist}m</span>
+                </button>
+              )}
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onUnlockAudio();
+                  onActivateVolleyReset();
+                }}
+                title="Kaptan Emri: Tüm silah bekleme sürelerini anında sıfırlar (T)"
+                className={`hud-ability-btn relative overflow-hidden flex min-h-[34px] sm:min-h-[40px] items-center gap-1.5 rounded-xl border px-2.5 py-1 text-[10px] sm:text-xs font-bold shadow-xl transition-transform active:scale-95 whitespace-nowrap ${
+                  hud.volleyResetCd <= 0.05
+                    ? 'border-rose-400/85 bg-[#220b10]/92 text-rose-100 hover:bg-[#311017]'
+                    : 'border-slate-700 bg-[#08131f]/88 text-slate-400'
+                }`}
+              >
+                {hud.volleyResetCd > 0.05 && (
+                  <div
+                    className="absolute inset-y-0 left-0 bg-rose-500/20 transition-all duration-100"
+                    style={{
+                      width: `${Math.max(
+                        0,
+                        Math.min(100, (1 - hud.volleyResetCd / Math.max(0.1, hud.volleyResetMaxCd)) * 100)
+                      )}%`,
+                    }}
+                  />
+                )}
+                <Flame
+                  className={`relative z-10 h-3.5 w-3.5 shrink-0 ${
+                    hud.volleyResetCd <= 0.05 ? 'text-amber-300' : 'text-slate-500'
+                  }`}
+                />
+                <span className="relative z-10">Yaylım Ateşi</span>
+                <span className="relative z-10 font-mono-num text-[9.5px] sm:text-[11px]">
+                  {hud.volleyResetCd <= 0.05 ? 'T' : `${hud.volleyResetCd.toFixed(0)}s`}
+                </span>
+              </button>
             <button
               onClick={(e) => {
                 e.stopPropagation();
@@ -1422,6 +1643,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   : `${hud.shipAbilityCd.toFixed(1)}s`}
               </span>
             </button>
+            </div>
 
             <div className="hud-weapon-bar flex max-w-full flex-nowrap items-end justify-end gap-1 sm:gap-2.5">
               <WeaponButton
@@ -1468,12 +1690,19 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
               <WeaponButton
                 label="Ağır"
-                shortcut="F"
-                cooldown={hud.heavyCd}
-                maxCooldown={hud.heavyMaxCd}
-                accentClass="border-rose-500/60 bg-rose-950/88 text-rose-100"
-                fillClass="bg-rose-500/30"
-                Icon={Crosshair}
+                shortcut={`F · ${hud.heavyAmmo}/${hud.heavyMaxAmmo}`}
+                badge={`${hud.heavyAmmo}/${hud.heavyMaxAmmo}`}
+                cooldown={hud.heavyAmmo <= 0 ? 99 : hud.heavyCd}
+                maxCooldown={hud.heavyAmmo <= 0 ? 99 : hud.heavyMaxCd}
+                accentClass={
+                  hud.heavyAmmo <= 0
+                    ? 'border-slate-700 bg-[#08131f]/80 text-slate-500'
+                    : hud.enemyInHeavyRange
+                    ? 'border-orange-300 bg-gradient-to-t from-red-900/95 to-orange-700/90 text-amber-100 ring-2 ring-orange-400/70 animate-pulse'
+                    : 'border-rose-500/60 bg-rose-950/88 text-rose-100'
+                }
+                fillClass="bg-orange-500/35"
+                Icon={Flame}
                 compact
                 onClick={() => onFireHeavy()}
               />
@@ -1504,6 +1733,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 interface WeaponButtonProps {
   label: string;
   shortcut: string;
+  badge?: string;
   cooldown: number;
   maxCooldown: number;
   accentClass: string;
@@ -1517,6 +1747,7 @@ interface WeaponButtonProps {
 const WeaponButton: React.FC<WeaponButtonProps> = ({
   label,
   shortcut,
+  badge,
   cooldown,
   maxCooldown,
   accentClass,
@@ -1527,7 +1758,8 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
   onClick,
 }) => {
   const ready = cooldown <= 0.05;
-  const pct = ready ? 100 : Math.max(0, Math.min(100, (1 - cooldown / Math.max(0.1, maxCooldown)) * 100));
+  const isEmpty = cooldown >= 90;
+  const pct = ready ? 100 : isEmpty ? 0 : Math.max(0, Math.min(100, (1 - cooldown / Math.max(0.1, maxCooldown)) * 100));
 
   return (
     <button
@@ -1543,17 +1775,22 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
           : 'hud-weapon-default h-14 w-14 sm:h-16 sm:w-20'
       } ${ready ? accentClass : 'border-slate-700 bg-[#08131f]/85 text-slate-400'}`}
     >
-      {!ready && (
+      {!ready && !isEmpty && (
         <div
           className={`absolute bottom-0 left-0 right-0 ${fillClass} transition-all duration-75`}
           style={{ height: `${pct}%` }}
         />
       )}
+      {badge && (
+        <span className="absolute top-0.5 right-0.5 z-10 rounded bg-black/65 px-1 font-mono-num text-[7.5px] sm:text-[9px] font-bold text-amber-200 leading-tight">
+          {badge}
+        </span>
+      )}
       <Icon className="hud-weapon-icon relative z-10 h-4 w-4 sm:h-6 sm:w-6" />
       <span className="hud-weapon-label relative z-10 mt-0.5 text-[9px] sm:text-xs font-bold whitespace-nowrap">
-        {ready ? label : `${cooldown.toFixed(1)}s`}
+        {ready ? label : isEmpty ? 'BOŞ' : `${cooldown.toFixed(1)}s`}
       </span>
-      <span className="hud-weapon-key hidden sm:block relative z-10 text-[9px] text-slate-400 font-mono-num">
+      <span className="hud-weapon-key hidden sm:block relative z-10 text-[9px] text-slate-300 font-mono-num truncate max-w-full px-0.5">
         {shortcut}
       </span>
     </button>

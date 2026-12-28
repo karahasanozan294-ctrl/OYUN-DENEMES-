@@ -725,7 +725,15 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     // Delicate lacy Voronoi/fBm foam on highest breaking crests & rich breaking coastal surf along island shores
     float lacyCrestMask = smoothstep(0.36, 0.82, web1 * 0.52 + web2 * 0.34 + foamFbm * 0.28);
     float peakSignal = vCrest + max(0.0, vWaveHeight) * 0.14 + (uStormScale - 1.0) * 0.28;
-    float crestFoam = smoothstep(0.60, 0.90, peakSignal) * lacyCrestMask * 0.88;
+    float crestFoam = smoothstep(0.56, 0.86, peakSignal) * lacyCrestMask * 0.92;
+
+    // Animated wind-driven moving open-sea wave foam (travelling whitecap ribbons & lacy drift streaks)
+    vec2 driftUV1 = vWorldPos.xz * vec2(0.095, 0.042) + vec2(uTime * 0.26, -uTime * 0.14);
+    vec2 driftUV2 = vWorldPos.xz * vec2(0.18, 0.11) - vec2(uTime * 0.34, uTime * 0.19);
+    float foamBand1 = smoothstep(0.56, 0.82, fbm(driftUV1 + foamFbm * 0.38));
+    float foamBand2 = smoothstep(0.58, 0.86, foamWeb(driftUV2 * 2.2) * 0.65 + fbm(driftUV2) * 0.45);
+    float waveSlopeBoost = smoothstep(-0.15, 0.95, vWaveHeight) * 0.65 + 0.35;
+    float movingWaveFoam = foamBand1 * foamBand2 * waveSlopeBoost * (0.28 + uStormFactor * 0.34);
 
     float warpedShoreDist = minShoreDist + (foamFbm - 0.5) * 3.4;
     float shoreBand = 1.0 - smoothstep(-1.5, 14.5, warpedShoreDist);
@@ -735,8 +743,8 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float shoreLace = smoothstep(0.26, 0.76, foamFbm * 0.45 + web1 * 0.62);
     float shoreFoam = shoreBand * (surfWave1 * 0.95 + surfWave2 + innerWash * 0.72 + 0.18) * shoreLace * 0.96;
 
-    float foamFade = 1.0 - smoothstep(170.0, 480.0, dist);
-    float totalFoam = clamp((crestFoam + shoreFoam) * foamFade + hullCollarFoam + wakeFoam, 0.0, 0.96);
+    float foamFade = 1.0 - smoothstep(180.0, 500.0, dist);
+    float totalFoam = clamp((crestFoam + movingWaveFoam + shoreFoam) * foamFade + hullCollarFoam + wakeFoam, 0.0, 0.96);
 
     vec3 foamLit = mix(vec3(0.96, 0.985, 1.0), vec3(0.30, 0.42, 0.56), uNightFactor);
     foamLit *= mix(0.65, 1.0, max(activeL.y, 0.26)) * (1.0 - uStormFactor * 0.14);

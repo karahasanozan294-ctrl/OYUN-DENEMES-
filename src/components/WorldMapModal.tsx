@@ -9,6 +9,18 @@ interface WorldMapModalProps {
   currentRegionId: WorldRegionId;
   onClose: () => void;
   onTravelRegion: (regionId: WorldRegionId) => void;
+  onSetWaypoint: (wp: { id: string; name: string; x: number; z: number }) => void;
+  onClearWaypoint: () => void;
+  onFastTravelFort: (fortId: string) => void;
+}
+
+interface SelectedMapTarget {
+  id: string;
+  name: string;
+  subtitle: string;
+  x: number;
+  z: number;
+  isCapturedFort?: boolean;
 }
 
 function getBiomeFill(biome: IslandBiome): { fill: string; stroke: string; label: string } {
@@ -52,10 +64,29 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   currentRegionId,
   onClose,
   onTravelRegion,
+  onSetWaypoint,
+  onClearWaypoint,
+  onFastTravelFort,
 }) => {
   const [selectedId, setSelectedId] = useState<WorldRegionId>(currentRegionId);
   const [focusedIsland, setFocusedIsland] = useState<RegionIslandSpec | null>(null);
   const [focusedContinent, setFocusedContinent] = useState<ContinentSpec | null>(null);
+  const [selectedTarget, setSelectedTarget] = useState<SelectedMapTarget | null>(null);
+
+  const exploredSet = useMemo(() => new Set(hud.exploredCells || ['0_0']), [hud.exploredCells]);
+
+  const fogCells = useMemo(() => {
+    const cells: { cx: number; cz: number; key: string }[] = [];
+    for (let cx = -6; cx <= 5; cx++) {
+      for (let cz = -6; cz <= 5; cz++) {
+        const key = `${cx}_${cz}`;
+        if (!exploredSet.has(key)) {
+          cells.push({ cx, cz, key });
+        }
+      }
+    }
+    return cells;
+  }, [exploredSet]);
 
   const selectedRegion: RegionConfig = useMemo(
     () => WORLD_REGIONS.find((r) => r.id === selectedId) || WORLD_REGIONS[0],
@@ -99,24 +130,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   const viewHalf = 800;
 
   return (
-    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#040c15]/88 p-2.5 sm:p-5">
-      <div className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-amber-500/35 bg-[#071522] text-slate-100 shadow-2xl">
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#090604]/88 p-2.5 sm:p-5">
+      <div className="flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border-2 border-amber-600/55 bg-[#1b120b] text-amber-50 shadow-2xl">
         {/* Header */}
-        <header className="flex items-center justify-between border-b border-slate-800 px-4 py-3 sm:px-6">
+        <header className="flex items-center justify-between border-b border-amber-500/30 bg-[#23170d] px-4 py-3 sm:px-6">
           <div className="flex items-center gap-2.5">
             <Compass className="h-5 w-5 text-amber-400" />
             <div>
-              <h2 className="font-display text-base sm:text-lg font-bold text-amber-100">
-                Deniz Atlası & Bölge Haritası
+              <h2 className="font-display text-base sm:text-lg font-bold text-amber-200">
+                Korsan Parşömeni · Açık Dünya Haritası
               </h2>
-              <p className="text-[11px] sm:text-xs text-slate-400">
-                Her bölgenin kendi haritası, adaları ve iklimi var — seçip hemen yelken aç
+              <p className="text-[11px] sm:text-xs text-amber-200/70">
+                Keşfedilmemiş sular sisli görünür — ikonlara dokunarak rota çiz veya dost kaleye hızlı seyahat et
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800 hover:text-white"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-amber-500/40 bg-[#140d07] text-amber-200 hover:bg-[#2a1c10] hover:text-white"
             aria-label="Haritayı Kapat"
           >
             <X className="h-4 w-4" />
@@ -250,51 +281,70 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               </button>
             </div>
 
-            {/* Interactive SVG Nautical Chart */}
+            {/* Interactive SVG Nautical Parchment Chart */}
             <div
-              className="relative aspect-[16/10] sm:aspect-[16/9] w-full overflow-hidden rounded-xl border border-amber-500/25 shadow-inner"
-              style={{ backgroundColor: selectedRegion.mapBgHex }}
+              className="relative aspect-[16/10] sm:aspect-[16/9] w-full overflow-hidden rounded-xl border-2 border-amber-500/45 shadow-inner"
+              style={{
+                background:
+                  'radial-gradient(circle at 50% 48%, #4d371e 0%, #332312 60%, #1e140a 100%)',
+              }}
             >
               <svg
                 viewBox={`${mapCenterX - viewHalf} ${mapCenterZ - viewHalf} ${viewHalf * 2} ${viewHalf * 2}`}
                 className="h-full w-full select-none"
                 preserveAspectRatio="xMidYMid meet"
               >
-                {/* Nautical grid rings & compass lines */}
-                {[220, 440, 660].map((r) => (
+                {/* Latitude / Longitude aged ink grid lines */}
+                {[-640, -480, -320, -160, 0, 160, 320, 480, 640].map((v) => (
+                  <g key={`grid_${v}`}>
+                    <line
+                      x1={mapCenterX - viewHalf}
+                      y1={mapCenterZ + v}
+                      x2={mapCenterX + viewHalf}
+                      y2={mapCenterZ + v}
+                      stroke="rgba(217,164,65,0.16)"
+                      strokeWidth={v === 0 ? '3.5' : '1.6'}
+                      strokeDasharray={v === 0 ? '14 8' : undefined}
+                    />
+                    <line
+                      x1={mapCenterX + v}
+                      y1={mapCenterZ - viewHalf}
+                      x2={mapCenterX + v}
+                      y2={mapCenterZ + viewHalf}
+                      stroke="rgba(217,164,65,0.16)"
+                      strokeWidth={v === 0 ? '3.5' : '1.6'}
+                      strokeDasharray={v === 0 ? '14 8' : undefined}
+                    />
+                  </g>
+                ))}
+                {[260, 520].map((r) => (
                   <circle
                     key={r}
                     cx={mapCenterX}
                     cy={mapCenterZ}
                     r={r}
                     fill="none"
-                    stroke="rgba(255,255,255,0.08)"
-                    strokeWidth="2.5"
-                    strokeDasharray={r === 440 ? '14 10' : undefined}
+                    stroke="rgba(217,164,65,0.14)"
+                    strokeWidth="2"
+                    strokeDasharray="12 10"
                   />
                 ))}
-                <line
-                  x1={mapCenterX - viewHalf}
-                  y1={mapCenterZ}
-                  x2={mapCenterX + viewHalf}
-                  y2={mapCenterZ}
-                  stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="2.5"
-                />
-                <line
-                  x1={mapCenterX}
-                  y1={mapCenterZ - viewHalf}
-                  x2={mapCenterX}
-                  y2={mapCenterZ + viewHalf}
-                  stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="2.5"
-                />
 
                 {/* Cardinal Bearings */}
-                <text x={mapCenterX} y={mapCenterZ - viewHalf + 42} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">K</text>
-                <text x={mapCenterX} y={mapCenterZ + viewHalf - 22} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">G</text>
-                <text x={mapCenterX + viewHalf - 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">D</text>
-                <text x={mapCenterX - viewHalf + 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.68)" fontSize="34" fontWeight="700">B</text>
+                <text x={mapCenterX} y={mapCenterZ - viewHalf + 42} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">K</text>
+                <text x={mapCenterX} y={mapCenterZ + viewHalf - 22} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">G</text>
+                <text x={mapCenterX + viewHalf - 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">D</text>
+                <text x={mapCenterX - viewHalf + 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">B</text>
+
+                {/* Ornate Corner Compass Rose */}
+                <g transform={`translate(${mapCenterX + viewHalf - 155}, ${mapCenterZ - viewHalf + 155})`} opacity="0.72">
+                  <circle cx="0" cy="0" r="88" fill="rgba(25,16,8,0.55)" stroke="#d9a441" strokeWidth="3" />
+                  <circle cx="0" cy="0" r="64" fill="none" stroke="rgba(217,164,65,0.5)" strokeWidth="1.8" strokeDasharray="6 6" />
+                  <polygon points="0,-78 14,-14 78,0 14,14 0,78 -14,14 -78,0 -14,-14" fill="#d9a441" stroke="#2c1c0f" strokeWidth="2.5" />
+                  <polygon points="0,-52 9,-9 52,0 9,9 0,52 -9,9 -52,0 -9,-9" fill="#fef08a" />
+                  <circle cx="0" cy="0" r="10" fill="#2c1c0f" stroke="#fef08a" strokeWidth="2.5" />
+                  <text x="0" y="-94" textAnchor="middle" fill="#fde68a" fontSize="22" fontWeight="800">K</text>
+                </g>
 
                 {/* Flanking Continents */}
                 {chartContinents.map((cont) => {
@@ -456,44 +506,261 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     />
                   ))}
 
-                {/* Live player ship arrow */}
+                {/* 4 Corner Legendary Ship Boss Markers (clickable) */}
+                {isHere &&
+                  hud.legendaryMarkers.map((leg) => (
+                    <g
+                      key={leg.id}
+                      transform={`translate(${leg.x}, ${leg.z})`}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        setSelectedTarget({
+                          id: `leg_${leg.id}`,
+                          name: leg.name,
+                          subtitle: leg.defeated ? 'Efsanevi Gemi (Batırıldı)' : `Efsanevi Gemi · ${leg.cornerLabel}`,
+                          x: leg.x,
+                          z: leg.z,
+                        });
+                      }}
+                    >
+                      {!leg.defeated && (
+                        <circle
+                          cx="0"
+                          cy="0"
+                          r="34"
+                          fill="rgba(225,29,72,0.18)"
+                          stroke="rgba(251,191,36,0.75)"
+                          strokeWidth="3.5"
+                          strokeDasharray="8 6"
+                        />
+                      )}
+                      <circle
+                        cx="0"
+                        cy="0"
+                        r="18"
+                        fill={leg.defeated ? '#0f172a' : '#9f1239'}
+                        stroke={leg.defeated ? '#475569' : '#fde047'}
+                        strokeWidth="3.5"
+                      />
+                      <text x="0" y="7" textAnchor="middle" fill={leg.defeated ? '#64748b' : '#fef08a'} fontSize="20" fontWeight="800">
+                        {leg.defeated ? '✓' : '☠'}
+                      </text>
+                      <text
+                        x="0"
+                        y="42"
+                        textAnchor="middle"
+                        fill={leg.defeated ? 'rgba(148,163,184,0.8)' : '#fde68a'}
+                        stroke="rgba(20,12,6,0.9)"
+                        strokeWidth="5.5"
+                        paintOrder="stroke"
+                        fontSize="22"
+                        fontWeight="800"
+                      >
+                        {leg.name}
+                      </text>
+                    </g>
+                  ))}
+
+                {/* Capturable Coastal Forts (clickable for Route & Fast Travel) */}
+                {isHere &&
+                  hud.forts &&
+                  hud.forts.map((f) => (
+                    <g
+                      key={f.id}
+                      transform={`translate(${f.x}, ${f.z})`}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        setSelectedTarget({
+                          id: f.id,
+                          name: f.name,
+                          subtitle: f.captured
+                            ? 'Dost Kale — Tamir & Hızlı Seyahat'
+                            : `Düşman Kalesi (${f.towersAlive}/${f.towersTotal} Kule)`,
+                          x: f.x,
+                          z: f.z,
+                          isCapturedFort: f.captured,
+                        });
+                      }}
+                    >
+                      <rect
+                        x="-16"
+                        y="-16"
+                        width="32"
+                        height="32"
+                        rx="4"
+                        fill={f.captured ? '#065f46' : '#881337'}
+                        stroke={f.captured ? '#34d399' : '#fbbf24'}
+                        strokeWidth="3.5"
+                      />
+                      <text x="0" y="6" textAnchor="middle" fill="#fef3c7" fontSize="16" fontWeight="800">
+                        {f.captured ? '⚑' : '♜'}
+                      </text>
+                      <text
+                        x="0"
+                        y="35"
+                        textAnchor="middle"
+                        fill={f.captured ? '#6ee7b7' : '#fda4af'}
+                        stroke="rgba(20,12,6,0.9)"
+                        strokeWidth="4.5"
+                        paintOrder="stroke"
+                        fontSize="18"
+                        fontWeight="700"
+                      >
+                        {f.name}
+                      </text>
+                    </g>
+                  ))}
+
+                {/* Golden Shipwreck Salvage Beacons */}
+                {isHere &&
+                  hud.wrecks &&
+                  hud.wrecks.map((w) => (
+                    <g
+                      key={w.id}
+                      transform={`translate(${w.x}, ${w.z})`}
+                      className="cursor-pointer"
+                      onClick={() => {
+                        setSelectedTarget({
+                          id: `wreck_${w.id}`,
+                          name: w.name,
+                          subtitle: 'Hazine Enkazı (Yavaşla & Kurtar)',
+                          x: w.x,
+                          z: w.z,
+                        });
+                      }}
+                    >
+                      <polygon
+                        points="0,-13 11,0 0,13 -11,0"
+                        fill="#f59e0b"
+                        stroke="#fef08a"
+                        strokeWidth="2.5"
+                      />
+                      <text
+                        x="0"
+                        y="29"
+                        textAnchor="middle"
+                        fill="#fde047"
+                        stroke="rgba(20,12,6,0.88)"
+                        strokeWidth="4"
+                        paintOrder="stroke"
+                        fontSize="14"
+                        fontWeight="700"
+                      >
+                        Enkaz
+                      </text>
+                    </g>
+                  ))}
+
+                {/* Soft Misty Fog of War over unexplored cells */}
+                {isHere &&
+                  fogCells.map((cell) => (
+                    <rect
+                      key={cell.key}
+                      x={cell.cx * 160}
+                      y={cell.cz * 160}
+                      width="162"
+                      height="162"
+                      fill="rgba(26,18,10,0.44)"
+                      pointerEvents="none"
+                    />
+                  ))}
+
+                {/* Dashed Gold Route Line to Active Waypoint */}
+                {isHere && hud.activeWaypoint && (
+                  <line
+                    x1={hud.playerX}
+                    y1={hud.playerZ}
+                    x2={hud.activeWaypoint.x}
+                    y2={hud.activeWaypoint.z}
+                    stroke="#fde047"
+                    strokeWidth="6"
+                    strokeDasharray="16 10"
+                    strokeLinecap="round"
+                    opacity="0.92"
+                    pointerEvents="none"
+                  />
+                )}
+
+                {/* Live player ship gold arrow */}
                 {isHere && (
                   <g transform={`translate(${hud.playerX}, ${hud.playerZ}) rotate(${hud.headingDeg})`}>
-                    <circle cx="0" cy="0" r="22" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.4)" strokeWidth="2" />
-                    <polygon points="0,-16 10,12 0,6 -10,12" fill="#ffffff" stroke="#0f172a" strokeWidth="2" />
+                    <circle cx="0" cy="0" r="22" fill="rgba(251,191,36,0.2)" stroke="#fde047" strokeWidth="2.5" />
+                    <polygon points="0,-16 10,12 0,6 -10,12" fill="#fbbf24" stroke="#2c1c0f" strokeWidth="2.5" />
                   </g>
                 )}
               </svg>
 
-              {/* Selected island caption bar */}
-              <div className="pointer-events-none absolute bottom-2 left-2 right-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#06121d]/88 px-3 py-1.5 text-[11px] border border-slate-700/60">
-                <div className="flex items-center gap-1.5 text-amber-100">
+              {/* Selected target / island action bar */}
+              <div className="pointer-events-auto absolute bottom-2 left-2 right-2 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#140d07]/92 px-3 py-2 text-[11px] border border-amber-500/40">
+                <div className="flex items-center gap-1.5 text-amber-100 min-w-0">
                   <MapPin className="h-3.5 w-3.5 text-amber-400 shrink-0" />
-                  {focusedContinent ? (
-                    <span>
+                  {selectedTarget ? (
+                    <span className="truncate">
+                      <strong>{selectedTarget.name}</strong> · {selectedTarget.subtitle}
+                    </span>
+                  ) : focusedContinent ? (
+                    <span className="truncate">
                       <strong>{focusedContinent.name}</strong> · ⚓ {focusedContinent.cityName} ·{' '}
-                      {getBiomeFill(focusedContinent.biome).label} · Büyük Kıta Limanı
+                      {getBiomeFill(focusedContinent.biome).label}
                     </span>
                   ) : focusedIsland ? (
-                    <span>
+                    <span className="truncate">
                       <strong>{focusedIsland.name}</strong> · {getBiomeFill(focusedIsland.biome).label}
-                      {focusedIsland.citySize === 'capital'
-                        ? ' · Büyük Şehir'
-                        : focusedIsland.citySize === 'town'
-                        ? ' · Kasaba'
-                        : focusedIsland.citySize === 'village'
-                        ? ' · Köy'
-                        : ''}
                     </span>
                   ) : (
-                    <span>
-                      {chartContinents.length > 0 ? `${chartContinents.length} kıta · ` : ''}
-                      {selectedRegion.homeIslands.length} ana ada · Dokunarak bilgi al
+                    <span className="truncate">
+                      {selectedRegion.homeIslands.length} ana ada · Kale/Efsanevi/Enkaz ikonuna dokunarak rota çiz
                     </span>
                   )}
                 </div>
-                <div className="text-slate-400 font-mono-num">
-                  Tehlike: {'★'.repeat(selectedRegion.dangerLevel)}{'☆'.repeat(5 - selectedRegion.dangerLevel)}
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {selectedTarget && isHere && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSetWaypoint({
+                            id: selectedTarget.id,
+                            name: selectedTarget.name,
+                            x: selectedTarget.x,
+                            z: selectedTarget.z,
+                          });
+                        }}
+                        className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400"
+                      >
+                        ROTA ÇİZ
+                      </button>
+                      {selectedTarget.isCapturedFort && (
+                        <button
+                          type="button"
+                          disabled={hud.inCombat}
+                          onClick={() => {
+                            onFastTravelFort(selectedTarget.id);
+                            onClose();
+                          }}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                            hud.inCombat
+                              ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+                          }`}
+                        >
+                          {hud.inCombat ? 'Çatışmada' : 'HIZLI SEYAHAT'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                  {hud.activeWaypoint && !selectedTarget && (
+                    <button
+                      type="button"
+                      onClick={onClearWaypoint}
+                      className="rounded-lg border border-amber-500/40 bg-amber-950/60 px-2 py-1 text-[10px] font-semibold text-amber-200 hover:bg-amber-900"
+                    >
+                      Rotayı Sil
+                    </button>
+                  )}
+                  <div className="text-amber-300/80 font-mono-num">
+                    {'★'.repeat(selectedRegion.dangerLevel)}{'☆'.repeat(5 - selectedRegion.dangerLevel)}
+                  </div>
                 </div>
               </div>
             </div>

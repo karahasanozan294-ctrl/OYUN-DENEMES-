@@ -1178,6 +1178,90 @@ export class CombatVfxSystem {
   }
 
   /**
+   * V-shaped diverging bow foam waves + speed-proportional stern wake trail particles
+   * for player, allied, enemy, and 2.5x legendary ships.
+   */
+  public spawnShipWakeFoam(
+    x: number,
+    waterY: number,
+    z: number,
+    heading: number,
+    halfW: number,
+    halfL: number,
+    speedRatio: number,
+    shipScale = 1.0
+  ): void {
+    const sr = Math.min(1.35, Math.max(0.15, speedRatio));
+    const fwdX = -Math.sin(heading);
+    const fwdZ = -Math.cos(heading);
+    const rightX = Math.cos(heading);
+    const rightZ = -Math.sin(heading);
+
+    // 1. V-shaped bow foam wing puffs (port & starboard diverging outward)
+    const bowX = x + fwdX * halfL * 0.86 * shipScale;
+    const bowZ = z + fwdZ * halfL * 0.86 * shipScale;
+    for (let s = -1; s <= 1; s += 2) {
+      const p = this.acquireParticle();
+      const spread = (halfW * 0.42 + 0.6) * shipScale;
+      p.x = bowX + rightX * s * spread;
+      p.y = waterY + 0.25;
+      p.z = bowZ + rightZ * s * spread;
+      const outVel = (2.6 + sr * 4.2) * Math.min(1.6, shipScale * 0.75 + 0.25);
+      p.vx = rightX * s * outVel - fwdX * sr * 1.4;
+      p.vy = 0.45 + sr * 0.85;
+      p.vz = rightZ * s * outVel - fwdZ * sr * 1.4;
+      p.age = 0;
+      p.maxAge = 0.78 + sr * 0.35;
+      const baseSc = (1.1 + halfW * 0.14) * Math.min(1.9, shipScale);
+      p.startScaleX = baseSc * 0.75;
+      p.endScaleX = baseSc * (2.6 + sr * 1.4);
+      p.startScaleY = baseSc * 0.6;
+      p.endScaleY = baseSc * 1.5;
+      p.rot = Math.random() * Math.PI * 2;
+      p.rotVel = (Math.random() - 0.5) * 1.1;
+      p.startOpacity = Math.min(0.72, 0.32 + sr * 0.36);
+      p.r = 0.94;
+      p.g = 0.98;
+      p.b = 1.0;
+      p.gravity = 0.5;
+      p.drag = 1.8;
+      p.windFollow = 0.12;
+      p.kind = KIND_WATER;
+    }
+
+    // 2. Trailing stern wake foam ribbon puffs (length scales naturally with speedRatio)
+    const sternX = x - fwdX * halfL * 0.92 * shipScale;
+    const sternZ = z - fwdZ * halfL * 0.92 * shipScale;
+    for (let s = -1; s <= 1; s += 2) {
+      const p = this.acquireParticle();
+      const lat = halfW * 0.55 * shipScale * s;
+      p.x = sternX + rightX * lat + (Math.random() - 0.5) * 0.8;
+      p.y = waterY + 0.14;
+      p.z = sternZ + rightZ * lat + (Math.random() - 0.5) * 0.8;
+      p.vx = rightX * s * (1.2 + sr * 2.1);
+      p.vy = 0.08;
+      p.vz = rightZ * s * (1.2 + sr * 2.1);
+      p.age = 0;
+      p.maxAge = 1.05 + sr * 1.15;
+      const wakeSc = (1.35 + halfW * 0.18) * Math.min(2.1, shipScale);
+      p.startScaleX = wakeSc;
+      p.endScaleX = wakeSc * (2.8 + sr * 1.6);
+      p.startScaleY = wakeSc * 0.48;
+      p.endScaleY = wakeSc * 1.05;
+      p.rot = Math.random() * Math.PI * 2;
+      p.rotVel = (Math.random() - 0.5) * 0.6;
+      p.startOpacity = Math.min(0.62, 0.22 + sr * 0.34);
+      p.r = 0.90;
+      p.g = 0.96;
+      p.b = 1.0;
+      p.gravity = 0.0;
+      p.drag = 1.3;
+      p.windFollow = 0.06;
+      p.kind = KIND_WATER;
+    }
+  }
+
+  /**
    * Pooled hull/deck damage smoke:
    * - <70% HP (!heavy): thin rising grey smoke wisps
    * - <40% HP (heavy): thick dense dark charcoal smoke plumes

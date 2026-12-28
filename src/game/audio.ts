@@ -202,7 +202,7 @@ export class NavalAudioEngine {
     this.oceanFilter.Q.value = 0.8;
 
     this.oceanGain = this.ctx.createGain();
-    this.oceanGain.gain.value = 0.12;
+    this.oceanGain.gain.value = 0.12 * 0.6;
 
     oceanSrc.connect(this.oceanFilter);
     this.oceanFilter.connect(this.oceanGain);
@@ -238,7 +238,7 @@ export class NavalAudioEngine {
     this.stormFilter.Q.value = 1.25;
 
     this.stormGain = this.ctx.createGain();
-    this.stormGain.gain.value = 0.025;
+    this.stormGain.gain.value = 0.025 * 0.6;
 
     stormSrc.connect(this.stormFilter);
     this.stormFilter.connect(this.stormGain);
@@ -283,32 +283,40 @@ export class NavalAudioEngine {
     const lapRipple = 0.5 + 0.5 * Math.sin(elapsedTime * 2.15 + Math.sin(elapsedTime * 0.9));
     const activeStorm = Math.max(stormFactor, weather === 'storm' ? 0.82 : weather === 'rain' ? 0.42 : 0);
 
-    // Ocean swell bed
-    const baseOcean = 0.115 + activeStorm * 0.115;
-    this.oceanGain.gain.setTargetAtTime(baseOcean + clampedSpd * 0.075 + swellWave * 0.048, now, 0.22);
-    this.oceanFilter.frequency.setTargetAtTime(
-      215 + clampedSpd * 340 + activeStorm * 290 + swellWave * 95,
+    // Ocean swell bed (-40% softer for crisp combat & horn clarity)
+    const baseOcean = (0.115 + activeStorm * 0.115) * 0.6;
+    this.oceanGain.gain.setTargetAtTime(
+      baseOcean + (clampedSpd * 0.075 + swellWave * 0.048) * 0.6,
       now,
-      0.22
+      0.28
+    );
+    this.oceanFilter.frequency.setTargetAtTime(
+      195 + clampedSpd * 290 + activeStorm * 240 + swellWave * 85,
+      now,
+      0.28
     );
 
     // Demir: gentle hull water lapping | Yarım/Tam: rising bow-cut water rush & higher frequency
     if (this.bowGain && this.bowFilter) {
-      const idleLapGain = (1 - Math.min(1, clampedSpd * 4)) * (0.024 + lapRipple * 0.022);
-      const speedRushGain = Math.pow(clampedSpd, 0.9) * (0.165 + activeStorm * 0.045);
-      this.bowGain.gain.setTargetAtTime(idleLapGain + speedRushGain, now, 0.2);
+      const idleLapGain = (1 - Math.min(1, clampedSpd * 4)) * (0.024 + lapRipple * 0.022) * 0.65;
+      const speedRushGain = Math.pow(clampedSpd, 0.9) * (0.165 + activeStorm * 0.045) * 0.72;
+      this.bowGain.gain.setTargetAtTime(idleLapGain + speedRushGain, now, 0.24);
       this.bowFilter.frequency.setTargetAtTime(
-        340 + lapRipple * 110 + clampedSpd * 980 + activeStorm * 220,
+        320 + lapRipple * 100 + clampedSpd * 880 + activeStorm * 200,
         now,
-        0.2
+        0.24
       );
     }
 
-    // Wind roar scales with ship speed, real wind strength, gusts & storm fronts
+    // Wind roar scales with ship speed, real wind strength, gusts & storm fronts (-40% softer)
     const clampedGust = Math.min(1.5, Math.max(0.6, windGust));
     const windEffort = Math.max(0.25, windStrength * 0.55 + clampedSpd * 0.55);
-    const targetWind = (0.022 + activeStorm * 0.18 + clampedSpd * 0.075) * clampedGust * (0.7 + 0.3 * windEffort);
-    this.stormGain.gain.setTargetAtTime(targetWind, now, 0.28);
+    const targetWind =
+      (0.022 + activeStorm * 0.18 + clampedSpd * 0.075) *
+      clampedGust *
+      (0.7 + 0.3 * windEffort) *
+      0.6; // 40% quieter continuous wind bed
+    this.stormGain.gain.setTargetAtTime(targetWind, now, 0.34);
     if (this.stormFilter) {
       this.stormFilter.frequency.setTargetAtTime(
         480 + clampedSpd * 420 + activeStorm * 460 + (windGust - 0.8) * 320,
@@ -1484,6 +1492,421 @@ export class NavalAudioEngine {
         flt.start(ft, Math.random() * 1.2, 0.11);
       }
     }
+  }
+
+  /**
+   * Procedural pre-cannon crew war cries / battle shouts ("Fire!" chorus swell)
+   */
+  public playCrewWarCry(distanceAtten = 1.0): void {
+    const srcBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const vol = Math.min(1, Math.max(0.12, distanceAtten));
+    const now = this.ctx.currentTime;
+
+    // 3 staggered formant-filtered rough male vocal shouts ("Yaaar / Ateş!")
+    const voices = [
+      { delay: 0.0, pitch: 118 + Math.random() * 14, f1: 540, f2: 1120, pan: -0.35, dur: 0.34 },
+      { delay: 0.045, pitch: 146 + Math.random() * 18, f1: 680, f2: 1380, pan: 0.05, dur: 0.38 },
+      { delay: 0.085, pitch: 102 + Math.random() * 12, f1: 470, f2: 960, pan: 0.38, dur: 0.32 },
+    ];
+
+    for (const v of voices) {
+      const t0 = now + v.delay;
+
+      // Glottal pitch-scoop oscillator
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(v.pitch * 0.88, t0);
+      osc.frequency.exponentialRampToValueAtTime(v.pitch * 1.18, t0 + 0.09);
+      osc.frequency.exponentialRampToValueAtTime(v.pitch * 0.82, t0 + v.dur);
+
+      // Dual vowel formant filters
+      const f1 = this.ctx.createBiquadFilter();
+      f1.type = 'bandpass';
+      f1.frequency.setValueAtTime(v.f1 * 0.85, t0);
+      f1.frequency.linearRampToValueAtTime(v.f1 * 1.15, t0 + 0.14);
+      f1.Q.value = 3.2;
+
+      const f2 = this.ctx.createBiquadFilter();
+      f2.type = 'bandpass';
+      f2.frequency.setValueAtTime(v.f2, t0);
+      f2.Q.value = 4.0;
+
+      const vg = this.ctx.createGain();
+      vg.gain.setValueAtTime(0.001, t0);
+      vg.gain.linearRampToValueAtTime(0.11 * vol, t0 + 0.055);
+      vg.gain.setValueAtTime(0.095 * vol, t0 + v.dur * 0.55);
+      vg.gain.exponentialRampToValueAtTime(0.001, t0 + v.dur);
+
+      // Breathy grit noise layered into the shout
+      const grit = this.ctx.createBufferSource();
+      grit.buffer = srcBuf;
+      const gBp = this.ctx.createBiquadFilter();
+      gBp.type = 'bandpass';
+      gBp.frequency.setValueAtTime(v.f2 * 0.9, t0);
+      gBp.Q.value = 1.6;
+      const gg = this.ctx.createGain();
+      gg.gain.setValueAtTime(0.001, t0);
+      gg.gain.linearRampToValueAtTime(0.08 * vol, t0 + 0.05);
+      gg.gain.exponentialRampToValueAtTime(0.001, t0 + v.dur);
+
+      osc.connect(f1);
+      osc.connect(f2);
+      f1.connect(vg);
+      f2.connect(vg);
+      grit.connect(gBp);
+      gBp.connect(gg);
+      gg.connect(vg);
+
+      this.connectPanned(vg, v.pan, this.dryBus);
+      vg.connect(this.reverbBus);
+
+      osc.start(t0);
+      osc.stop(t0 + v.dur + 0.03);
+      grit.start(t0, Math.random() * 0.6, v.dur + 0.03);
+    }
+  }
+
+  /**
+   * Procedural oak timber cracking & splintering burst (heavy hits, weak points, rams)
+   */
+  public playWoodCrack(heavy = false, distanceAtten = 1.0): void {
+    const srcBuf = this.whiteNoiseBuffer || this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const vol = Math.min(1, Math.max(0.15, distanceAtten));
+    const now = this.ctx.currentTime;
+
+    // 1. Sharp clustered timber snap cracks
+    const cracks = heavy ? 5 : 3;
+    for (let i = 0; i < cracks; i++) {
+      const ct = now + i * (0.022 + Math.random() * 0.032);
+      const snap = this.ctx.createBufferSource();
+      snap.buffer = srcBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(920 + Math.random() * 1450, ct);
+      bp.Q.value = 3.6 + Math.random() * 2.2;
+
+      const sg = this.ctx.createGain();
+      const peak = (heavy ? 0.34 : 0.22) * vol * (1 - i * 0.14);
+      sg.gain.setValueAtTime(0.001, ct);
+      sg.gain.linearRampToValueAtTime(peak, ct + 0.005);
+      sg.gain.exponentialRampToValueAtTime(0.001, ct + 0.075 + Math.random() * 0.06);
+
+      snap.connect(bp);
+      bp.connect(sg);
+      this.connectPanned(sg, (Math.random() - 0.5) * 0.6, this.dryBus);
+      sg.connect(this.reverbBus);
+      snap.start(ct, Math.random() * 0.5, 0.15);
+    }
+
+    // 2. Deep splintering hull groan
+    const groan = this.ctx.createOscillator();
+    groan.type = 'sawtooth';
+    groan.frequency.setValueAtTime(heavy ? 96 : 118, now);
+    groan.frequency.exponentialRampToValueAtTime(heavy ? 38 : 54, now + (heavy ? 0.42 : 0.24));
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(heavy ? 480 : 380, now);
+    lp.Q.value = 3.8;
+
+    const gg = this.ctx.createGain();
+    gg.gain.setValueAtTime(0.001, now);
+    gg.gain.linearRampToValueAtTime((heavy ? 0.24 : 0.14) * vol, now + 0.02);
+    gg.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.45 : 0.26));
+
+    groan.connect(lp);
+    lp.connect(gg);
+    gg.connect(this.dryBus);
+    gg.connect(this.reverbBus);
+    groan.start(now);
+    groan.stop(now + (heavy ? 0.48 : 0.28));
+  }
+
+  /**
+   * Deep menacing brass war horn / ocean foghorn when approaching a Legendary Ship or Fort
+   */
+  public playLegendaryFoghorn(distanceAtten = 1.0): void {
+    const srcBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const vol = Math.min(1, Math.max(0.2, distanceAtten));
+    const now = this.ctx.currentTime;
+
+    const freqs = [58.27, 87.31, 116.54]; // Deep Bb1 - F2 - Bb2 naval horn chord
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      osc.type = i === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freqs[i] * 0.96, now);
+      osc.frequency.linearRampToValueAtTime(freqs[i], now + 0.35);
+      osc.frequency.linearRampToValueAtTime(freqs[i] * 0.94, now + 2.45);
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(220, now);
+      lp.frequency.linearRampToValueAtTime(i === 0 ? 480 : 620, now + 0.45);
+      lp.frequency.exponentialRampToValueAtTime(180, now + 2.5);
+      lp.Q.value = 1.8;
+
+      const g = this.ctx.createGain();
+      const peak = (i === 0 ? 0.28 : 0.14) * vol;
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.32);
+      g.gain.setValueAtTime(peak * 0.88, now + 1.45);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 2.65);
+
+      osc.connect(lp);
+      lp.connect(g);
+      g.connect(this.dryBus);
+      g.connect(this.reverbBus);
+      osc.start(now);
+      osc.stop(now + 2.7);
+    }
+
+    // Breathy foghorn air hiss
+    const breath = this.ctx.createBufferSource();
+    breath.buffer = srcBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(290, now);
+    bp.Q.value = 2.0;
+    const bg = this.ctx.createGain();
+    bg.gain.setValueAtTime(0.001, now);
+    bg.gain.linearRampToValueAtTime(0.085 * vol, now + 0.35);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 2.35);
+    breath.connect(bp);
+    bp.connect(bg);
+    bg.connect(this.reverbBus);
+    breath.start(now, Math.random() * 0.5, 2.4);
+  }
+
+  /**
+   * Rhythmic deep naval war drum double-beat (ta-dum) during boss encounters & fort sieges
+   */
+  public playWarDrumBeat(accent = false, distanceAtten = 1.0): void {
+    const srcBuf = this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const vol = Math.min(1, Math.max(0.18, distanceAtten));
+    const now = this.ctx.currentTime;
+
+    const hits = accent ? [0, 0.24] : [0];
+    hits.forEach((off, idx) => {
+      if (!this.ctx || !this.dryBus || !this.reverbBus || !this.noiseBuffer) return;
+      const t = now + off;
+      const drum = this.ctx.createOscillator();
+      drum.type = 'sine';
+      const baseF = idx === 0 && accent ? 92 : 76;
+      drum.frequency.setValueAtTime(baseF * 1.45, t);
+      drum.frequency.exponentialRampToValueAtTime(baseF * 0.52, t + 0.22);
+
+      const dg = this.ctx.createGain();
+      const peak = (idx === 0 && accent ? 0.34 : 0.24) * vol;
+      dg.gain.setValueAtTime(0.001, t);
+      dg.gain.linearRampToValueAtTime(peak, t + 0.008);
+      dg.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+
+      drum.connect(dg);
+      dg.connect(this.dryBus);
+      dg.connect(this.reverbBus);
+      drum.start(t);
+      drum.stop(t + 0.36);
+
+      // Hide skin slap transient
+      const slap = this.ctx.createBufferSource();
+      slap.buffer = this.noiseBuffer;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(420, t);
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(0.001, t);
+      sg.gain.linearRampToValueAtTime(0.12 * vol, t + 0.004);
+      sg.gain.exponentialRampToValueAtTime(0.001, t + 0.065);
+      slap.connect(lp);
+      lp.connect(sg);
+      sg.connect(this.dryBus);
+      slap.start(t, Math.random() * 0.4, 0.08);
+    });
+  }
+
+  /**
+   * Exposes unlocked AudioContext & output bus for procedural Sea Shanties
+   */
+  public getAudioRouting(): { ctx: AudioContext; bus: AudioNode } | null {
+    if (!this.enabled || !this.ctx || !this.dryBus) return null;
+    return { ctx: this.ctx, bus: this.dryBus };
+  }
+
+  /**
+   * Dual-layered deep bass cannon roar for AC Black Flag Heavy Shot (Heated Shot)
+   */
+  public playHeavyShotRoar(distanceAtten = 1.0): void {
+    const srcBuf = this.noiseBuffer;
+    const pinkBuf = this.pinkNoiseBuffer || srcBuf;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf || !pinkBuf) return;
+    const vol = Math.min(1.15, Math.max(0.25, distanceAtten));
+    const now = this.ctx.currentTime;
+
+    // Layer 1: Sub-bass tectonic drop (48Hz -> 24Hz)
+    const sub = this.ctx.createOscillator();
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(98, now);
+    sub.frequency.exponentialRampToValueAtTime(26, now + 0.58);
+    const subG = this.ctx.createGain();
+    subG.gain.setValueAtTime(0.001, now);
+    subG.gain.linearRampToValueAtTime(0.58 * vol, now + 0.012);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    sub.connect(subG);
+    subG.connect(this.dryBus);
+    subG.connect(this.reverbBus);
+    sub.start(now);
+    sub.stop(now + 0.75);
+
+    // Layer 2: Mid-low chest cannon punch (sawtooth filtered hard)
+    const punch = this.ctx.createOscillator();
+    punch.type = 'sawtooth';
+    punch.frequency.setValueAtTime(140, now + 0.01);
+    punch.frequency.exponentialRampToValueAtTime(42, now + 0.34);
+    const pLp = this.ctx.createBiquadFilter();
+    pLp.type = 'lowpass';
+    pLp.frequency.setValueAtTime(520, now);
+    pLp.frequency.exponentialRampToValueAtTime(110, now + 0.38);
+    const pG = this.ctx.createGain();
+    pG.gain.setValueAtTime(0.001, now);
+    pG.gain.linearRampToValueAtTime(0.32 * vol, now + 0.015);
+    pG.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    punch.connect(pLp);
+    pLp.connect(pG);
+    pG.connect(this.dryBus);
+    punch.start(now + 0.01);
+    punch.stop(now + 0.45);
+
+    // Layer 3: Searing fire whoosh + rolling broadside thunder noise
+    const roar = this.ctx.createBufferSource();
+    roar.buffer = pinkBuf;
+    const rLp = this.ctx.createBiquadFilter();
+    rLp.type = 'lowpass';
+    rLp.frequency.setValueAtTime(1850, now);
+    rLp.frequency.exponentialRampToValueAtTime(185, now + 0.95);
+    const rG = this.ctx.createGain();
+    rG.gain.setValueAtTime(0.001, now);
+    rG.gain.linearRampToValueAtTime(0.46 * vol, now + 0.016);
+    rG.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+    roar.connect(rLp);
+    rLp.connect(rG);
+    rG.connect(this.dryBus);
+    rG.connect(this.reverbBus);
+    roar.start(now, Math.random() * 0.2, 1.1);
+  }
+
+  /**
+   * Sharp metallic swivel-gun / rifle crack + brass ping
+   */
+  public playSwivelFire(distanceAtten = 1.0): void {
+    const srcBuf = this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const vol = Math.min(1.0, Math.max(0.25, distanceAtten));
+    const now = this.ctx.currentTime;
+
+    // Sharp snap crack
+    const crack = this.ctx.createBufferSource();
+    crack.buffer = srcBuf;
+    const hp = this.ctx.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.setValueAtTime(2200, now);
+    hp.Q.value = 1.4;
+    const cg = this.ctx.createGain();
+    cg.gain.setValueAtTime(0.001, now);
+    cg.gain.linearRampToValueAtTime(0.38 * vol, now + 0.003);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+    crack.connect(hp);
+    hp.connect(cg);
+    cg.connect(this.dryBus);
+    cg.connect(this.reverbBus);
+    crack.start(now, Math.random() * 0.3, 0.16);
+
+    // Metallic brass ring overtone
+    const ring = this.ctx.createOscillator();
+    ring.type = 'triangle';
+    ring.frequency.setValueAtTime(1680, now);
+    ring.frequency.exponentialRampToValueAtTime(620, now + 0.18);
+    const rg = this.ctx.createGain();
+    rg.gain.setValueAtTime(0.001, now);
+    rg.gain.linearRampToValueAtTime(0.18 * vol, now + 0.002);
+    rg.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+    ring.connect(rg);
+    rg.connect(this.dryBus);
+    ring.start(now);
+    ring.stop(now + 0.24);
+  }
+
+  /**
+   * Secondary powder-barrel detonation after a Swivel Gun weak-point hit
+   */
+  public playBarrelExplosion(distanceAtten = 1.0): void {
+    const srcBuf = this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf) return;
+    const vol = Math.min(1.1, Math.max(0.25, distanceAtten));
+    const now = this.ctx.currentTime + 0.07;
+
+    const boom = this.ctx.createOscillator();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(165, now);
+    boom.frequency.exponentialRampToValueAtTime(34, now + 0.48);
+    const bg = this.ctx.createGain();
+    bg.gain.setValueAtTime(0.001, now);
+    bg.gain.linearRampToValueAtTime(0.45 * vol, now + 0.01);
+    bg.gain.exponentialRampToValueAtTime(0.001, now + 0.56);
+    boom.connect(bg);
+    bg.connect(this.dryBus);
+    bg.connect(this.reverbBus);
+    boom.start(now);
+    boom.stop(now + 0.58);
+
+    const blast = this.ctx.createBufferSource();
+    blast.buffer = srcBuf;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(3200, now);
+    lp.frequency.exponentialRampToValueAtTime(240, now + 0.52);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(0.36 * vol, now + 0.008);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.58);
+    blast.connect(lp);
+    lp.connect(ng);
+    ng.connect(this.dryBus);
+    ng.connect(this.reverbBus);
+    blast.start(now, Math.random() * 0.25, 0.62);
+  }
+
+  /**
+   * Metallic grappling hook clank + taut rope whiz for boarding
+   */
+  public playGrappleCast(): void {
+    const srcBuf = this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !srcBuf) return;
+    const now = this.ctx.currentTime;
+    [0, 0.14].forEach((off, idx) => {
+      if (!this.ctx || !this.dryBus) return;
+      const t = now + off;
+      const osc = this.ctx.createOscillator();
+      osc.type = 'square';
+      osc.frequency.setValueAtTime(idx === 0 ? 1120 : 880, t);
+      osc.frequency.exponentialRampToValueAtTime(420, t + 0.09);
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1400, t);
+      bp.Q.value = 3.0;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.14, t + 0.005);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.11);
+      osc.connect(bp);
+      bp.connect(g);
+      g.connect(this.dryBus);
+      osc.start(t);
+      osc.stop(t + 0.12);
+    });
   }
 
   public dispose(): void {

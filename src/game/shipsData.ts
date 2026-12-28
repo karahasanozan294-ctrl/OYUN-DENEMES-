@@ -824,8 +824,8 @@ export const UPGRADE_DEFS: UpgradeMeta[] = [
   },
   {
     key: 'heavy',
-    label: 'Ağır Toplar',
-    desc: 'Zırh delici ağır top salvosunun gücünü (+%24) artırır.',
+    label: 'Ağır Top (Kızgın Gülle)',
+    desc: 'Kapasiteyi (15 → 40), anlık 3× alevli hasarı ve yanma süresini (5→9s) artırır; güverteye ocak ekler.',
     baseCost: 320,
   },
   {
@@ -859,6 +859,8 @@ export interface ComputedShipStats {
   heavyReload: number;
   mortarReload: number;
   chainReload: number;
+  heavyMaxAmmo: number;
+  heavyBurnDuration: number;
 }
 
 export function computeShipStats(spec: ShipSpec, levels: UpgradeLevels): ComputedShipStats {
@@ -868,6 +870,9 @@ export function computeShipStats(spec: ShipSpec, levels: UpgradeLevels): Compute
   const mortarMult = 1 + (levels.mortar - 1) * 0.25;
   const sailMult = 1 + (levels.sails - 1) * 0.12;
   const reloadReduction = 1 - (levels.broadside - 1) * 0.06;
+  const heavyAmmoTable = [15, 21, 28, 34, 40];
+  const heavyMaxAmmo = heavyAmmoTable[Math.max(0, Math.min(4, Math.floor(levels.heavy) - 1))];
+  const heavyBurnDuration = 5 + (Math.max(1, Math.min(5, levels.heavy)) - 1) * 1.0;
 
   return {
     maxHp: Math.round(spec.baseHp * hullMult),
@@ -878,9 +883,11 @@ export function computeShipStats(spec: ShipSpec, levels: UpgradeLevels): Compute
     mortarDmg: Math.round(spec.baseMortarDmg * mortarMult),
     chainDmg: Math.round(spec.baseBroadsideDmg * 1.35 * broadMult),
     broadsideReload: Math.max(1.2, Number((spec.broadsideReload * reloadReduction).toFixed(2))),
-    heavyReload: Math.max(2.8, Number((spec.heavyReload * (1 - (levels.heavy - 1) * 0.06)).toFixed(2))),
+    heavyReload: Math.max(2.6, Number((spec.heavyReload * (1 - (levels.heavy - 1) * 0.06)).toFixed(2))),
     mortarReload: Math.max(3.5, Number((spec.mortarReload * (1 - (levels.mortar - 1) * 0.06)).toFixed(2))),
     chainReload: Math.max(3.6, Number((spec.heavyReload * 0.92 * reloadReduction).toFixed(2))),
+    heavyMaxAmmo,
+    heavyBurnDuration,
   };
 }
 

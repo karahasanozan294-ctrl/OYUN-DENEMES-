@@ -479,6 +479,26 @@ function paintHullVertexColors(
     upperCol = new THREE.Color(0xd5c9b0);
     stripeCol = new THREE.Color(0x8d6328);
     capCol = new THREE.Color(0xb88b3a);
+  } else if (hullStyle === 'el_impoluto_iron') {
+    lowerCol = new THREE.Color(0x141112);
+    upperCol = new THREE.Color(0x1f191b);
+    stripeCol = new THREE.Color(0xa61c1c);
+    capCol = new THREE.Color(0xb68b38);
+  } else if (hullStyle === 'dama_negra_obsidian') {
+    lowerCol = new THREE.Color(0x0f1014);
+    upperCol = new THREE.Color(0x191a20);
+    stripeCol = new THREE.Color(0xc49635);
+    capCol = new THREE.Color(0x3a2a16);
+  } else if (hullStyle === 'hms_prince_royal') {
+    lowerCol = new THREE.Color(0x12212d);
+    upperCol = new THREE.Color(0x1c3442);
+    stripeCol = new THREE.Color(0x3d8272);
+    capCol = new THREE.Color(0xcda44e);
+  } else if (hullStyle === 'twins_inferno') {
+    lowerCol = new THREE.Color(0x191210);
+    upperCol = new THREE.Color(0x281713);
+    stripeCol = new THREE.Color(0xd9480f);
+    capCol = new THREE.Color(0xf59f00);
   } else {
     // black_crimson: Karayip Korsanı (Kömür Siyahı & Kızıl Şerit)
     lowerCol = new THREE.Color(0x121113);
@@ -495,7 +515,7 @@ function paintHullVertexColors(
     let c = upperCol;
     if (heightRatio < 0.30) {
       c = copperCol;
-    } else if (hullStyle === 'royal_navy') {
+    } else if (hullStyle === 'royal_navy' || hullStyle === 'hms_prince_royal') {
       if (heightRatio < 0.48) c = lowerCol;
       else if (heightRatio < 0.60 && t > 0.08 && t < 0.94) c = stripeCol;
       else if (heightRatio < 0.78) c = upperCol;
@@ -507,6 +527,12 @@ function paintHullVertexColors(
       else if (heightRatio < 0.80) c = upperCol;
       else if (heightRatio < 0.89 && t > 0.06 && t < 0.97) c = capCol;
       else c = stripeCol;
+    } else if (hullStyle === 'dama_negra_obsidian') {
+      if (heightRatio < 0.48) c = lowerCol;
+      else if (heightRatio < 0.56 && t > 0.06 && t < 0.96) c = stripeCol;
+      else if (heightRatio < 0.78) c = upperCol;
+      else if (heightRatio < 0.86 && t > 0.06 && t < 0.97) c = stripeCol;
+      else c = capCol;
     } else {
       if (heightRatio < 0.48) c = lowerCol;
       else if (heightRatio < 0.58 && t > 0.06 && t < 0.96) c = stripeCol;
@@ -1252,7 +1278,7 @@ export function buildCompositeShip(
   spec: ShipSpec,
   textures: ProceduralTextureSet,
   maxAnisotropy: number,
-  options: { isPlayer: boolean; armorLevel?: number; isLowSpec?: boolean; customization?: ShipCustomization }
+  options: { isPlayer: boolean; armorLevel?: number; heavyLevel?: number; isLowSpec?: boolean; customization?: ShipCustomization }
 ): BuiltShipModel {
   const initialCustom = normalizeCustomization(options.customization ?? DEFAULT_SHIP_CUSTOMIZATION);
   const root = new THREE.Group();
@@ -1273,6 +1299,7 @@ export function buildCompositeShip(
   const W = spec.hullWidth;
   const H = spec.hullHeight;
   const armorLevel = options.armorLevel ?? 1;
+  const heavyLevel = options.heavyLevel ?? 1;
   const isJackdaw = spec.id === 'brig_jackdaw';
   const isImpoluto = spec.id === 'legendary_impoluto';
   const isDamaNegra = spec.id === 'legendary_dama_negra';
@@ -3129,6 +3156,41 @@ export function buildCompositeShip(
   });
   mortarGeo.dispose();
   const mortarMuzzle = mortarMuzzles[0];
+
+  // 8g. Heated-Shot Deck Braziers / Furnaces (kızgın gülle ocakları) for Heavy Shot Lv 2–5
+  if (heavyLevel >= 2) {
+    const brazierSec = sampleHullSection(0.49, L, W, H, poopStartT, poopRise);
+    const bY = brazierSec.deckY + 0.16;
+    const bOffsets = heavyLevel >= 4 ? [-W * 0.24, W * 0.24] : [W * 0.22];
+    const emberMat = regMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xff5a1f,
+        emissive: 0xff3b00,
+        emissiveIntensity: heavyLevel >= 4 ? 3.2 : 2.3,
+        roughness: 0.45,
+      })
+    );
+    const brazierCupGeo = new THREE.CylinderGeometry(0.56, 0.36, 0.52, 8);
+    const coalDomeGeo = regGeo(new THREE.SphereGeometry(0.42, 8, 6));
+    const hotBallGeo = regGeo(new THREE.SphereGeometry(0.16, 6, 6));
+
+    bOffsets.forEach((bx) => {
+      pushTransformed(ironParts, brazierCupGeo, [bx, bY + 0.28, brazierSec.z]);
+      const coals = new THREE.Mesh(coalDomeGeo, emberMat);
+      coals.position.set(bx, bY + 0.52, brazierSec.z);
+      coals.scale.set(1, 0.45, 1);
+      root.add(coals);
+      // Glowing heated shot cannonballs stacked atop brazier coals
+      for (let hbi = 0; hbi < 3; hbi++) {
+        const ang = (hbi / 3) * Math.PI * 2;
+        const ball = new THREE.Mesh(hotBallGeo, emberMat);
+        ball.position.set(bx + Math.cos(ang) * 0.18, bY + 0.66, brazierSec.z + Math.sin(ang) * 0.18);
+        root.add(ball);
+      }
+      lanternMats.push(emberMat);
+    });
+    brazierCupGeo.dispose();
+  }
 
   // 9. Authentic AC4 Raked Masts (1/2/3 Masts by Class), 3/4-Tier Square Rig + Furled Rolls + Exact Forestay Jibs!
   const mastRake = isSchooner ? 0.085 : spec.shipClass === 'brig' ? 0.06 : 0.045;

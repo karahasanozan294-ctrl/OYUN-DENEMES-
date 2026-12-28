@@ -112,7 +112,9 @@ function getUpgradePreview(
       const haste = Math.min(25, (currentLvl - 1) * 4);
       return `${curStats.broadsideDmg} Hasar · -%${haste} Salvo`;
     }
-    if (key === 'heavy') return `${curStats.heavyDmg} Hasar`;
+    if (key === 'heavy') {
+      return `${curStats.heavyDmg} Hasar · ${curStats.heavyMaxAmmo} Gülle · ${curStats.heavyBurnDuration}s Yanma`;
+    }
     if (key === 'mortar') return `${curStats.mortarDmg} Hasar`;
     return `${Math.round(curStats.maxSpeed * 0.65)} Knot`;
   }
@@ -122,7 +124,9 @@ function getUpgradePreview(
     const nextHaste = Math.min(25, currentLvl * 4);
     return `${curStats.broadsideDmg} → ${nextStats.broadsideDmg} (Salvo -%${nextHaste})`;
   }
-  if (key === 'heavy') return `${curStats.heavyDmg} → ${nextStats.heavyDmg}`;
+  if (key === 'heavy') {
+    return `${curStats.heavyDmg}→${nextStats.heavyDmg} · ${curStats.heavyMaxAmmo}→${nextStats.heavyMaxAmmo} Gülle · ${curStats.heavyBurnDuration}→${nextStats.heavyBurnDuration}s Yanma`;
+  }
   if (key === 'mortar') return `${curStats.mortarDmg} → ${nextStats.mortarDmg}`;
   return `${Math.round(curStats.maxSpeed * 0.65)} → ${Math.round(nextStats.maxSpeed * 0.65)} Knot`;
 }
@@ -399,18 +403,26 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                   </div>
                   <div className="flex gap-2 overflow-x-auto pb-2 px-[20px] touch-pan-x custom-scroll">
                     {HULL_STYLES.map((style) => {
-                      const owned = style.cost === 0 || progress.ownedCosmetics.hullStyles.includes(style.id);
+                      const isLegendaryLocked = Boolean(style.lockedByLegendary) && !progress.ownedCosmetics.hullStyles.includes(style.id);
+                      const owned =
+                        !isLegendaryLocked &&
+                        (style.cost === 0 || progress.ownedCosmetics.hullStyles.includes(style.id));
                       const selected = activeCustom.hullStyle === style.id;
-                      const affordable = owned || progress.gold >= style.cost;
+                      const affordable = !isLegendaryLocked && (owned || progress.gold >= style.cost);
                       return (
                         <button
                           key={style.id}
                           type="button"
-                          onClick={() => onSelectOrBuyCosmetic('hullStyle', style.id, style.cost)}
-                          disabled={!selected && !affordable}
-                          className={`flex min-h-[52px] min-w-[148px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                          onClick={() => {
+                            if (isLegendaryLocked) return;
+                            onSelectOrBuyCosmetic('hullStyle', style.id, style.cost);
+                          }}
+                          disabled={isLegendaryLocked || (!selected && !affordable)}
+                          className={`flex min-h-[52px] min-w-[152px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                             selected
                               ? 'border-amber-400 bg-amber-950/35'
+                              : isLegendaryLocked
+                              ? 'border-rose-900/60 bg-[#140c10]/70 opacity-70 cursor-not-allowed'
                               : affordable
                               ? 'border-slate-700/80 bg-[#0d1c2d]/90 hover:border-amber-500/50'
                               : 'border-slate-800 bg-[#0a1522]/60 opacity-55 cursor-not-allowed'
@@ -426,6 +438,10 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                               {selected ? (
                                 <span className="inline-flex items-center gap-1 text-emerald-400">
                                   <Check className="h-3 w-3" /> Seçili
+                                </span>
+                              ) : isLegendaryLocked ? (
+                                <span className="text-rose-300 truncate block text-[10px]">
+                                  ☠ {style.lockedByLegendary}
                                 </span>
                               ) : owned ? (
                                 <span className="text-slate-300">Uygula</span>
@@ -447,21 +463,27 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                   </h3>
                   <div className="flex gap-2 overflow-x-auto pb-2 px-[20px] touch-pan-x custom-scroll">
                     {SAIL_COLORS.map((sail) => {
-                      const owned = sail.cost === 0 || progress.ownedCosmetics.sailColors.includes(sail.id);
+                      const isLegendaryLocked = Boolean(sail.lockedByLegendary) && !progress.ownedCosmetics.sailColors.includes(sail.id);
+                      const owned =
+                        !isLegendaryLocked &&
+                        (sail.cost === 0 || progress.ownedCosmetics.sailColors.includes(sail.id));
                       const selected = activeCustom.sailColor === sail.id;
-                      const affordable = owned || progress.gold >= sail.cost;
+                      const affordable = !isLegendaryLocked && (owned || progress.gold >= sail.cost);
                       return (
                         <button
                           key={sail.id}
                           type="button"
                           onClick={() => {
+                            if (isLegendaryLocked) return;
                             onSelectOrBuyCosmetic('sailColor', sail.id, sail.cost);
                             if (focusAngle === 'prow') handleFocus('sails');
                           }}
-                          disabled={!selected && !affordable}
-                          className={`flex min-h-[48px] min-w-[132px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
+                          disabled={isLegendaryLocked || (!selected && !affordable)}
+                          className={`flex min-h-[48px] min-w-[138px] shrink-0 items-center gap-2 rounded-xl border px-3 py-2 text-left transition-colors ${
                             selected
                               ? 'border-amber-400 bg-amber-950/35'
+                              : isLegendaryLocked
+                              ? 'border-rose-900/60 bg-[#140c10]/70 opacity-70 cursor-not-allowed'
                               : affordable
                               ? 'border-slate-700/80 bg-[#0d1c2d]/90 hover:border-amber-500/50'
                               : 'border-slate-800 bg-[#0a1522]/60 opacity-55 cursor-not-allowed'
@@ -477,6 +499,10 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                               {selected ? (
                                 <span className="inline-flex items-center gap-1 text-emerald-400">
                                   <Check className="h-3 w-3" /> Seçili
+                                </span>
+                              ) : isLegendaryLocked ? (
+                                <span className="text-rose-300 truncate block text-[10px]">
+                                  ☠ {sail.lockedByLegendary}
                                 </span>
                               ) : owned ? (
                                 <span className="text-slate-300">Uygula</span>
