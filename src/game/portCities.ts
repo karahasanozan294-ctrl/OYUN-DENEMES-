@@ -571,7 +571,14 @@ export class PortCitiesSystem {
     }
   }
 
-  public update(dt: number, elapsed: number, stormFactor: number, nightFactor: number): void {
+  public update(
+    dt: number,
+    elapsed: number,
+    stormFactor: number,
+    nightFactor: number,
+    playerX = 0,
+    playerZ = 0
+  ): void {
     // Street lanterns & colonial house windows glow warmly at night or in heavy storms
     const glowLevel = Math.max(nightFactor, stormFactor * 0.75);
     this.lanternMat.emissiveIntensity = THREE.MathUtils.lerp(0.28, 2.35, glowLevel);
@@ -579,16 +586,26 @@ export class PortCitiesSystem {
     this.clockFaceMat.emissiveIntensity = THREE.MathUtils.lerp(0.18, 1.35, glowLevel);
     this.smokeMat.opacity = THREE.MathUtils.lerp(0.34, 0.14, Math.max(stormFactor, nightFactor * 0.6));
 
+    const cullDistSq = 3500 * 3500;
     // Animate golden Safe-Harbor mooring rings, beacons & hostility cooldowns
     for (let i = 0; i < this.ports.length; i++) {
       const p = this.ports[i];
+      const dx = playerX - p.def.dockX;
+      const dz = playerZ - p.def.dockZ;
+      const isVisible = dx * dx + dz * dz <= cullDistSq;
+      p.ringMesh.visible = isVisible;
+      p.beaconMesh.visible = isVisible;
+      p.nameplate.visible = isVisible;
+
       if (p.hostileTimer > 0) {
         p.hostileTimer = Math.max(0, p.hostileTimer - dt);
+        if (!isVisible) continue;
         p.ringMat.color.setHex(0xf43f5e);
         p.ringMat.opacity = 0.45 + Math.sin(elapsed * 7.0) * 0.18;
         p.beaconMat.emissive.setHex(0xf43f5e);
         p.beaconMat.emissiveIntensity = 1.6 + Math.sin(elapsed * 8.0) * 0.6;
       } else {
+        if (!isVisible) continue;
         p.ringMat.color.setHex(0xfbbf24);
         p.ringMat.opacity = 0.34 + Math.sin(elapsed * 2.4 + i) * 0.14;
         p.beaconMat.emissive.set(p.def.themeColor);

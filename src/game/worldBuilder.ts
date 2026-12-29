@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { RegionConfig } from './regions';
+import { FORT_DEFS } from './fortCapture';
 import { ProceduralTextureSet } from './textures';
 
 export type IslandBiome =
@@ -96,15 +97,19 @@ interface IslandSpec {
   seed: number;
 }
 
-const SECTOR_SIZE = 440;
-const HOME_BOUND = 480;
+export const WORLD_HALF = 10000;
+export const MIN_ISLAND_SPACING = 1800;
+export const CENTER_OPEN_RADIUS = 3050;
+export const LEGENDARY_CORNER_POS = 8200;
+export const LEGENDARY_OPEN_RADIUS = 2200;
+export const DISTANCE_CULL_RADIUS = 3500;
 
 export const CARIBBEAN_CONTINENTS: ContinentSpec[] = [
   {
     name: 'Küba Kıtası',
     cityName: 'Havana Büyük Limanı',
-    x: -440,
-    z: -420,
+    x: -7600,
+    z: -4500,
     rot: 0.35,
     biome: 'city',
     citySize: 'capital',
@@ -125,8 +130,8 @@ export const CARIBBEAN_CONTINENTS: ContinentSpec[] = [
   {
     name: 'Hispaniola Kıtası',
     cityName: 'Santo Domingo',
-    x: 560,
-    z: -80,
+    x: 7600,
+    z: 4400,
     rot: -1.18,
     biome: 'tropical',
     citySize: 'capital',
@@ -146,8 +151,8 @@ export const CARIBBEAN_CONTINENTS: ContinentSpec[] = [
   {
     name: 'Yucatán Kıtası',
     cityName: 'Campeche Limanı',
-    x: -510,
-    z: 420,
+    x: -7600,
+    z: 4500,
     rot: -0.58,
     biome: 'ruins',
     citySize: 'town',
@@ -167,8 +172,8 @@ export const CARIBBEAN_CONTINENTS: ContinentSpec[] = [
   {
     name: 'Bahamalar Kıtası',
     cityName: 'Grand Bahama Limanı',
-    x: 470,
-    z: -480,
+    x: 7600,
+    z: -4500,
     rot: -0.34,
     biome: 'city',
     citySize: 'capital',
@@ -187,46 +192,21 @@ export const CARIBBEAN_CONTINENTS: ContinentSpec[] = [
   },
 ];
 
-const HOME_ISLAND_SPECS: IslandSpec[] = [
-  // Curated Caribbean cities & iconic ports right around the player's starting waters
-  { name: 'Port Royal', x: 42, z: 158, radius: 42, peak: 24, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 41.2 },
-  { name: 'Nassau Limanı', x: -138, z: -152, radius: 46, peak: 26, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 1.1 },
-  { name: 'Tortuga Şehri', x: 168, z: -138, radius: 44, peak: 29, hasFort: true, hasDock: true, citySize: 'town', biome: 'city', seed: 4.27 },
-  { name: 'Havana Şehri', x: -214, z: 122, radius: 54, peak: 34, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 7.44 },
-  { name: 'Grand Bahama', x: -185, z: -308, radius: 46, peak: 22, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 68.4 },
-
-  // Diverse biome islands filling every bearing
-  { name: 'Mercan Adası', x: 138, z: 180, radius: 30, peak: 13, hasFort: false, hasDock: true, citySize: 'village', biome: 'lagoon', seed: 10.61 },
-  { name: 'İskelet Resifi', x: 25, z: -260, radius: 30, peak: 24, hasFort: false, hasDock: false, citySize: 'none', biome: 'ruins', seed: 13.78 },
-  { name: 'Altın Kumluk', x: -292, z: -45, radius: 36, peak: 12, hasFort: false, hasDock: true, citySize: 'village', biome: 'lagoon', seed: 16.95 },
-  { name: 'Siyah İnci Boğazı', x: 285, z: 45, radius: 44, peak: 36, hasFort: true, hasDock: false, citySize: 'none', biome: 'volcanic', seed: 20.12 },
-  { name: 'Zümrüt Atolü', x: -65, z: 278, radius: 32, peak: 12, hasFort: false, hasDock: false, citySize: 'none', biome: 'lagoon', seed: 23.29 },
-  { name: 'Fırtına Feneri', x: 275, z: -275, radius: 36, peak: 26, hasFort: true, hasDock: true, citySize: 'village', biome: 'tropical', seed: 26.46 },
-  { name: 'Kayıp Mağara', x: -280, z: 270, radius: 38, peak: 28, hasFort: false, hasDock: false, citySize: 'none', biome: 'ruins', seed: 29.63 },
-  { name: 'Kraliyet Tabyası', x: 385, z: -115, radius: 46, peak: 31, hasFort: true, hasDock: true, citySize: 'town', biome: 'fortress', seed: 32.8 },
-  { name: 'Şeker Kamışı Adası', x: -395, z: -210, radius: 40, peak: 24, hasFort: false, hasDock: true, citySize: 'village', biome: 'tropical', seed: 35.97 },
-
-  // Expanded distinct biomes: Fortresses, Mesa Canyons, Glacial Fjords, Volcanoes, Ruins & Cities
-  { name: 'Cartagena Hisarı', x: -16, z: -135, radius: 30, peak: 22, hasFort: true, hasDock: true, citySize: 'town', biome: 'fortress', seed: 44.5 },
-  { name: 'Ateş Dağı Adası', x: -125, z: -348, radius: 44, peak: 42, hasFort: false, hasDock: false, citySize: 'none', biome: 'volcanic', seed: 47.6 },
-  { name: 'Cozumel Tapınağı', x: 245, z: 260, radius: 38, peak: 24, hasFort: false, hasDock: false, citySize: 'none', biome: 'ruins', seed: 53.9 },
-  { name: 'Kingston Şehri', x: -378, z: 138, radius: 48, peak: 28, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 61.3 },
-  { name: 'Karakaya Volkanı', x: 405, z: 195, radius: 42, peak: 39, hasFort: false, hasDock: false, citySize: 'none', biome: 'volcanic', seed: 67.8 },
-  { name: 'Güneş Atolü', x: -175, z: 365, radius: 34, peak: 11, hasFort: false, hasDock: true, citySize: 'village', biome: 'lagoon', seed: 73.1 },
-  { name: 'Ölü Adam Kayalığı', x: 145, z: -355, radius: 30, peak: 27, hasFort: false, hasDock: false, citySize: 'none', biome: 'ruins', seed: 79.4 },
-  { name: 'Korsan Sığınağı', x: -415, z: -60, radius: 38, peak: 27, hasFort: true, hasDock: true, citySize: 'town', biome: 'tropical', seed: 85.7 },
-
-  // Brand-new Mesa Canyon, Glacial Ice, Fortress Citadel & Colonial City islands
-  { name: 'Kızıl Kanyon', x: 148, z: 12, radius: 34, peak: 27, hasFort: false, hasDock: true, citySize: 'village', biome: 'mesa', seed: 91.3 },
-  { name: 'Demir Kale', x: -145, z: 18, radius: 32, peak: 25, hasFort: true, hasDock: true, citySize: 'none', biome: 'fortress', seed: 96.8 },
-  { name: 'Buzul Fiyordu', x: 35, z: -395, radius: 42, peak: 34, hasFort: false, hasDock: false, citySize: 'none', biome: 'ice', seed: 103.2 },
-  { name: 'Kuzey Buzulu', x: -245, z: -305, radius: 38, peak: 30, hasFort: false, hasDock: false, citySize: 'none', biome: 'ice', seed: 111.7 },
-  { name: 'Kırağı Burnu', x: 185, z: -315, radius: 34, peak: 26, hasFort: false, hasDock: true, citySize: 'village', biome: 'ice', seed: 141.3 },
-  { name: 'Buz Dağı Koyu', x: -75, z: -295, radius: 28, peak: 24, hasFort: false, hasDock: false, citySize: 'none', biome: 'ice', seed: 149.8 },
-  { name: 'Kar Fırtınası Adası', x: 315, z: -395, radius: 40, peak: 32, hasFort: true, hasDock: false, citySize: 'none', biome: 'ice', seed: 158.2 },
-  { name: 'Santa Cruz Şehri', x: 320, z: 315, radius: 42, peak: 25, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 118.4 },
-  { name: 'Vera Cruz', x: -340, z: 345, radius: 40, peak: 28, hasFort: true, hasDock: true, citySize: 'town', biome: 'mesa', seed: 125.9 },
-  { name: 'Korsan Çarşısı', x: 355, z: -285, radius: 38, peak: 22, hasFort: false, hasDock: true, citySize: 'town', biome: 'city', seed: 132.1 },
+export const CARIBBEAN_CURATED_ISLANDS: IslandSpec[] = [
+  // Iconic port cities synchronized with portCityData.ts outside ±3000m open combat center
+  { name: 'Port Royal', x: -2300, z: 2350, radius: 60, peak: 28, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 41.2 },
+  { name: 'Tortuga Şehri', x: 2550, z: -2450, radius: 62, peak: 31, hasFort: true, hasDock: true, citySize: 'town', biome: 'city', seed: 4.27 },
+  { name: 'Havana Şehri', x: -3800, z: -2600, radius: 68, peak: 36, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 7.44 },
+  // Major archipelago anchors across NW, NE, SW, SE quadrants
+  { name: 'Nassau Limanı', x: 4200, z: -2100, radius: 62, peak: 28, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 1.1 },
+  { name: 'Kingston Şehri', x: -5400, z: 2200, radius: 64, peak: 30, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 61.3 },
+  { name: 'Santa Cruz Şehri', x: 3100, z: 2800, radius: 58, peak: 27, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 118.4 },
+  { name: 'Vera Cruz', x: -3400, z: 8200, radius: 56, peak: 30, hasFort: true, hasDock: true, citySize: 'town', biome: 'mesa', seed: 125.9 },
+  { name: 'Grand Bahama', x: 4100, z: -7200, radius: 60, peak: 25, hasFort: true, hasDock: true, citySize: 'capital', biome: 'city', seed: 68.4 },
+  { name: 'Cozumel Tapınağı', x: -5200, z: -7100, radius: 56, peak: 29, hasFort: false, hasDock: true, citySize: 'none', biome: 'ruins', seed: 53.9 },
+  { name: 'Siyah İnci Boğazı', x: 5400, z: 7300, radius: 62, peak: 42, hasFort: true, hasDock: false, citySize: 'none', biome: 'volcanic', seed: 20.12 },
+  { name: 'Kraliyet Tabyası', x: 2400, z: 5400, radius: 58, peak: 32, hasFort: true, hasDock: true, citySize: 'town', biome: 'fortress', seed: 32.8 },
+  { name: 'Korsan Sığınağı', x: -2400, z: -5200, radius: 56, peak: 29, hasFort: true, hasDock: true, citySize: 'town', biome: 'tropical', seed: 85.7 },
 ];
 
 const PROCEDURAL_PREFIXES = [
@@ -1315,95 +1295,220 @@ function createMooredBoatMesh(
   return g;
 }
 
-function pickBiomeForRegion(
-  cx: number,
-  cz: number,
-  salt: number,
-  region?: RegionConfig
-): IslandBiome {
-  const r = sectorRand(cx, cz, salt);
-  if (region && region.biomePool.length > 0) {
-    let acc = 0;
-    for (let i = 0; i < region.biomePool.length; i++) {
-      acc += region.biomePool[i].weight;
-      if (r <= acc) return region.biomePool[i].biome;
+const CORNER_POSITIONS: [number, number][] = [
+  [-LEGENDARY_CORNER_POS, -LEGENDARY_CORNER_POS],
+  [LEGENDARY_CORNER_POS, -LEGENDARY_CORNER_POS],
+  [-LEGENDARY_CORNER_POS, LEGENDARY_CORNER_POS],
+  [LEGENDARY_CORNER_POS, LEGENDARY_CORNER_POS],
+];
+
+const ARCHIPELAGO_QUADRANTS: { sx: number; sz: number; anchorX: number; anchorZ: number }[] = [
+  { sx: -1, sz: -1, anchorX: -5200, anchorZ: -4600 }, // Kuzeybatı
+  { sx: 1, sz: -1, anchorX: 5200, anchorZ: -4600 },  // Kuzeydoğu
+  { sx: -1, sz: 1, anchorX: -5200, anchorZ: 4600 },  // Güneybatı
+  { sx: 1, sz: 1, anchorX: 5200, anchorZ: 4600 },   // Güneydoğu
+];
+
+function isValidArchipelagoSpot(
+  x: number,
+  z: number,
+  placed: IslandSpec[],
+  continents: ContinentSpec[],
+  forts: { x: number; z: number }[]
+): boolean {
+  if (Math.abs(x) > 9150 || Math.abs(z) > 9150) return false;
+  if (Math.hypot(x, z) < CENTER_OPEN_RADIUS) return false;
+  for (let c = 0; c < CORNER_POSITIONS.length; c++) {
+    if (Math.hypot(x - CORNER_POSITIONS[c][0], z - CORNER_POSITIONS[c][1]) < LEGENDARY_OPEN_RADIUS) {
+      return false;
     }
-    return region.biomePool[0].biome;
   }
-  if (r < 0.20) return 'city';
-  if (r < 0.36) return 'tropical';
-  if (r < 0.50) return 'lagoon';
-  if (r < 0.62) return 'fortress';
-  if (r < 0.74) return 'ruins';
-  if (r < 0.85) return 'mesa';
-  if (r < 0.93) return 'volcanic';
-  return 'ice';
+  for (let i = 0; i < placed.length; i++) {
+    if (Math.hypot(x - placed[i].x, z - placed[i].z) < MIN_ISLAND_SPACING) {
+      return false;
+    }
+  }
+  for (let f = 0; f < forts.length; f++) {
+    if (Math.hypot(x - forts[f].x, z - forts[f].z) < MIN_ISLAND_SPACING) {
+      return false;
+    }
+  }
+  for (let k = 0; k < continents.length; k++) {
+    const cont = continents[k];
+    if (Math.hypot(x - cont.x, z - cont.z) < 2050) return false;
+    const cosR = Math.cos(cont.rot);
+    const sinR = Math.sin(cont.rot);
+    for (let l = 0; l < cont.lobes.length; l++) {
+      const lb = cont.lobes[l];
+      const lx = cont.x + (lb.ox * cosR - lb.oz * sinR);
+      const lz = cont.z + (lb.ox * sinR + lb.oz * cosR);
+      if (Math.hypot(x - lx, z - lz) < 1900) return false;
+    }
+  }
+  return true;
 }
 
-function generateSectorSpecs(cx: number, cz: number, region?: RegionConfig): IslandSpec[] {
-  const specs: IslandSpec[] = [];
-  const count = sectorRand(cx, cz, 1) > 0.42 ? 3 : 2;
-  const centerX = cx * SECTOR_SIZE;
-  const centerZ = cz * SECTOR_SIZE;
-  const prefixes = region?.prefixes?.length ? region.prefixes : PROCEDURAL_PREFIXES;
+/**
+ * Builds a balanced 20,000m x 20,000m Caribbean archipelago map:
+ * - Enforces >= 1800m separation between every island, fort, and continent
+ * - Preserves an unobstructed ±3000m open-sea central combat arena
+ * - Preserves open water in all 4 far corners (±8200, ±8200) for Legendary Ships
+ * - Distributes 25+ islands evenly across NW, NE, SW, SE archipelagos
+ */
+export function buildArchipelagoSpecs(options: {
+  curated: IslandSpec[];
+  continents?: ContinentSpec[];
+  forts?: { x: number; z: number }[];
+  biomePool: { biome: IslandBiome; weight: number }[];
+  prefixes: string[];
+  seedBase: number;
+  targetCount?: number;
+}): IslandSpec[] {
+  const {
+    curated,
+    continents = [],
+    forts = FORT_DEFS,
+    biomePool,
+    prefixes,
+    seedBase,
+    targetCount = 30,
+  } = options;
 
-  for (let i = 0; i < count; i++) {
-    const ox = (sectorRand(cx, cz, 10 + i * 7) - 0.5) * (SECTOR_SIZE * 0.74);
-    const oz = (sectorRand(cx, cz, 11 + i * 7) - 0.5) * (SECTOR_SIZE * 0.74);
-    const x = centerX + ox;
-    const z = centerZ + oz;
+  const placed: IslandSpec[] = [];
+  const usedNames = new Set<string>();
 
-    if (Math.abs(x) < HOME_BOUND && Math.abs(z) < HOME_BOUND) continue;
-    if (specs.some((s) => Math.hypot(s.x - x, s.z - z) < 118)) continue;
+  for (const spec of curated) {
+    if (isValidArchipelagoSpot(spec.x, spec.z, placed, continents, forts)) {
+      placed.push(spec);
+      usedNames.add(spec.name);
+    }
+  }
 
-    const biome = pickBiomeForRegion(cx, cz, 18 + i * 7, region);
-    const radius =
-      biome === 'city'
-        ? 36 + sectorRand(cx, cz, 12 + i * 7) * 18
-        : biome === 'lagoon'
-        ? 26 + sectorRand(cx, cz, 12 + i * 7) * 18
-        : 28 + sectorRand(cx, cz, 12 + i * 7) * 22;
-    const peak =
-      biome === 'volcanic'
-        ? 32 + sectorRand(cx, cz, 13 + i * 7) * 16
-        : biome === 'lagoon'
-        ? 10 + sectorRand(cx, cz, 13 + i * 7) * 7
-        : biome === 'ice'
-        ? 26 + sectorRand(cx, cz, 13 + i * 7) * 18
-        : 20 + sectorRand(cx, cz, 13 + i * 7) * 15;
+  const pickRegionBiome = (salt: number): IslandBiome => {
+    const r = sectorRand(seedBase, salt, 91);
+    let acc = 0;
+    for (let i = 0; i < biomePool.length; i++) {
+      acc += biomePool[i].weight;
+      if (r <= acc) return biomePool[i].biome;
+    }
+    return biomePool[0]?.biome ?? 'tropical';
+  };
 
-    let citySize: CitySize = 'none';
-    if (biome === 'city') {
-      citySize = sectorRand(cx, cz, 21 + i * 7) > 0.58 ? 'capital' : 'town';
-    } else if (biome === 'fortress') {
-      citySize = sectorRand(cx, cz, 21 + i * 7) > 0.5 ? 'town' : 'none';
-    } else if (biome === 'ice') {
-      citySize = sectorRand(cx, cz, 21 + i * 7) > 0.72 ? 'village' : 'none';
-    } else if (biome === 'tropical' || biome === 'lagoon' || biome === 'mesa') {
-      citySize = sectorRand(cx, cz, 21 + i * 7) > 0.62 ? 'village' : 'none';
+  let qCursor = 0;
+  for (let attempt = 0; attempt < 900 && placed.length < targetCount; attempt++) {
+    const q = ARCHIPELAGO_QUADRANTS[qCursor % ARCHIPELAGO_QUADRANTS.length];
+    const r1 = sectorRand(seedBase + qCursor, attempt, 11);
+    const r2 = sectorRand(seedBase + qCursor, attempt, 23);
+    const r3 = sectorRand(seedBase + qCursor, attempt, 37);
+
+    // Blend between archipelago cluster hubs and outer belt coordinates
+    let x: number;
+    let z: number;
+    if (attempt % 3 !== 2) {
+      const ang = r1 * Math.PI * 2;
+      const spread = 1100 + r2 * 3300;
+      x = Math.round(q.anchorX + Math.cos(ang) * spread);
+      z = Math.round(q.anchorZ + Math.sin(ang) * spread);
+      if (Math.sign(x) !== q.sx) x = q.sx * Math.abs(x);
+      if (Math.sign(z) !== q.sz) z = q.sz * Math.abs(z);
+    } else {
+      x = Math.round(q.sx * (1200 + r1 * 7600));
+      z = Math.round(q.sz * (1200 + r2 * 7600));
     }
 
+    if (!isValidArchipelagoSpot(x, z, placed, continents, forts)) {
+      if (attempt % 6 === 5) qCursor++;
+      continue;
+    }
+
+    const biome = pickRegionBiome(attempt + 1);
+    const radius = Math.round(
+      biome === 'city'
+        ? 54 + r3 * 24
+        : biome === 'lagoon'
+        ? 44 + r3 * 22
+        : 48 + r3 * 28
+    );
+    const peak = Math.round(
+      biome === 'volcanic'
+        ? 34 + r3 * 16
+        : biome === 'lagoon'
+        ? 12 + r3 * 8
+        : biome === 'ice'
+        ? 28 + r3 * 18
+        : 22 + r3 * 16
+    );
+
+    const rollCity = sectorRand(seedBase, attempt, 53);
+    let citySize: CitySize = 'none';
+    if (biome === 'city') citySize = rollCity > 0.5 ? 'capital' : 'town';
+    else if (biome === 'fortress') citySize = rollCity > 0.52 ? 'town' : 'none';
+    else if (biome === 'ice') citySize = rollCity > 0.72 ? 'village' : 'none';
+    else if (biome === 'tropical' || biome === 'lagoon' || biome === 'mesa') {
+      citySize = rollCity > 0.58 ? 'village' : 'none';
+    }
+
+    const rollFort = sectorRand(seedBase, attempt, 67);
+    const rollDock = sectorRand(seedBase, attempt, 79);
     const hasFort =
       biome === 'fortress' ||
       (biome === 'city' && citySize === 'capital') ||
-      (biome === 'ice' && sectorRand(cx, cz, 14 + i * 7) > 0.68) ||
-      (biome === 'tropical' && sectorRand(cx, cz, 14 + i * 7) > 0.52);
+      (biome === 'ice' && rollFort > 0.7) ||
+      (biome === 'tropical' && rollFort > 0.55);
     const hasDock =
       citySize !== 'none' ||
       biome === 'fortress' ||
-      ((biome === 'tropical' || biome === 'lagoon') && sectorRand(cx, cz, 19 + i * 7) > 0.52);
+      ((biome === 'tropical' || biome === 'lagoon' || biome === 'ruins') && rollDock > 0.45);
 
-    const seed = sectorRand(cx, cz, 15 + i * 7) * 100.0;
-    const pIdx = Math.floor(sectorRand(cx, cz, 16 + i * 7) * prefixes.length);
+    const prefBank = prefixes.length > 0 ? prefixes : PROCEDURAL_PREFIXES;
     const suffixes = PROCEDURAL_SUFFIXES_BY_BIOME[biome];
-    const sIdx = Math.floor(sectorRand(cx, cz, 17 + i * 7) * suffixes.length);
-    const name = `${prefixes[pIdx]} ${suffixes[sIdx]}`;
+    const pIdx = Math.floor(sectorRand(seedBase, attempt, 101) * prefBank.length);
+    const sIdx = Math.floor(sectorRand(seedBase, attempt, 103) * suffixes.length);
+    let name = `${prefBank[pIdx]} ${suffixes[sIdx]}`;
+    if (usedNames.has(name)) {
+      const altP = prefBank[(pIdx + attempt) % prefBank.length];
+      const altS = suffixes[(sIdx + 1) % suffixes.length];
+      name = `${altP} ${altS}`;
+      if (usedNames.has(name)) {
+        name = `${name} ${['I', 'II', 'III', 'IV', 'V'][placed.length % 5]}`;
+      }
+    }
+    usedNames.add(name);
 
-    specs.push({ name, x, z, radius, peak, hasFort, hasDock, citySize, biome, seed });
+    placed.push({
+      name,
+      x,
+      z,
+      radius,
+      peak,
+      hasFort,
+      hasDock,
+      citySize,
+      biome,
+      seed: Number((seedBase * 0.7 + attempt * 3.17).toFixed(2)),
+    });
+    qCursor++;
   }
 
-  return specs;
+  return placed;
 }
+
+const HOME_ISLAND_SPECS: IslandSpec[] = buildArchipelagoSpecs({
+  curated: CARIBBEAN_CURATED_ISLANDS,
+  continents: CARIBBEAN_CONTINENTS,
+  forts: FORT_DEFS,
+  biomePool: [
+    { biome: 'city', weight: 0.25 },
+    { biome: 'tropical', weight: 0.27 },
+    { biome: 'lagoon', weight: 0.22 },
+    { biome: 'fortress', weight: 0.14 },
+    { biome: 'ruins', weight: 0.08 },
+    { biome: 'volcanic', weight: 0.04 },
+  ],
+  prefixes: PROCEDURAL_PREFIXES,
+  seedBase: 17,
+  targetCount: 30,
+});
 
 interface SectorChunk {
   group: THREE.Group;
@@ -3993,82 +4098,59 @@ export function buildOpenWorldArchipelago(
 
   const homeSpecs = region ? region.homeIslands : HOME_ISLAND_SPECS;
   const continentSpecs = region?.continents ?? CARIBBEAN_CONTINENTS;
-  const homeChunk = buildChunkFromSpecs(homeSpecs);
-  const continentsChunk = buildContinentsChunk(continentSpecs);
-  const loadedChunks = new Map<string, SectorChunk>();
-  let homeAttached = true;
-  group.add(homeChunk.group);
-  group.add(continentsChunk.group);
 
-  const rebuildIslandList = (): void => {
-    islands.length = 0;
-    if (homeAttached) {
-      islands.push(...homeChunk.islands);
-      islands.push(...continentsChunk.islands);
-    }
-    loadedChunks.forEach((ch) => {
-      islands.push(...ch.islands);
-    });
-  };
+  const islandUnits = homeSpecs.map((spec) => {
+    const chunk = buildChunkFromSpecs([spec]);
+    group.add(chunk.group);
+    islands.push(...chunk.islands);
+    return {
+      x: spec.x,
+      z: spec.z,
+      chunk,
+    };
+  });
 
-  let lastSectorX = Number.NaN;
-  let lastSectorZ = Number.NaN;
+  const continentUnits = continentSpecs.map((spec) => {
+    const chunk = buildContinentsChunk([spec]);
+    group.add(chunk.group);
+    islands.push(...chunk.islands);
+    return {
+      x: spec.x,
+      z: spec.z,
+      chunk,
+    };
+  });
+
+  const cullDistSq = DISTANCE_CULL_RADIUS * DISTANCE_CULL_RADIUS;
+  const contCullDistSq = (DISTANCE_CULL_RADIUS + 340) * (DISTANCE_CULL_RADIUS + 340);
+  let lastOceanRefreshX = Number.NaN;
+  let lastOceanRefreshZ = Number.NaN;
 
   const update = (playerX: number, playerZ: number): boolean => {
-    const cx = Math.round(playerX / SECTOR_SIZE);
-    const cz = Math.round(playerZ / SECTOR_SIZE);
-    if (cx === lastSectorX && cz === lastSectorZ) return false;
-    lastSectorX = cx;
-    lastSectorZ = cz;
-
-    let changed = false;
-
-    const nearHome = Math.abs(cx) <= 2 && Math.abs(cz) <= 2;
-    if (nearHome !== homeAttached) {
-      homeAttached = nearHome;
-      if (nearHome) {
-        group.add(homeChunk.group);
-        group.add(continentsChunk.group);
-      } else {
-        group.remove(homeChunk.group);
-        group.remove(continentsChunk.group);
-      }
-      changed = true;
+    for (let i = 0; i < islandUnits.length; i++) {
+      const u = islandUnits[i];
+      const dx = playerX - u.x;
+      const dz = playerZ - u.z;
+      u.chunk.group.visible = dx * dx + dz * dz <= cullDistSq;
     }
 
-    const activeRadius = isLowSpec ? 1 : 2;
-    const neededKeys = new Set<string>();
-    for (let dx = -activeRadius; dx <= activeRadius; dx++) {
-      for (let dz = -activeRadius; dz <= activeRadius; dz++) {
-        const sx = cx + dx;
-        const sz = cz + dz;
-        if (sx === 0 && sz === 0) continue;
-        const key = `${sx},${sz}`;
-        neededKeys.add(key);
-
-        if (!loadedChunks.has(key)) {
-          const specs = generateSectorSpecs(sx, sz, region);
-          const chunk = buildChunkFromSpecs(specs);
-          loadedChunks.set(key, chunk);
-          group.add(chunk.group);
-          changed = true;
-        }
-      }
+    for (let i = 0; i < continentUnits.length; i++) {
+      const u = continentUnits[i];
+      const dx = playerX - u.x;
+      const dz = playerZ - u.z;
+      u.chunk.group.visible = dx * dx + dz * dz <= contCullDistSq;
     }
 
-    for (const [key, chunk] of loadedChunks.entries()) {
-      if (!neededKeys.has(key)) {
-        group.remove(chunk.group);
-        chunk.geometries.forEach((g) => g.dispose());
-        loadedChunks.delete(key);
-        changed = true;
-      }
+    const moveSq =
+      Number.isNaN(lastOceanRefreshX)
+        ? Infinity
+        : (playerX - lastOceanRefreshX) ** 2 + (playerZ - lastOceanRefreshZ) ** 2;
+    if (moveSq > 160 * 160) {
+      lastOceanRefreshX = playerX;
+      lastOceanRefreshZ = playerZ;
+      return true;
     }
-
-    if (changed) {
-      rebuildIslandList();
-    }
-    return changed;
+    return false;
   };
 
   update(0, 0);
@@ -4095,9 +4177,8 @@ export function buildOpenWorldArchipelago(
       }
     },
     dispose: () => {
-      homeChunk.geometries.forEach((g) => g.dispose());
-      continentsChunk.geometries.forEach((g) => g.dispose());
-      loadedChunks.forEach((ch) => ch.geometries.forEach((g) => g.dispose()));
+      islandUnits.forEach((u) => u.chunk.geometries.forEach((g) => g.dispose()));
+      continentUnits.forEach((u) => u.chunk.geometries.forEach((g) => g.dispose()));
       sharedGeometries.forEach((g) => g.dispose());
       sharedMaterials.forEach((m) => m.dispose());
     },

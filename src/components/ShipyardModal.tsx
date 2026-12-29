@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Coins,
   Compass,
+  Crosshair,
   Crown,
   Flame,
   Hammer,
@@ -716,7 +717,17 @@ export const ShipyardModal: React.FC<ShipyardModalProps> = ({
                 <div className="rounded-xl border border-amber-500/25 bg-[#0d1c2d]/85 px-3 py-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-amber-300">
                     <span className="inline-flex items-center gap-1.5">
-                      <Zap className="h-4 w-4 shrink-0" />
+                      {shipAbility.icon === 'wind' ? (
+                        <Wind className="h-4 w-4 shrink-0 text-sky-300" />
+                      ) : shipAbility.icon === 'flame' ? (
+                        <Flame className="h-4 w-4 shrink-0 text-amber-300" />
+                      ) : shipAbility.icon === 'barrage' ? (
+                        <Crosshair className="h-4 w-4 shrink-0 text-rose-300" />
+                      ) : shipAbility.icon === 'shield' ? (
+                        <Shield className="h-4 w-4 shrink-0 text-emerald-300" />
+                      ) : (
+                        <Zap className="h-4 w-4 shrink-0" />
+                      )}
                       Gemi Yeteneği (V): {shipAbility.name}
                     </span>
                     <span className="font-mono-num text-[11px] text-slate-400">

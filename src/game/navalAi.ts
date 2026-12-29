@@ -317,7 +317,7 @@ export function evaluateEnemyNavalAi(
     }
   } else if (ship.chargingKind === 'ram') {
     mode = 'ram_charge';
-  } else if (hpRatio < 0.25 || ((mode === 'flee' || mode === 'crippled_defense') && hpRatio < 0.31)) {
+  } else if (!ship.isBoss && (hpRatio < 0.25 || ((mode === 'flee' || mode === 'crippled_defense') && hpRatio < 0.31))) {
     const targetEscapeMode: NavalAiMode = isSailsCrippled ? 'crippled_defense' : 'flee';
     if (mode !== targetEscapeMode && (modeTimer <= 0 || mode !== 'flee')) {
       mode = targetEscapeMode;

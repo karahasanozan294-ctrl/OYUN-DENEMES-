@@ -52,6 +52,20 @@ export function disposeProceduralTextureSet(set: ProceduralTextureSet): void {
   });
 }
 
+export function updateProceduralTextureAnisotropy(
+  set: ProceduralTextureSet,
+  targetAniso: number,
+  hardwareMaxAniso: number
+): void {
+  const clamped = Math.min(16, Math.max(1, Math.min(targetAniso, hardwareMaxAniso || 1)));
+  Object.values(set).forEach((tex) => {
+    if (tex && tex instanceof THREE.Texture && tex.anisotropy !== clamped) {
+      tex.anisotropy = clamped;
+      tex.needsUpdate = true;
+    }
+  });
+}
+
 function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
   canvas.width = w;
@@ -208,7 +222,7 @@ function drawCanvasWeaveAndSeams(ctx: CanvasRenderingContext2D, baseHex: string,
 }
 
 export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTextureSet {
-  const aniso = Math.min(8, Math.max(1, maxAnisotropy));
+  const aniso = Math.min(16, Math.max(1, maxAnisotropy));
 
   // Deterministic organic 2D wood-ring grain synthesizer (cathedral growth rings + porous oak fibers)
   const hash2 = (ix: number, iy: number): number => {
@@ -1595,7 +1609,7 @@ export function createJackdawSailTexture(maxAnisotropy: number): THREE.CanvasTex
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
   return tex;
 }
 
@@ -1649,7 +1663,7 @@ export function createJackdawTrimSailTexture(maxAnisotropy: number): THREE.Canva
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
   return tex;
 }
 
@@ -1697,7 +1711,7 @@ export function createJackdawFlagTexture(maxAnisotropy: number): THREE.CanvasTex
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
   return tex;
 }
 
@@ -2090,7 +2104,7 @@ export function createLegendarySailTexture(
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
   return tex;
 }
 
@@ -2324,6 +2338,6 @@ export function createSailEmblemTexture(
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, Math.max(1, maxAnisotropy));
+  tex.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
   return tex;
 }

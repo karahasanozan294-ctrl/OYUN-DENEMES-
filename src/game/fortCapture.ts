@@ -70,33 +70,80 @@ export interface FortProjectileRequest {
   damage: number;
 }
 
+export const FORT_CULL_DIST_SQ = 3500 * 3500;
+
 export const FORT_DEFS: FortDef[] = [
   {
     id: 'fort_san_felipe',
     name: 'San Felipe Kalesi',
-    x: -215,
-    z: -145,
+    x: -4200,
+    z: -4800,
     towerCount: 3,
     towerMaxHp: 290,
     rewardGold: 1500,
   },
   {
+    id: 'fort_castillo_negro',
+    name: 'Castillo Negro Hisarı',
+    x: -6400,
+    z: -2200,
+    towerCount: 4,
+    towerMaxHp: 330,
+    rewardGold: 1750,
+  },
+  {
     id: 'fort_crimson_bastion',
     name: 'Kızıl Bastion',
-    x: 245,
-    z: 95,
+    x: 4400,
+    z: -4600,
     towerCount: 4,
     towerMaxHp: 310,
     rewardGold: 1500,
   },
   {
+    id: 'fort_coral_watch',
+    name: 'Mercan Gözcü Kalesi',
+    x: 6400,
+    z: -2100,
+    towerCount: 3,
+    towerMaxHp: 300,
+    rewardGold: 1600,
+  },
+  {
     id: 'fort_el_morro',
     name: 'El Morro Hisarı',
-    x: -105,
-    z: 270,
+    x: -4500,
+    z: 4600,
     towerCount: 3,
     towerMaxHp: 320,
     rewardGold: 1500,
+  },
+  {
+    id: 'fort_yucatan_citadel',
+    name: 'Yucatán Kalesi',
+    x: -2400,
+    z: 6200,
+    towerCount: 4,
+    towerMaxHp: 340,
+    rewardGold: 1850,
+  },
+  {
+    id: 'fort_santa_barbara',
+    name: 'Santa Barbara Tabyası',
+    x: 4500,
+    z: 4600,
+    towerCount: 4,
+    towerMaxHp: 330,
+    rewardGold: 1700,
+  },
+  {
+    id: 'fort_king_bastion',
+    name: 'Kraliyet Deniz Hisarı',
+    x: 6500,
+    z: 2200,
+    towerCount: 4,
+    towerMaxHp: 350,
+    rewardGold: 1950,
   },
 ];
 
@@ -457,13 +504,20 @@ export class FortCaptureSystem {
     let closestDist = Infinity;
 
     for (const f of this.forts) {
+      const dx = playerX - f.def.x;
+      const dz = playerZ - f.def.z;
+      const dSqPlayer = dx * dx + dz * dz;
+      const isVisible = dSqPlayer <= FORT_CULL_DIST_SQ;
+      f.group.visible = isVisible;
+      if (!isVisible) continue;
+
       // Gently wave fort flag in wind
       f.flagMesh.rotation.y = Math.sin(elapsed * 2.8 + f.def.x * 0.02) * 0.22;
       f.ringMat.opacity = f.captured
         ? 0.28 + Math.sin(elapsed * 2.4) * 0.08
         : 0.34 + Math.sin(elapsed * 4.5) * 0.12;
 
-      const dPlayer = Math.hypot(playerX - f.def.x, playerZ - f.def.z);
+      const dPlayer = Math.sqrt(dSqPlayer);
       if (dPlayer < FORT_ENGAGE_RADIUS && dPlayer < closestDist) {
         closestDist = dPlayer;
         closestFort = f;

@@ -9,7 +9,7 @@ import {
 import { FleetOrderMode, MAX_ALLIED_FLEET, SideQuestKind } from './fleetQuestData';
 import { TradeGoodId } from './portCityData';
 import { WorldRegionId } from './regions';
-import { DEFAULT_GRAPHICS, GraphicsSettings, QualityPreset, UpgradeLevels, WeatherType, normalizeQualityPreset } from './shipsData';
+import { DEFAULT_GRAPHICS, GraphicsSettings, QualityPreset, UpgradeLevels, WeatherType, getColorGradePreset, normalizeQualityPreset } from './shipsData';
 
 export type ControlMode = 'wheel' | 'buttons' | 'joystick';
 
@@ -173,6 +173,71 @@ export function loadProgress(): PlayerProgress {
       graphics: {
         ...DEFAULT_GRAPHICS,
         ...(parsed.graphics || {}),
+        colorGradePreset: getColorGradePreset(parsed.graphics?.colorGradePreset).id,
+        gradeIntensity:
+          typeof parsed.graphics?.gradeIntensity === 'number' && Number.isFinite(parsed.graphics.gradeIntensity)
+            ? Math.max(0, Math.min(1.25, parsed.graphics.gradeIntensity))
+            : DEFAULT_GRAPHICS.gradeIntensity,
+        temperature:
+          typeof parsed.graphics?.temperature === 'number' && Number.isFinite(parsed.graphics.temperature)
+            ? Math.max(-0.5, Math.min(0.5, parsed.graphics.temperature))
+            : DEFAULT_GRAPHICS.temperature,
+        tint:
+          typeof parsed.graphics?.tint === 'number' && Number.isFinite(parsed.graphics.tint)
+            ? Math.max(-0.5, Math.min(0.5, parsed.graphics.tint))
+            : DEFAULT_GRAPHICS.tint,
+        shadowLift:
+          typeof parsed.graphics?.shadowLift === 'number' && Number.isFinite(parsed.graphics.shadowLift)
+            ? Math.max(-0.2, Math.min(0.2, parsed.graphics.shadowLift))
+            : DEFAULT_GRAPHICS.shadowLift,
+        graphicsApi:
+          parsed.graphics?.graphicsApi === 'd3d11' ||
+          parsed.graphics?.graphicsApi === 'vulkan' ||
+          parsed.graphics?.graphicsApi === 'gl' ||
+          parsed.graphics?.graphicsApi === 'auto'
+            ? parsed.graphics.graphicsApi
+            : DEFAULT_GRAPHICS.graphicsApi,
+        antiAliasing:
+          parsed.graphics?.antiAliasing === 'off' ||
+          parsed.graphics?.antiAliasing === 'fxaa' ||
+          parsed.graphics?.antiAliasing === 'msaa_fxaa'
+            ? parsed.graphics.antiAliasing
+            : DEFAULT_GRAPHICS.antiAliasing,
+        anisotropy:
+          parsed.graphics?.anisotropy === 1 ||
+          parsed.graphics?.anisotropy === 4 ||
+          parsed.graphics?.anisotropy === 8 ||
+          parsed.graphics?.anisotropy === 16
+            ? parsed.graphics.anisotropy
+            : DEFAULT_GRAPHICS.anisotropy,
+        oceanQuality:
+          parsed.graphics?.oceanQuality === 'standard' ||
+          parsed.graphics?.oceanQuality === 'high' ||
+          parsed.graphics?.oceanQuality === 'resynced'
+            ? parsed.graphics.oceanQuality
+            : DEFAULT_GRAPHICS.oceanQuality,
+        volumetricSun:
+          typeof parsed.graphics?.volumetricSun === 'boolean'
+            ? parsed.graphics.volumetricSun
+            : DEFAULT_GRAPHICS.volumetricSun,
+        fpsCap:
+          parsed.graphics?.fpsCap === 0 ||
+          parsed.graphics?.fpsCap === 30 ||
+          parsed.graphics?.fpsCap === 60 ||
+          parsed.graphics?.fpsCap === 120 ||
+          parsed.graphics?.fpsCap === 144
+            ? parsed.graphics.fpsCap
+            : DEFAULT_GRAPHICS.fpsCap,
+        vsync:
+          typeof parsed.graphics?.vsync === 'boolean'
+            ? parsed.graphics.vsync
+            : DEFAULT_GRAPHICS.vsync,
+        displayMode:
+          parsed.graphics?.displayMode === 'fullscreen' ||
+          parsed.graphics?.displayMode === 'borderless' ||
+          parsed.graphics?.displayMode === 'windowed'
+            ? parsed.graphics.displayMode
+            : DEFAULT_GRAPHICS.displayMode,
       },
       ownedFleetIds: Array.isArray(parsed.ownedFleetIds)
         ? parsed.ownedFleetIds.slice(0, MAX_ALLIED_FLEET)

@@ -1,13 +1,30 @@
-import { WeatherType } from './shipsData';
+import { ShipSpec, WeatherType } from './shipsData';
+import { ShipAbilityIcon } from './crewData';
+
+export type ShipAudioClass = 'schooner' | 'brig' | 'frigate' | 'heavy';
+
+export function resolveShipAudioClass(spec: Pick<ShipSpec, 'id' | 'shipClass' | 'hullLength'>): ShipAudioClass {
+  if (spec.shipClass === 'schooner') return 'schooner';
+  if (spec.shipClass === 'brig') return 'brig';
+  if (spec.shipClass === 'frigate') return 'frigate';
+  if (spec.shipClass === 'galleon') return 'heavy';
+  if (spec.id === 'legendary_impoluto' || spec.id === 'legendary_pilgrim') return 'schooner';
+  if (
+    spec.id === 'legendary_le_requin' ||
+    spec.id === 'legendary_queen_anne' ||
+    spec.id === 'legendary_tempest'
+  ) {
+    return 'frigate';
+  }
+  return spec.hullLength >= 25.5 ? 'heavy' : 'frigate';
+}
 
 /**
  * Procedural Web Audio Synthesizer — Cinematic Realistic Naval Artillery
  * - 2.45s Open-Sea Horizon Reverb Convolver with early water-bounce taps
  * - Analog soft-clipping WaveShaper saturation bus for visceral gunpowder punch
- * - Broadside Cannons: Stereo deck-ripple pan, flintlock muzzle snap, sub-bass shockwave,
- *   multi-band black-powder roar, wooden carriage recoil creak & distant sea slap-back echo
- * - Mortar Battery: Hollow cast-iron tube resonance + seismic propellant THOOM + realistic
- *   wind-tearing shell whistle + twin-mortar stagger + colossal water-column geyser detonation
+ * - Ship-class acoustic synthesis: nimble schooner wind & crisp 950->200Hz cannons vs
+ *   heavy galleon/Man-O-War oak creaks, deep war horns, and 350->40Hz sub-bass salvos
  */
 export class NavalAudioEngine {
   private ctx: AudioContext | null = null;
@@ -27,9 +44,18 @@ export class NavalAudioEngine {
   private oceanFilter: BiquadFilterNode | null = null;
   private enabled = true;
   private unlocked = false;
+  private shipAudioClass: ShipAudioClass = 'brig';
 
   public isUnlocked(): boolean {
     return this.unlocked && this.ctx !== null && this.ctx.state === 'running';
+  }
+
+  public setShipAudioClass(audioClass: ShipAudioClass): void {
+    this.shipAudioClass = audioClass;
+  }
+
+  public getShipAudioClass(): ShipAudioClass {
+    return this.shipAudioClass;
   }
 
   public setEnabled(enabled: boolean): void {
@@ -284,6 +310,8 @@ export class NavalAudioEngine {
     const activeStorm = Math.max(stormFactor, weather === 'storm' ? 0.82 : weather === 'rain' ? 0.42 : 0);
 
     // Ocean swell bed (-40% softer for crisp combat & horn clarity)
+    const oceanFreqBias =
+      this.shipAudioClass === 'schooner' ? 45 : this.shipAudioClass === 'heavy' ? -35 : 0;
     const baseOcean = (0.115 + activeStorm * 0.115) * 0.6;
     this.oceanGain.gain.setTargetAtTime(
       baseOcean + (clampedSpd * 0.075 + swellWave * 0.048) * 0.6,
@@ -291,37 +319,55 @@ export class NavalAudioEngine {
       0.28
     );
     this.oceanFilter.frequency.setTargetAtTime(
-      195 + clampedSpd * 290 + activeStorm * 240 + swellWave * 85,
+      Math.max(120, 195 + oceanFreqBias + clampedSpd * 290 + activeStorm * 240 + swellWave * 85),
       now,
       0.28
     );
 
     // Demir: gentle hull water lapping | Yarım/Tam: rising bow-cut water rush & higher frequency
     if (this.bowGain && this.bowFilter) {
+      const bowFreqBias =
+        this.shipAudioClass === 'schooner' ? 240 : this.shipAudioClass === 'heavy' ? -90 : 0;
       const idleLapGain = (1 - Math.min(1, clampedSpd * 4)) * (0.024 + lapRipple * 0.022) * 0.65;
       const speedRushGain = Math.pow(clampedSpd, 0.9) * (0.165 + activeStorm * 0.045) * 0.72;
       this.bowGain.gain.setTargetAtTime(idleLapGain + speedRushGain, now, 0.24);
       this.bowFilter.frequency.setTargetAtTime(
-        320 + lapRipple * 100 + clampedSpd * 880 + activeStorm * 200,
+        Math.max(200, 320 + bowFreqBias + lapRipple * 100 + clampedSpd * 880 + activeStorm * 200),
         now,
         0.24
       );
     }
 
-    // Wind roar scales with ship speed, real wind strength, gusts & storm fronts (-40% softer)
+    // Wind roar scales with ship speed, real wind strength, gusts & storm fronts
+    // Small/fast schooners whistle higher in the rigging; heavy galleons boom deeper
+    const windFreqBias =
+      this.shipAudioClass === 'schooner'
+        ? 310
+        : this.shipAudioClass === 'frigate'
+        ? 45
+        : this.shipAudioClass === 'heavy'
+        ? -130
+        : 0;
+    const windGainMult = this.shipAudioClass === 'schooner' ? 1.16 : 1.0;
     const clampedGust = Math.min(1.5, Math.max(0.6, windGust));
     const windEffort = Math.max(0.25, windStrength * 0.55 + clampedSpd * 0.55);
     const targetWind =
       (0.022 + activeStorm * 0.18 + clampedSpd * 0.075) *
       clampedGust *
       (0.7 + 0.3 * windEffort) *
-      0.6; // 40% quieter continuous wind bed
+      0.6 *
+      windGainMult;
     this.stormGain.gain.setTargetAtTime(targetWind, now, 0.34);
     if (this.stormFilter) {
       this.stormFilter.frequency.setTargetAtTime(
-        480 + clampedSpd * 420 + activeStorm * 460 + (windGust - 0.8) * 320,
+        Math.max(240, 480 + windFreqBias + clampedSpd * 420 + activeStorm * 460 + (windGust - 0.8) * 320),
         now,
         0.28
+      );
+      this.stormFilter.Q.setTargetAtTime(
+        this.shipAudioClass === 'schooner' ? 1.65 : this.shipAudioClass === 'heavy' ? 0.95 : 1.25,
+        now,
+        0.3
       );
     }
 
@@ -333,16 +379,15 @@ export class NavalAudioEngine {
 
   /**
    * Realistic 18th-Century Broadside Cannon Volley:
-   * - Stereo bow-to-stern gun-deck ripple
-   * - Sharp flintlock ignition crack + supersonic muzzle transient
-   * - Deep black-powder chest-punch shockwave
-   * - Thick rolling smoke roar + timber gun-carriage recoil + distant sea echo
+   * - Adapts to active player ship class profile (schooner 950->200Hz crisp blast vs
+   *   heavy galleon/Man-O-War 350->40Hz sub-bass shockwave + deeper oak deck groan).
    */
   public playCannonFire(
     count = 5,
     distanceAtten = 1,
     staggerStep = 0.044,
-    isGrandSalvo = false
+    isGrandSalvo = false,
+    usePlayerProfile = false
   ): void {
     if (
       !this.enabled ||
@@ -356,7 +401,13 @@ export class NavalAudioEngine {
       return;
     }
 
-    const vol = Math.min(1, Math.max(0.14, distanceAtten)) * (isGrandSalvo ? 1.12 : 1.0);
+    const profile: ShipAudioClass = usePlayerProfile ? this.shipAudioClass : 'brig';
+    const isLight = profile === 'schooner';
+    const isHeavy = profile === 'heavy';
+    const vol =
+      Math.min(1, Math.max(0.14, distanceAtten)) *
+      (isGrandSalvo ? 1.12 : 1.0) *
+      (isHeavy ? 1.08 : isLight ? 0.94 : 1.0);
     const maxShots = isGrandSalvo ? 12 : 8;
     const shots = Math.min(Math.max(3, count), maxShots);
     const step = Math.min(0.055, Math.max(0.022, staggerStep));
@@ -368,52 +419,75 @@ export class NavalAudioEngine {
       const delay = i * step + Math.random() * 0.022;
       const t = now + delay;
 
-      // 1. Crisp supersonic muzzle crack (short high-passed transient snap)
+      // 1. Crisp supersonic muzzle crack (brighter & sharper on light vessels)
       const crack = this.ctx.createBufferSource();
       crack.buffer = this.whiteNoiseBuffer;
       const crackHp = this.ctx.createBiquadFilter();
       crackHp.type = 'bandpass';
-      crackHp.frequency.setValueAtTime(1950 + Math.random() * 650, t);
-      crackHp.Q.value = 0.75;
+      const crackBaseFreq = isLight ? 2550 : isHeavy ? 1480 : 1950;
+      crackHp.frequency.setValueAtTime(crackBaseFreq + Math.random() * 650, t);
+      crackHp.Q.value = isLight ? 0.95 : 0.72;
       const crackGain = this.ctx.createGain();
-      crackGain.gain.setValueAtTime(0.68 * vol, t);
-      crackGain.gain.exponentialRampToValueAtTime(0.001, t + 0.055 + Math.random() * 0.02);
+      crackGain.gain.setValueAtTime((isLight ? 0.76 : 0.65) * vol, t);
+      crackGain.gain.exponentialRampToValueAtTime(0.001, t + (isLight ? 0.045 : 0.065) + Math.random() * 0.02);
       crack.connect(crackHp);
       crackHp.connect(crackGain);
       this.connectPanned(crackGain, pan, this.cannonBus);
       crack.start(t, Math.random() * 0.8, 0.09);
 
-      // 2. Deep Black-Powder Chest Shockwave (145Hz -> 27Hz)
+      // 2. Class-tuned Chest-Punch Oscillator:
+      // Schooner: sharp 950Hz -> 200Hz punch | Heavy Galleon: massive 350Hz -> 40Hz blast
       const thump = this.ctx.createOscillator();
       const thumpGain = this.ctx.createGain();
-      thump.type = 'sine';
-      thump.frequency.setValueAtTime(145 + Math.random() * 24, t);
-      thump.frequency.exponentialRampToValueAtTime(26, t + 0.34);
-      thumpGain.gain.setValueAtTime(0.66 * vol, t);
-      thumpGain.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      thump.type = isHeavy ? 'triangle' : 'sine';
+      const startFreq = isLight ? 950 : isHeavy ? 350 : profile === 'frigate' ? 430 : 520;
+      const endFreq = isLight ? 200 : isHeavy ? 40 : profile === 'frigate' ? 58 : 78;
+      const sweepDur = isLight ? 0.17 : isHeavy ? 0.44 : 0.30;
+      thump.frequency.setValueAtTime(startFreq + Math.random() * (isLight ? 50 : 20), t);
+      thump.frequency.exponentialRampToValueAtTime(endFreq, t + sweepDur);
+      thumpGain.gain.setValueAtTime((isHeavy ? 0.72 : 0.62) * vol, t);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, t + sweepDur + 0.08);
       thump.connect(thumpGain);
       this.connectPanned(thumpGain, pan * 0.65, this.cannonBus);
       thump.start(t);
-      thump.stop(t + 0.44);
+      thump.stop(t + sweepDur + 0.1);
+
+      // 2b. Extra Sub-Bass Floor Drop on Heavy / Frigate ships
+      if (isHeavy || profile === 'frigate') {
+        const sub = this.ctx.createOscillator();
+        const subG = this.ctx.createGain();
+        sub.type = 'sine';
+        sub.frequency.setValueAtTime(isHeavy ? 96 : 112, t);
+        sub.frequency.exponentialRampToValueAtTime(isHeavy ? 26 : 32, t + 0.48);
+        subG.gain.setValueAtTime((isHeavy ? 0.52 : 0.34) * vol, t);
+        subG.gain.exponentialRampToValueAtTime(0.001, t + 0.54);
+        sub.connect(subG);
+        this.connectPanned(subG, pan * 0.45, this.cannonBus);
+        sub.start(t);
+        sub.stop(t + 0.56);
+      }
 
       // 3. Thick Barrel Boom Body (low-passed rolling black-powder explosion)
       const blast = this.ctx.createBufferSource();
       blast.buffer = this.noiseBuffer;
       const lp = this.ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(3400 + Math.random() * 600, t);
-      lp.frequency.exponentialRampToValueAtTime(115, t + 0.92);
-      lp.Q.value = 1.1;
+      const lpStart = isLight ? 4200 : isHeavy ? 2450 : 3400;
+      const lpEnd = isLight ? 260 : isHeavy ? 78 : 115;
+      const boomDur = isLight ? 0.64 : isHeavy ? 1.24 : 0.96;
+      lp.frequency.setValueAtTime(lpStart + Math.random() * 500, t);
+      lp.frequency.exponentialRampToValueAtTime(lpEnd, t + boomDur * 0.92);
+      lp.Q.value = isHeavy ? 1.35 : 1.05;
 
       const bGain = this.ctx.createGain();
-      bGain.gain.setValueAtTime(0.68 * vol, t);
-      bGain.gain.exponentialRampToValueAtTime(0.001, t + 0.98);
+      bGain.gain.setValueAtTime((isHeavy ? 0.74 : 0.64) * vol, t);
+      bGain.gain.exponentialRampToValueAtTime(0.001, t + boomDur);
 
       blast.connect(lp);
       lp.connect(bGain);
       this.connectPanned(bGain, pan, this.cannonBus);
       bGain.connect(this.reverbBus);
-      blast.start(t, Math.random() * 0.9, 1.05);
+      blast.start(t, Math.random() * 0.9, boomDur + 0.06);
 
       // 4. Lead shot iron-ball air rip ("WHIZZ") + oak carriage recoil bump
       if (i % 2 === 0) {
@@ -421,31 +495,35 @@ export class NavalAudioEngine {
         rip.buffer = this.whiteNoiseBuffer;
         const ripFilter = this.ctx.createBiquadFilter();
         ripFilter.type = 'bandpass';
-        ripFilter.frequency.setValueAtTime(2400, t + 0.02);
-        ripFilter.frequency.exponentialRampToValueAtTime(460, t + 0.34);
+        ripFilter.frequency.setValueAtTime(isLight ? 2850 : 2300, t + 0.02);
+        ripFilter.frequency.exponentialRampToValueAtTime(isLight ? 620 : 420, t + 0.34);
         ripFilter.Q.value = 2.8;
         const rGain = this.ctx.createGain();
-        rGain.gain.setValueAtTime(0.16 * vol, t + 0.02);
-        rGain.gain.exponentialRampToValueAtTime(0.001, t + 0.38);
+        rGain.gain.setValueAtTime(0.15 * vol, t + 0.02);
+        rGain.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
         rip.connect(ripFilter);
         ripFilter.connect(rGain);
         this.connectPanned(rGain, pan, this.dryBus);
-        rip.start(t + 0.02, Math.random() * 0.6, 0.42);
+        rip.start(t + 0.02, Math.random() * 0.6, 0.4);
       }
 
-      // Subtle heavy oak deck carriage thud on recoil (120ms later)
+      // Oak deck carriage recoil creak (deeper & louder on Heavy Galleons)
       if (i === 0 || i === shots - 1) {
         const creak = this.ctx.createOscillator();
         const creakG = this.ctx.createGain();
-        creak.type = 'triangle';
-        creak.frequency.setValueAtTime(92, t + 0.14);
-        creak.frequency.exponentialRampToValueAtTime(48, t + 0.25);
-        creakG.gain.setValueAtTime(0.15 * vol, t + 0.14);
-        creakG.gain.exponentialRampToValueAtTime(0.001, t + 0.28);
-        creak.connect(creakG);
+        creak.type = isHeavy ? 'sawtooth' : 'triangle';
+        creak.frequency.setValueAtTime(isHeavy ? 68 : 96, t + 0.14);
+        creak.frequency.exponentialRampToValueAtTime(isHeavy ? 34 : 52, t + (isHeavy ? 0.38 : 0.25));
+        const creakLp = this.ctx.createBiquadFilter();
+        creakLp.type = 'lowpass';
+        creakLp.frequency.value = isHeavy ? 220 : 320;
+        creakG.gain.setValueAtTime((isHeavy ? 0.22 : 0.14) * vol, t + 0.14);
+        creakG.gain.exponentialRampToValueAtTime(0.001, t + (isHeavy ? 0.42 : 0.28));
+        creak.connect(creakLp);
+        creakLp.connect(creakG);
         this.connectPanned(creakG, pan, this.dryBus);
         creak.start(t + 0.14);
-        creak.stop(t + 0.30);
+        creak.stop(t + (isHeavy ? 0.44 : 0.30));
       }
     }
 
@@ -995,29 +1073,173 @@ export class NavalAudioEngine {
     });
   }
 
-  public playAbilityActivate(): void {
+  public playAbilityActivate(icon: ShipAbilityIcon = 'flame'): void {
     if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus) return;
     const t = this.ctx.currentTime;
-    // Commanding brass horn + harmonic fifth chord
-    [220, 329.63, 440, 659.25].forEach((freq, idx) => {
+    const isHeavy = this.shipAudioClass === 'heavy' || icon === 'shield';
+
+    // 1. Class-tailored Horn Chord (Heavy Man-O-War blasts deep war horn; Schooner plays crisp bright call)
+    const freqs =
+      icon === 'wind'
+        ? [329.63, 493.88, 659.25]
+        : isHeavy
+        ? [73.42, 110.0, 146.83, 220.0]
+        : [196.0, 293.66, 392.0, 587.33];
+
+    freqs.forEach((freq, idx) => {
       if (!this.ctx || !this.dryBus || !this.reverbBus) return;
       const osc = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      osc.type = idx < 2 ? 'sawtooth' : 'triangle';
+      osc.type = isHeavy && idx < 2 ? 'sawtooth' : idx < 2 ? 'sawtooth' : 'triangle';
       const lp = this.ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(1600, t);
-      osc.frequency.setValueAtTime(freq, t + idx * 0.045);
-      g.gain.setValueAtTime(0.001, t + idx * 0.045);
-      g.gain.linearRampToValueAtTime(idx < 2 ? 0.14 : 0.12, t + idx * 0.045 + 0.04);
-      g.gain.exponentialRampToValueAtTime(0.001, t + idx * 0.045 + 0.65);
+      lp.frequency.setValueAtTime(isHeavy ? 620 : 1650, t);
+      const startT = t + idx * (isHeavy ? 0.06 : 0.042);
+      const dur = isHeavy ? 1.15 : 0.62;
+      osc.frequency.setValueAtTime(freq, startT);
+      g.gain.setValueAtTime(0.001, startT);
+      g.gain.linearRampToValueAtTime(isHeavy ? 0.18 : 0.13, startT + 0.045);
+      g.gain.exponentialRampToValueAtTime(0.001, startT + dur);
       osc.connect(lp);
       lp.connect(g);
       g.connect(this.dryBus);
       g.connect(this.reverbBus);
-      osc.start(t + idx * 0.045);
-      osc.stop(t + idx * 0.045 + 0.7);
+      osc.start(startT);
+      osc.stop(startT + dur + 0.05);
     });
+
+    // 2. Signature Ability Texture Layer
+    const noiseBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (icon === 'wind' && noiseBuf) {
+      // Rising crisp sail-wind gust rush
+      const gust = this.ctx.createBufferSource();
+      gust.buffer = noiseBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420, t);
+      bp.frequency.exponentialRampToValueAtTime(1850, t + 0.45);
+      bp.Q.value = 1.6;
+      const gg = this.ctx.createGain();
+      gg.gain.setValueAtTime(0.001, t);
+      gg.gain.linearRampToValueAtTime(0.26, t + 0.08);
+      gg.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
+      gust.connect(bp);
+      bp.connect(gg);
+      gg.connect(this.dryBus);
+      gg.connect(this.reverbBus);
+      gust.start(t, Math.random() * 0.4, 0.75);
+    } else if (icon === 'flame' && noiseBuf) {
+      // 360-degree fiery ring blast ignition whoosh + punch
+      const blaze = this.ctx.createBufferSource();
+      blaze.buffer = noiseBuf;
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(2200, t);
+      lp.frequency.exponentialRampToValueAtTime(220, t + 0.85);
+      const bg = this.ctx.createGain();
+      bg.gain.setValueAtTime(0.001, t);
+      bg.gain.linearRampToValueAtTime(0.42, t + 0.02);
+      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.9);
+      blaze.connect(lp);
+      lp.connect(bg);
+      bg.connect(this.dryBus);
+      bg.connect(this.reverbBus);
+      blaze.start(t, Math.random() * 0.3, 0.95);
+    } else if (icon === 'barrage') {
+      // Triple rapid drum / gunnery cue
+      for (let k = 0; k < 3; k++) {
+        const dt = t + k * 0.095;
+        const dOsc = this.ctx.createOscillator();
+        dOsc.type = 'triangle';
+        dOsc.frequency.setValueAtTime(160 + k * 25, dt);
+        dOsc.frequency.exponentialRampToValueAtTime(65, dt + 0.14);
+        const dg = this.ctx.createGain();
+        dg.gain.setValueAtTime(0.22, dt);
+        dg.gain.exponentialRampToValueAtTime(0.001, dt + 0.16);
+        dOsc.connect(dg);
+        dg.connect(this.dryBus);
+        dOsc.start(dt);
+        dOsc.stop(dt + 0.18);
+      }
+    } else if (icon === 'shield') {
+      // Heavy iron-clad hull brace thud + shrapnel detonation burst
+      const impact = this.ctx.createOscillator();
+      impact.type = 'sine';
+      impact.frequency.setValueAtTime(350, t);
+      impact.frequency.exponentialRampToValueAtTime(40, t + 0.48);
+      const ig = this.ctx.createGain();
+      ig.gain.setValueAtTime(0.46, t);
+      ig.gain.exponentialRampToValueAtTime(0.001, t + 0.56);
+      impact.connect(ig);
+      ig.connect(this.dryBus);
+      ig.connect(this.reverbBus);
+      impact.start(t);
+      impact.stop(t + 0.58);
+      if (noiseBuf) {
+        const shrap = this.ctx.createBufferSource();
+        shrap.buffer = noiseBuf;
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(1950, t);
+        lp.frequency.exponentialRampToValueAtTime(160, t + 0.72);
+        const sg = this.ctx.createGain();
+        sg.gain.setValueAtTime(0.38, t);
+        sg.gain.exponentialRampToValueAtTime(0.001, t + 0.76);
+        shrap.connect(lp);
+        lp.connect(sg);
+        sg.connect(this.dryBus);
+        sg.connect(this.reverbBus);
+        shrap.start(t, Math.random() * 0.3, 0.8);
+      }
+    }
+  }
+
+  /**
+   * Deep oak timber hull creak when heavy Galleon / Man-O-War ships roll and turn
+   */
+  public playHeavyHullCreak(intensity = 0.7): void {
+    const srcBuf = this.pinkNoiseBuffer || this.noiseBuffer;
+    if (!this.enabled || !this.ctx || !this.dryBus || !srcBuf) return;
+    const vol = Math.min(1.0, Math.max(0.18, intensity)) * (this.shipAudioClass === 'heavy' ? 1.0 : 0.65);
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    const baseF = this.shipAudioClass === 'heavy' ? 54 : 74;
+    osc.frequency.setValueAtTime(baseF + Math.random() * 12, now);
+    osc.frequency.linearRampToValueAtTime(baseF * 0.72, now + 0.65);
+
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(185, now);
+    lp.frequency.linearRampToValueAtTime(115, now + 0.65);
+    lp.Q.value = 4.2;
+
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.11 * vol, now + 0.14);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+
+    osc.connect(lp);
+    lp.connect(g);
+    g.connect(this.dryBus);
+    osc.start(now);
+    osc.stop(now + 0.82);
+
+    const scrape = this.ctx.createBufferSource();
+    scrape.buffer = srcBuf;
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(this.shipAudioClass === 'heavy' ? 210 : 320, now);
+    bp.Q.value = 3.8;
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.001, now);
+    sg.gain.linearRampToValueAtTime(0.065 * vol, now + 0.16);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    scrape.connect(bp);
+    bp.connect(sg);
+    sg.connect(this.dryBus);
+    scrape.start(now, Math.random() * 0.5, 0.75);
   }
 
   public playGoldChime(): void {
@@ -1738,64 +1960,67 @@ export class NavalAudioEngine {
 
   /**
    * Dual-layered deep bass cannon roar for AC Black Flag Heavy Shot (Heated Shot)
+   * Scales punch sweep smoothly to active ship audio class (schooner 950->200Hz vs heavy 350->40Hz).
    */
   public playHeavyShotRoar(distanceAtten = 1.0): void {
     const srcBuf = this.noiseBuffer;
     const pinkBuf = this.pinkNoiseBuffer || srcBuf;
     if (!this.enabled || !this.ctx || !this.dryBus || !this.reverbBus || !srcBuf || !pinkBuf) return;
-    const vol = Math.min(1.15, Math.max(0.25, distanceAtten));
+    const isLight = this.shipAudioClass === 'schooner';
+    const isHeavy = this.shipAudioClass === 'heavy';
+    const vol = Math.min(1.15, Math.max(0.25, distanceAtten)) * (isHeavy ? 1.12 : 1.0);
     const now = this.ctx.currentTime;
 
-    // Layer 1: Sub-bass tectonic drop (48Hz -> 24Hz)
+    // Layer 1: Sub-bass drop
     const sub = this.ctx.createOscillator();
     sub.type = 'sine';
-    sub.frequency.setValueAtTime(98, now);
-    sub.frequency.exponentialRampToValueAtTime(26, now + 0.58);
+    sub.frequency.setValueAtTime(isLight ? 165 : isHeavy ? 88 : 98, now);
+    sub.frequency.exponentialRampToValueAtTime(isLight ? 52 : isHeavy ? 24 : 26, now + (isLight ? 0.35 : 0.64));
     const subG = this.ctx.createGain();
     subG.gain.setValueAtTime(0.001, now);
-    subG.gain.linearRampToValueAtTime(0.58 * vol, now + 0.012);
-    subG.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+    subG.gain.linearRampToValueAtTime((isHeavy ? 0.64 : isLight ? 0.42 : 0.56) * vol, now + 0.012);
+    subG.gain.exponentialRampToValueAtTime(0.001, now + (isLight ? 0.45 : 0.76));
     sub.connect(subG);
     subG.connect(this.dryBus);
     subG.connect(this.reverbBus);
     sub.start(now);
-    sub.stop(now + 0.75);
+    sub.stop(now + 0.8);
 
-    // Layer 2: Mid-low chest cannon punch (sawtooth filtered hard)
+    // Layer 2: Class-tuned cannon punch sweep (950->200Hz light vs 350->40Hz heavy)
     const punch = this.ctx.createOscillator();
     punch.type = 'sawtooth';
-    punch.frequency.setValueAtTime(140, now + 0.01);
-    punch.frequency.exponentialRampToValueAtTime(42, now + 0.34);
+    punch.frequency.setValueAtTime(isLight ? 950 : isHeavy ? 350 : 420, now + 0.008);
+    punch.frequency.exponentialRampToValueAtTime(isLight ? 200 : isHeavy ? 40 : 54, now + (isLight ? 0.22 : 0.44));
     const pLp = this.ctx.createBiquadFilter();
     pLp.type = 'lowpass';
-    pLp.frequency.setValueAtTime(520, now);
-    pLp.frequency.exponentialRampToValueAtTime(110, now + 0.38);
+    pLp.frequency.setValueAtTime(isLight ? 1250 : isHeavy ? 440 : 560, now);
+    pLp.frequency.exponentialRampToValueAtTime(isLight ? 240 : 95, now + 0.42);
     const pG = this.ctx.createGain();
     pG.gain.setValueAtTime(0.001, now);
-    pG.gain.linearRampToValueAtTime(0.32 * vol, now + 0.015);
-    pG.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    pG.gain.linearRampToValueAtTime(0.36 * vol, now + 0.012);
+    pG.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
     punch.connect(pLp);
     pLp.connect(pG);
     pG.connect(this.dryBus);
-    punch.start(now + 0.01);
-    punch.stop(now + 0.45);
+    punch.start(now + 0.008);
+    punch.stop(now + 0.5);
 
     // Layer 3: Searing fire whoosh + rolling broadside thunder noise
     const roar = this.ctx.createBufferSource();
     roar.buffer = pinkBuf;
     const rLp = this.ctx.createBiquadFilter();
     rLp.type = 'lowpass';
-    rLp.frequency.setValueAtTime(1850, now);
-    rLp.frequency.exponentialRampToValueAtTime(185, now + 0.95);
+    rLp.frequency.setValueAtTime(isLight ? 2400 : 1750, now);
+    rLp.frequency.exponentialRampToValueAtTime(isLight ? 320 : 165, now + (isHeavy ? 1.15 : 0.95));
     const rG = this.ctx.createGain();
     rG.gain.setValueAtTime(0.001, now);
     rG.gain.linearRampToValueAtTime(0.46 * vol, now + 0.016);
-    rG.gain.exponentialRampToValueAtTime(0.001, now + 1.05);
+    rG.gain.exponentialRampToValueAtTime(0.001, now + (isHeavy ? 1.22 : 1.05));
     roar.connect(rLp);
     rLp.connect(rG);
     rG.connect(this.dryBus);
     rG.connect(this.reverbBus);
-    roar.start(now, Math.random() * 0.2, 1.1);
+    roar.start(now, Math.random() * 0.2, 1.25);
   }
 
   /**

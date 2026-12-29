@@ -30,7 +30,7 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud, onOpenMap }) =>
       if (!ctx) return;
 
       const snap = hudRef.current;
-      const range = 300;
+      const range = 1400;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const cssSize = 112;
       if (canvas.width !== cssSize * dpr || canvas.height !== cssSize * dpr) {
@@ -144,7 +144,7 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud, onOpenMap }) =>
         const isl = snap.islands[i];
         const [rx, ry] = toRadar(isl.x, isl.z);
         const dist = Math.hypot(rx, ry);
-        const ir = Math.max(2.6, isl.radius * scale);
+        const ir = Math.max(3.2, isl.radius * scale);
         if (dist - ir > innerR + 4) continue;
 
         ctx.beginPath();

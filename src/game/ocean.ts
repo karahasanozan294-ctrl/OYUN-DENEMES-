@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { OceanDetailLevel } from './pcGraphics';
 import { IslandCollider } from './worldBuilder';
 
 export interface WaveOctave {
@@ -61,16 +62,16 @@ export function sampleGerstnerWave(
 }
 
 function createClipmapOceanGeometry(segments: number): THREE.BufferGeometry {
-  const halfSize = 780;
+  const halfSize = 4000;
   const count = segments + 1;
   const positions = new Float32Array(count * count * 3);
   const indices: number[] = [];
 
-  // Tight near-ship clipmap concentration so wave crests & wakes stay razor-smooth up close
+  // Tight near-ship clipmap concentration so wave crests & wakes stay razor-smooth up close while spanning 4000m horizon
   const warp = (u: number): number => {
     const s = Math.sign(u);
     const a = Math.abs(u);
-    return s * halfSize * (0.10 * a + 0.90 * a * a * a);
+    return s * halfSize * (0.018 * a + 0.052 * a * a + 0.93 * Math.pow(a, 5));
   };
 
   let pIdx = 0;
@@ -258,7 +259,7 @@ const SEABED_FRAGMENT_SHADER = /* glsl */ `
     vec3 color = mix(scatterCol, litFloor, clamp(absorb * 0.90, vec3(0.0), vec3(0.96)));
 
     float expFog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-    float horizonVeil = smoothstep(460.0, 740.0, dist);
+    float horizonVeil = smoothstep(2900.0, 3950.0, dist);
     float fogFactor = clamp(max(expFog, horizonVeil * horizonVeil), 0.0, 1.0);
     color = mix(color, uFogColor, fogFactor);
 
@@ -311,7 +312,7 @@ const OCEAN_VERTEX_SHADER = /* glsl */ `
     vec3 p = worldBase.xyz;
 
     float dist = length(cameraPosition.xz - p.xz);
-    float primaryFade = 1.0 - smoothstep(240.0, 740.0, dist);
+    float primaryFade = 1.0 - smoothstep(280.0, 950.0, dist);
     float chopFade = 1.0 - smoothstep(55.0, 240.0, dist);
 
     vec3 tangent = vec3(1.0, 0.0, 0.0);
@@ -370,6 +371,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
   uniform vec2 uShipFwd;
   uniform float uShipSpeedRatio;
   uniform vec2 uShipSize; // x = halfWidth, y = halfLength
+  uniform float uResyncedDetail; // 0.0 = standard, 0.5 = high, 1.0 = resynced
 
   varying vec3 vWorldPos;
   varying vec3 vWaveNormal;
@@ -588,7 +590,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float dist = length(viewVec);
     vec3 V = viewVec / max(dist, 0.0001);
 
-    float detailFade = 1.0 - smoothstep(48.0, 360.0, dist);
+    float detailFade = 1.0 - smoothstep(48.0, 380.0, dist);
     float nearFade = 1.0 - smoothstep(14.0, 130.0, dist);
     vec3 microN = waterMicroNormal(vWorldPos.xz, uTime, nearFade);
     float microStrength = (0.58 + uStormFactor * 0.20) * detailFade;
@@ -610,7 +612,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float shallowFactor = 1.0 - smoothstep(0.0, 48.0, max(0.0, minShoreDist));
     float reefDune = vnoise(vWorldPos.xz * 0.025) * 2.8 + vnoise(vWorldPos.xz * 0.08) * 1.2;
     float waterDepth = max(0.75, mix(26.0, 1.35, shallowFactor) - reefDune * shallowFactor * 0.8 + vWaveHeight * 0.45);
-    float distDeepen = smoothstep(32.0, 220.0, dist) * (1.0 - shallowFactor * 0.65);
+    float distDeepen = smoothstep(40.0, 360.0, dist) * (1.0 - shallowFactor * 0.65);
 
     vec3 activeL = normalize(mix(uSunDir, uMoonDir, smoothstep(0.32, 0.85, uNightFactor)));
     vec3 H = normalize(activeL + V);
@@ -632,15 +634,16 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       dist
     );
 
-    // Subtle directional subsurface glow strictly inside steep sunlit wave peaks
+    // Subtle directional subsurface glow strictly inside steep sunlit wave peaks (Resynced emerald scatter)
     vec3 crestEmerald = mix(uCrestTint, uCrestTint * 0.20, uNightFactor);
     vec3 sssDir = normalize(activeL + N * 0.52);
     float backScatter = pow(clamp(dot(V, -sssDir), 0.0, 1.0), 3.0) * clamp(vWaveHeight * 0.65 + 0.25, 0.0, 1.0);
     float crestHeight = smoothstep(0.10, 1.55, vWaveHeight);
+    float resyncSssBoost = mix(0.84, 1.32, uResyncedDetail);
     vec3 waterTint = mix(
       underseaCol,
       crestEmerald,
-      clamp((backScatter * 0.48 + crestHeight * 0.16) * (1.0 - uStormFactor * 0.42) * (1.0 - distDeepen * 0.55), 0.0, 0.62)
+      clamp((backScatter * 0.50 + crestHeight * 0.17) * resyncSssBoost * (1.0 - uStormFactor * 0.42) * (1.0 - distDeepen * 0.55), 0.0, 0.68)
     );
 
     // Reflected sky, drifting clouds & sun/moon halo
@@ -650,9 +653,9 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
 
     // Sharp multi-lobe Cook-Torrance GGX sun glitter concentrated on wave ridges
     float NdotH = max(dot(N, H), 0.0);
-    float ridgeBoost = 1.0 + smoothstep(0.12, 1.15, vWaveHeight) * 0.48;
-    float ggxMicro = ggxD(NdotH, 0.028) * 0.065 * nearFade;
-    float ggxSpark = ggxD(NdotH, 0.068) * 0.10;
+    float ridgeBoost = 1.0 + smoothstep(0.12, 1.15, vWaveHeight) * mix(0.42, 0.64, uResyncedDetail);
+    float ggxMicro = ggxD(NdotH, 0.026) * (0.045 + 0.042 * uResyncedDetail) * nearFade;
+    float ggxSpark = ggxD(NdotH, 0.068) * (0.09 + 0.03 * uResyncedDetail);
     float ggxTight = ggxD(NdotH, 0.15) * 0.11;
     float ggxBroad = ggxD(NdotH, 0.34) * 0.065;
     vec3 specTint = mix(uSunColor, vec3(0.82, 0.92, 1.0), uNightFactor);
@@ -663,7 +666,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
       lightElevation *
       max(dot(N, activeL), 0.0) *
       (1.0 - uStormFactor * 0.62);
-    vec3 specular = min(rawSpec / (1.0 + rawSpec * 0.52), vec3(1.30));
+    vec3 specular = min(rawSpec / (1.0 + rawSpec * 0.52), vec3(1.38));
 
     // Ship Waterline Contact Collar + Speed-Dynamic Kelvin V-Wake (Demir / Yarım / Tam)
     vec2 toPixel = vWorldPos.xz - uShipPos;
@@ -743,7 +746,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     float shoreLace = smoothstep(0.26, 0.76, foamFbm * 0.45 + web1 * 0.62);
     float shoreFoam = shoreBand * (surfWave1 * 0.95 + surfWave2 + innerWash * 0.72 + 0.18) * shoreLace * 0.96;
 
-    float foamFade = 1.0 - smoothstep(180.0, 500.0, dist);
+    float foamFade = 1.0 - smoothstep(240.0, 680.0, dist);
     float totalFoam = clamp((crestFoam + movingWaveFoam + shoreFoam) * foamFade + hullCollarFoam + wakeFoam, 0.0, 0.96);
 
     vec3 foamLit = mix(vec3(0.96, 0.985, 1.0), vec3(0.30, 0.42, 0.56), uNightFactor);
@@ -753,12 +756,12 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     surfaceCol = mix(surfaceCol, foamLit, totalFoam);
 
     // Subtle storm sea-spray horizon mist blending into uFogColor
-    float sprayMist = smoothstep(90.0, 420.0, dist) * uStormFactor * 0.20 * (1.0 - smoothstep(0.0, 0.18, V.y));
+    float sprayMist = smoothstep(180.0, 1600.0, dist) * uStormFactor * 0.20 * (1.0 - smoothstep(0.0, 0.18, V.y));
     surfaceCol = mix(surfaceCol, mix(uFogColor, vec3(0.75, 0.82, 0.88), 0.22), sprayMist);
 
     // Exponential FogExp2 + outer horizon veil so ocean dissolves seamlessly into sky horizon in all weathers
     float expFog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-    float horizonVeil = smoothstep(460.0, 740.0, dist);
+    float horizonVeil = smoothstep(2900.0, 3950.0, dist);
     float fogFactor = clamp(max(expFog, horizonVeil * horizonVeil), 0.0, 1.0);
     surfaceCol = mix(surfaceCol, uFogColor, fogFactor);
 
@@ -792,7 +795,7 @@ export class OceanSystem {
         uMoonDir: { value: new THREE.Vector3(-0.4, 0.5, -0.5).normalize() },
         uSunColor: { value: new THREE.Color(0xfff1d6) },
         uFogColor: { value: new THREE.Color(0x8dc9e6) },
-        uFogDensity: { value: 0.00125 },
+        uFogDensity: { value: 0.00048 },
         uNightFactor: { value: 0.0 },
         uIslands: { value: emptyIslands },
         uIslandCount: { value: 0 },
@@ -817,7 +820,7 @@ export class OceanSystem {
         uSkyHorizon: { value: new THREE.Color(0x8ecae6) },
         uSkyZenith: { value: new THREE.Color(0x1d5b8c) },
         uFogColor: { value: new THREE.Color(0x8dc9e6) },
-        uFogDensity: { value: 0.00125 },
+        uFogDensity: { value: 0.00048 },
         uNightFactor: { value: 0.0 },
         uDeepTint: { value: new THREE.Color(0x041e3a) },
         uShallowTint: { value: new THREE.Color(0x0d6e7a) },
@@ -828,6 +831,7 @@ export class OceanSystem {
         uShipFwd: { value: new THREE.Vector2(0, -1) },
         uShipSpeedRatio: { value: 0 },
         uShipSize: { value: new THREE.Vector2(2.6, 9.4) },
+        uResyncedDetail: { value: 0.5 },
       },
       vertexShader: OCEAN_VERTEX_SHADER,
       fragmentShader: OCEAN_FRAGMENT_SHADER,
@@ -916,6 +920,11 @@ export class OceanSystem {
     (u.uDeepTint.value as THREE.Color).setHex(deepHex);
     (u.uShallowTint.value as THREE.Color).setHex(shallowHex);
     (u.uCrestTint.value as THREE.Color).setHex(crestHex);
+  }
+
+  public setDetailLevel(level: OceanDetailLevel): void {
+    this.material.uniforms.uResyncedDetail.value =
+      level === 'resynced' ? 1.0 : level === 'high' ? 0.5 : 0.0;
   }
 
   public setSegments(segments: number): void {

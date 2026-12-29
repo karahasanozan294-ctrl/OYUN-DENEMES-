@@ -99,8 +99,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const fogCells = useMemo(() => {
     const cells: { cx: number; cz: number; key: string }[] = [];
-    for (let cx = -6; cx <= 5; cx++) {
-      for (let cz = -6; cz <= 5; cz++) {
+    for (let cx = -10; cx <= 9; cx++) {
+      for (let cz = -10; cz <= 9; cz++) {
         const key = `${cx}_${cz}`;
         if (!exploredSet.has(key)) {
           cells.push({ cx, cz, key });
@@ -128,7 +128,6 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
     for (let i = 0; i < hud.islands.length; i++) {
       const isl = hud.islands[i];
       if (isl.kind === 'continent' || isl.kind === 'continent_lobe') continue;
-      if (Math.abs(isl.x - hud.playerX) > 720 || Math.abs(isl.z - hud.playerZ) > 720) continue;
       if (base.some((b) => Math.hypot(b.x - isl.x, b.z - isl.z) < 20)) continue;
       extras.push({
         name: isl.name,
@@ -144,23 +143,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
       });
     }
     return [...base, ...extras];
-  }, [isHere, selectedRegion, hud.islands, hud.playerX, hud.playerZ]);
+  }, [isHere, selectedRegion, hud.islands]);
 
   const chartContinents: ContinentSpec[] = selectedRegion.continents || [];
-  const mapCenterX = isHere && Math.hypot(hud.playerX, hud.playerZ) > 520 ? hud.playerX : 0;
-  const mapCenterZ = isHere && Math.hypot(hud.playerX, hud.playerZ) > 520 ? hud.playerZ : 0;
-  const viewHalf = 800;
+  const mapCenterX = 0;
+  const mapCenterZ = 0;
+  const viewHalf = 10000;
   const effHalf = viewHalf / zoom;
+  const invScale = 1 / Math.pow(zoom, 0.55);
   const viewCenterX = mapCenterX + pan.x;
   const viewCenterZ = mapCenterZ + pan.z;
 
   const clampPan = (px: number, pz: number): { x: number; z: number } => ({
-    x: Math.max(-680, Math.min(680, px)),
-    z: Math.max(-680, Math.min(680, pz)),
+    x: Math.max(-9200, Math.min(9200, px)),
+    z: Math.max(-9200, Math.min(9200, pz)),
   });
 
   const handleZoomBy = (factor: number) => {
-    setZoom((z) => Math.max(0.75, Math.min(2.8, Number((z * factor).toFixed(2)))));
+    setZoom((z) => Math.max(0.85, Math.min(16, Number((z * factor).toFixed(2)))));
   };
 
   const handleResetView = () => {
@@ -233,7 +233,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    const factor = e.deltaY < 0 ? 1.22 : 1 / 1.22;
     handleZoomBy(factor);
   };
 
@@ -292,8 +292,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     className="relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border border-slate-700/80"
                     style={{ backgroundColor: region.mapBgHex }}
                   >
-                    <svg viewBox="-800 -800 1600 1600" className="h-full w-full">
-                      <circle cx="0" cy="0" r="460" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="18" />
+                    <svg viewBox="-10000 -10000 20000 20000" className="h-full w-full">
+                      <circle cx="0" cy="0" r="3050" fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="180" />
                       {(region.continents || []).map((cont) => {
                         const cStyle = getBiomeFill(cont.biome);
                         const deg = (cont.rot * 180) / Math.PI;
@@ -311,7 +311,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                                 ry={lobe.rz}
                                 fill={cStyle.fill}
                                 stroke={cStyle.stroke}
-                                strokeWidth="12"
+                                strokeWidth="120"
                               />
                             ))}
                           </g>
@@ -322,10 +322,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           key={isl.name}
                           cx={isl.x}
                           cy={isl.z}
-                          r={Math.max(32, isl.radius * 1.15)}
+                          r={Math.max(280, isl.radius * 3.5)}
                           fill={getBiomeFill(isl.biome).fill}
                           stroke={getBiomeFill(isl.biome).stroke}
-                          strokeWidth="12"
+                          strokeWidth="110"
                         />
                       ))}
                     </svg>
@@ -405,7 +405,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               <div className="pointer-events-auto absolute top-2 right-2 z-10 flex items-center gap-1 rounded-lg border border-amber-500/45 bg-[#140d07]/90 p-1 shadow-lg">
                 <button
                   type="button"
-                  onClick={() => handleZoomBy(1.25)}
+                  onClick={() => handleZoomBy(1.35)}
                   className="flex h-8 w-8 items-center justify-center rounded-md text-amber-200 hover:bg-amber-900/60"
                   title="Yakınlaştır"
                   aria-label="Yakınlaştır"
@@ -417,7 +417,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 </span>
                 <button
                   type="button"
-                  onClick={() => handleZoomBy(1 / 1.25)}
+                  onClick={() => handleZoomBy(1 / 1.35)}
                   className="flex h-8 w-8 items-center justify-center rounded-md text-amber-200 hover:bg-amber-900/60"
                   title="Uzaklaştır"
                   aria-label="Uzaklaştır"
@@ -447,8 +447,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
               >
                 {/* Non-interactive parchment backdrop markings */}
                 <g pointerEvents="none">
-                  {/* Latitude / Longitude aged ink grid lines */}
-                  {[-640, -480, -320, -160, 0, 160, 320, 480, 640].map((v) => (
+                  {/* Latitude / Longitude aged ink grid lines across 20,000m */}
+                  {[-8000, -6000, -4000, -2000, 0, 2000, 4000, 6000, 8000].map((v) => (
                     <g key={`grid_${v}`}>
                       <line
                         x1={mapCenterX - viewHalf}
@@ -456,8 +456,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         x2={mapCenterX + viewHalf}
                         y2={mapCenterZ + v}
                         stroke="rgba(217,164,65,0.16)"
-                        strokeWidth={v === 0 ? '3.5' : '1.6'}
-                        strokeDasharray={v === 0 ? '14 8' : undefined}
+                        strokeWidth={(v === 0 ? 40 : 18) * invScale}
+                        strokeDasharray={v === 0 ? '180 100' : undefined}
                       />
                       <line
                         x1={mapCenterX + v}
@@ -465,32 +465,32 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                         x2={mapCenterX + v}
                         y2={mapCenterZ + viewHalf}
                         stroke="rgba(217,164,65,0.16)"
-                        strokeWidth={v === 0 ? '3.5' : '1.6'}
-                        strokeDasharray={v === 0 ? '14 8' : undefined}
+                        strokeWidth={(v === 0 ? 40 : 18) * invScale}
+                        strokeDasharray={v === 0 ? '180 100' : undefined}
                       />
                     </g>
                   ))}
-                  {[260, 520].map((r) => (
+                  {[3000, 6500].map((r) => (
                     <circle
                       key={r}
                       cx={mapCenterX}
                       cy={mapCenterZ}
                       r={r}
                       fill="none"
-                      stroke="rgba(217,164,65,0.14)"
-                      strokeWidth="2"
-                      strokeDasharray="12 10"
+                      stroke="rgba(217,164,65,0.16)"
+                      strokeWidth={24 * invScale}
+                      strokeDasharray="150 120"
                     />
                   ))}
 
                   {/* Cardinal Bearings */}
-                  <text x={mapCenterX} y={mapCenterZ - viewHalf + 42} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">N</text>
-                  <text x={mapCenterX} y={mapCenterZ + viewHalf - 22} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">S</text>
-                  <text x={mapCenterX + viewHalf - 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">E</text>
-                  <text x={mapCenterX - viewHalf + 30} y={mapCenterZ + 12} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize="34" fontWeight="700">W</text>
+                  <text x={mapCenterX} y={mapCenterZ - viewHalf + 520} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize={420 * invScale} fontWeight="700">N</text>
+                  <text x={mapCenterX} y={mapCenterZ + viewHalf - 280} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize={420 * invScale} fontWeight="700">S</text>
+                  <text x={mapCenterX + viewHalf - 380} y={mapCenterZ + 140} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize={420 * invScale} fontWeight="700">E</text>
+                  <text x={mapCenterX - viewHalf + 380} y={mapCenterZ + 140} textAnchor="middle" fill="rgba(253,230,138,0.8)" fontSize={420 * invScale} fontWeight="700">W</text>
 
                   {/* Ornate Corner Compass Rose */}
-                  <g transform={`translate(${mapCenterX + viewHalf - 155}, ${mapCenterZ - viewHalf + 155})`} opacity="0.72">
+                  <g transform={`translate(${mapCenterX + viewHalf - 1900}, ${mapCenterZ - viewHalf + 1900}) scale(${12 * invScale})`} opacity="0.72">
                     <circle cx="0" cy="0" r="88" fill="rgba(25,16,8,0.55)" stroke="#d9a441" strokeWidth="3" />
                     <circle cx="0" cy="0" r="64" fill="none" stroke="rgba(217,164,65,0.5)" strokeWidth="1.8" strokeDasharray="6 6" />
                     <polygon points="0,-78 14,-14 78,0 14,14 0,78 -14,14 -78,0 -14,-14" fill="#d9a441" stroke="#2c1c0f" strokeWidth="2.5" />
@@ -547,43 +547,43 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                             ry={lobe.rz}
                             fill={style.fill}
                             stroke={isFocused ? '#ffffff' : style.stroke}
-                            strokeWidth={isFocused ? 8 : 4.5}
+                            strokeWidth={(isFocused ? 80 : 45) * invScale}
                           />
                         ))}
                       </g>
                       {/* Grand harbor port marker */}
                       <rect
-                        x={portWx - 11}
-                        y={portWz - 11}
-                        width={22}
-                        height={22}
-                        rx={4}
+                        x={portWx - 130 * invScale}
+                        y={portWz - 130 * invScale}
+                        width={260 * invScale}
+                        height={260 * invScale}
+                        rx={45 * invScale}
                         fill="#fbbf24"
                         stroke="#451a03"
-                        strokeWidth="3.5"
+                        strokeWidth={38 * invScale}
                       />
                       <text
                         x={cont.x}
-                        y={cont.z - 8}
+                        y={cont.z - 110 * invScale}
                         textAnchor="middle"
                         fill={isFocused ? '#fef08a' : '#ffffff'}
                         stroke="rgba(4,12,21,0.85)"
-                        strokeWidth="6"
+                        strokeWidth={70 * invScale}
                         paintOrder="stroke"
-                        fontSize="28"
+                        fontSize={340 * invScale}
                         fontWeight="800"
                       >
                         {cont.name}
                       </text>
                       <text
                         x={portWx}
-                        y={portWz + 34}
+                        y={portWz + 420 * invScale}
                         textAnchor="middle"
                         fill="#fde68a"
                         stroke="rgba(4,12,21,0.85)"
-                        strokeWidth="5"
+                        strokeWidth={55 * invScale}
                         paintOrder="stroke"
-                        fontSize="21"
+                        fontSize={240 * invScale}
                         fontWeight="700"
                       >
                         ⚓ {cont.cityName}
@@ -596,6 +596,8 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 {chartIslands.map((isl) => {
                   const style = getBiomeFill(isl.biome);
                   const isFocused = focusedIsland?.name === isl.name;
+                  const visR = Math.max(isl.radius, 180 * invScale);
+                  const cHalf = 75 * invScale;
                   return (
                     <g
                       key={`${isl.name}_${Math.round(isl.x)}_${Math.round(isl.z)}`}
@@ -618,44 +620,44 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       <circle
                         cx={isl.x}
                         cy={isl.z}
-                        r={isl.radius * 1.48}
-                        fill="rgba(255,255,255,0.05)"
+                        r={Math.max(isl.radius * 1.65, 300 * invScale)}
+                        fill="rgba(45,212,191,0.08)"
                       />
                       <circle
                         cx={isl.x}
                         cy={isl.z}
-                        r={isl.radius}
+                        r={visR}
                         fill={style.fill}
                         stroke={isFocused ? '#ffffff' : style.stroke}
-                        strokeWidth={isFocused ? 6 : 3.5}
+                        strokeWidth={(isFocused ? 65 : 38) * invScale}
                       />
                       {/* Tiny lava glow dot for volcanoes */}
                       {isl.biome === 'volcanic' && (
-                        <circle cx={isl.x} cy={isl.z} r={Math.max(5, isl.radius * 0.24)} fill="#ff5a1f" />
+                        <circle cx={isl.x} cy={isl.z} r={Math.max(isl.radius * 0.28, 65 * invScale)} fill="#ff5a1f" />
                       )}
                       {/* Tiny city square marker for capitals/towns */}
                       {isl.citySize !== 'none' && (
                         <rect
-                          x={isl.x - 6}
-                          y={isl.z - 6}
-                          width={12}
-                          height={12}
-                          rx={2}
+                          x={isl.x - cHalf}
+                          y={isl.z - cHalf}
+                          width={cHalf * 2}
+                          height={cHalf * 2}
+                          rx={24 * invScale}
                           fill="#fef08a"
                           stroke="#78350f"
-                          strokeWidth="2"
+                          strokeWidth={22 * invScale}
                         />
                       )}
                       {/* Island label */}
                       <text
                         x={isl.x}
-                        y={isl.z + isl.radius + 26}
+                        y={isl.z + visR + 280 * invScale}
                         textAnchor="middle"
                         fill={isFocused ? '#fef08a' : 'rgba(241,245,249,0.92)'}
-                        stroke="rgba(4,12,21,0.75)"
-                        strokeWidth="4"
+                        stroke="rgba(4,12,21,0.78)"
+                        strokeWidth={45 * invScale}
                         paintOrder="stroke"
-                        fontSize={isl.citySize === 'capital' ? '26' : '22'}
+                        fontSize={(isl.citySize === 'capital' ? 300 : 230) * invScale}
                         fontWeight={isl.citySize !== 'none' ? '700' : '500'}
                       >
                         {isl.name}
@@ -671,10 +673,10 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       key={en.id}
                       cx={en.x}
                       cy={en.z}
-                      r={en.isBoss ? 11 : 7}
+                      r={(en.isBoss ? 140 : 90) * invScale}
                       fill={en.isBoss ? '#fbbf24' : '#f43f5e'}
                       stroke="#0f172a"
-                      strokeWidth="2.5"
+                      strokeWidth={28 * invScale}
                     />
                   ))}
 
@@ -683,7 +685,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   hud.legendaryMarkers.map((leg) => (
                     <g
                       key={leg.id}
-                      transform={`translate(${leg.x}, ${leg.z})`}
+                      transform={`translate(${leg.x}, ${leg.z}) scale(${12 * invScale})`}
                       className="cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -741,7 +743,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   hud.forts.map((f) => (
                     <g
                       key={f.id}
-                      transform={`translate(${f.x}, ${f.z})`}
+                      transform={`translate(${f.x}, ${f.z}) scale(${12 * invScale})`}
                       className="cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -793,7 +795,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   hud.wrecks.map((w) => (
                     <g
                       key={w.id}
-                      transform={`translate(${w.x}, ${w.z})`}
+                      transform={`translate(${w.x}, ${w.z}) scale(${11 * invScale})`}
                       className="cursor-pointer"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -829,15 +831,15 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </g>
                   ))}
 
-                {/* Soft Misty Fog of War over unexplored cells */}
+                {/* Soft Misty Fog of War over unexplored 1000m cells */}
                 {isHere &&
                   fogCells.map((cell) => (
                     <rect
                       key={cell.key}
-                      x={cell.cx * 160}
-                      y={cell.cz * 160}
-                      width="162"
-                      height="162"
+                      x={cell.cx * 1000}
+                      y={cell.cz * 1000}
+                      width="1008"
+                      height="1008"
                       fill="rgba(26,18,10,0.44)"
                       pointerEvents="none"
                     />
@@ -852,12 +854,12 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                       x2={hud.activeWaypoint.x}
                       y2={hud.activeWaypoint.z}
                       stroke="#fde047"
-                      strokeWidth="6"
-                      strokeDasharray="16 10"
+                      strokeWidth={70 * invScale}
+                      strokeDasharray="200 130"
                       strokeLinecap="round"
                       opacity="0.92"
                     />
-                    <g transform={`translate(${hud.activeWaypoint.x}, ${hud.activeWaypoint.z})`}>
+                    <g transform={`translate(${hud.activeWaypoint.x}, ${hud.activeWaypoint.z}) scale(${12 * invScale})`}>
                       <circle cx="0" cy="0" r="24" fill="rgba(253,224,71,0.18)" stroke="#fde047" strokeWidth="3" />
                       <polygon
                         points="0,-16 5,-5 16,0 5,5 0,16 -5,5 -16,0 -5,-5"
@@ -871,7 +873,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
                 {/* Pending custom target pin preview */}
                 {isHere && selectedTarget && (
-                  <g transform={`translate(${selectedTarget.x}, ${selectedTarget.z})`} pointerEvents="none">
+                  <g transform={`translate(${selectedTarget.x}, ${selectedTarget.z}) scale(${12 * invScale})`} pointerEvents="none">
                     <circle cx="0" cy="0" r="30" fill="none" stroke="#fef08a" strokeWidth="3" strokeDasharray="7 5" opacity="0.9" />
                     <circle cx="0" cy="0" r="7" fill="#fde047" stroke="#451a03" strokeWidth="2" />
                   </g>
@@ -879,7 +881,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
 
                 {/* Live player ship gold arrow */}
                 {isHere && (
-                  <g transform={`translate(${hud.playerX}, ${hud.playerZ}) rotate(${hud.headingDeg})`} pointerEvents="none">
+                  <g transform={`translate(${hud.playerX}, ${hud.playerZ}) scale(${12.5 * invScale}) rotate(${hud.headingDeg})`} pointerEvents="none">
                     <circle cx="0" cy="0" r="22" fill="rgba(251,191,36,0.2)" stroke="#fde047" strokeWidth="2.5" />
                     <polygon points="0,-16 10,12 0,6 -10,12" fill="#fbbf24" stroke="#2c1c0f" strokeWidth="2.5" />
                   </g>

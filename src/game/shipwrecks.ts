@@ -33,13 +33,23 @@ export interface SalvageHudState {
 export const WRECK_SALVAGE_RADIUS = 38;
 export const WRECK_SALVAGE_SECONDS = 3.0;
 
+const WRECK_CULL_DIST_SQ = 3500 * 3500;
+
 const INITIAL_WRECKS = [
-  { id: 'wreck_1', name: 'Santa Cruz Enkazı', x: -120, z: -230, rewardGold: 850, hasBlueprint: true },
-  { id: 'wreck_2', name: 'Altın Kalyon Batığı', x: 185, z: -290, rewardGold: 1100, hasBlueprint: false },
-  { id: 'wreck_3', name: 'Mercan Kayası Enkazı', x: -330, z: 45, rewardGold: 950, hasBlueprint: true },
-  { id: 'wreck_4', name: 'Korsan Sığınağı Batığı', x: 310, z: -60, rewardGold: 900, hasBlueprint: false },
-  { id: 'wreck_5', name: 'Kayıp Hazine Gemisi', x: 110, z: 325, rewardGold: 1200, hasBlueprint: true },
-  { id: 'wreck_6', name: 'Kızıl Mercan Batığı', x: -245, z: 310, rewardGold: 800, hasBlueprint: false },
+  { id: 'wreck_1', name: 'Santa Cruz Enkazı', x: -1250, z: -1450, rewardGold: 950, hasBlueprint: true },
+  { id: 'wreck_2', name: 'Altın Kalyon Batığı', x: 1650, z: -1150, rewardGold: 1150, hasBlueprint: false },
+  { id: 'wreck_3', name: 'Mercan Kayası Enkazı', x: -2100, z: 750, rewardGold: 1050, hasBlueprint: true },
+  { id: 'wreck_4', name: 'Korsan Sığınağı Batığı', x: 1950, z: 1650, rewardGold: 1000, hasBlueprint: false },
+  { id: 'wreck_5', name: 'Kayıp Hazine Gemisi', x: -4900, z: -3100, rewardGold: 1350, hasBlueprint: true },
+  { id: 'wreck_6', name: 'Kızıl Mercan Batığı', x: 5100, z: -3400, rewardGold: 1200, hasBlueprint: false },
+  { id: 'wreck_7', name: 'Havana Altın Kalyonu', x: -6200, z: -5600, rewardGold: 1600, hasBlueprint: true },
+  { id: 'wreck_8', name: 'Bahama İncisi Enkazı', x: 6300, z: -5800, rewardGold: 1550, hasBlueprint: false },
+  { id: 'wreck_9', name: 'Yucatán Fırtına Batığı', x: -5800, z: 5900, rewardGold: 1650, hasBlueprint: true },
+  { id: 'wreck_10', name: 'Güneydoğu Sefiri Batığı', x: 5900, z: 5600, rewardGold: 1700, hasBlueprint: false },
+  { id: 'wreck_11', name: 'İspanyol Gümüş Gemisi', x: -3400, z: 5100, rewardGold: 1400, hasBlueprint: true },
+  { id: 'wreck_12', name: 'Siyah Bayrak Enkazı', x: 3800, z: 3300, rewardGold: 1300, hasBlueprint: false },
+  { id: 'wreck_13', name: 'Kuzey Boğazı Batığı', x: -950, z: -6100, rewardGold: 1500, hasBlueprint: true },
+  { id: 'wreck_14', name: 'Mercan Uçurumu Enkazı', x: 7400, z: 350, rewardGold: 1600, hasBlueprint: false },
 ];
 
 /**
@@ -182,7 +192,17 @@ export class ShipwreckSalvageSystem {
     let completedSite: ShipwreckSite | null = null;
 
     for (const s of this.sites) {
-      if (s.salvaged) continue;
+      if (s.salvaged) {
+        s.group.visible = false;
+        continue;
+      }
+
+      const dx = playerX - s.x;
+      const dz = playerZ - s.z;
+      const distSq = dx * dx + dz * dz;
+      const isVisible = distSq <= WRECK_CULL_DIST_SQ;
+      s.group.visible = isVisible;
+      if (!isVisible) continue;
 
       // Gentle bobbing and pulsing golden beacon
       s.group.position.y = Math.sin(elapsed * 1.6 + s.phase) * 0.25;
@@ -190,7 +210,7 @@ export class ShipwreckSalvageSystem {
       s.ringMesh.scale.setScalar(pulse);
       s.beamMesh.rotation.y += dt * 0.35;
 
-      const dist = Math.hypot(playerX - s.x, playerZ - s.z);
+      const dist = Math.sqrt(distSq);
       if (dist <= WRECK_SALVAGE_RADIUS && !playerSinking) {
         if (sailLevel <= 1) {
           s.progress = Math.min(1, s.progress + dt / WRECK_SALVAGE_SECONDS);

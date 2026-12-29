@@ -1,0 +1,41 @@
+{
+  "appId": "com.karayipsancaklari.pc",
+  "productName": "Karayip Sancaklari",
+  "copyright": "Karayip Sancaklari",
+  "asar": true,
+  "directories": {
+    "output": "release-win"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "!dist/assets/aistudio/**",
+    "!public/assets/aistudio/**"
+  ],
+  "win": {
+    "icon": "electron/icon.ico",
+    "requestedExecutionLevel": "asInvoker",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      },
+      {
+        "target": "portable",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "perMachine": false,
+    "allowToChangeInstallationDirectory": true,
+    "createDesktopShortcut": true,
+    "createStartMenuShortcut": true,
+    "deleteAppDataOnUninstall": false,
+    "artifactName": "Karayip-Sancaklari-Setup-Win11-x64.exe"
+  },
+  "portable": {
+    "artifactName": "Karayip-Sancaklari-Portable-Win11-x64.exe"
+  }
+}

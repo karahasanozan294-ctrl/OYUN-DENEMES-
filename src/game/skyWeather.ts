@@ -248,6 +248,8 @@ const _cloudyDayFogTint = new THREE.Color(0x6d8396);
 const _cloudyNightFogTint = new THREE.Color(0x162230);
 const _stormDayFogTint = new THREE.Color(0x283546);
 const _stormNightFogTint = new THREE.Color(0x0c1420);
+const _seaHorizonDayTint = new THREE.Color(0x5da9cc);
+const _seaHorizonNightTint = new THREE.Color(0x0b2238);
 const _tmpRegionCol = new THREE.Color();
 const _tmpArcticZ = new THREE.Color();
 const _tmpArcticH = new THREE.Color();
@@ -351,7 +353,7 @@ export class SkyWeatherSystem {
     skyHorizon: new THREE.Color(0x8ecae6),
     skyZenith: new THREE.Color(0x1d5b8c),
     fogColor: new THREE.Color(0x8dc9e6),
-    fogDensity: 0.00125,
+    fogDensity: 0.00048,
     nightFactor: 0,
     stormWaveScale: 1.0,
     stormFactor: 0,
@@ -366,7 +368,7 @@ export class SkyWeatherSystem {
   };
 
   constructor(scene: THREE.Scene, isLowSpec: boolean) {
-    const skyGeo = new THREE.SphereGeometry(920, 32, 20);
+    const skyGeo = new THREE.SphereGeometry(4250, 32, 20);
     this.skyMat = new THREE.ShaderMaterial({
       uniforms: {
         uSunDir: { value: this.state.sunDir },
@@ -739,7 +741,7 @@ export class SkyWeatherSystem {
     this.state.skyZenith.copy(_tmpZenith);
     this.state.skyHorizon.copy(_tmpHorizon);
 
-    // Per-weather FogExp2 target color & density (sunny/clear, cloudy/rain, thick fog, storm)
+    // Per-weather FogExp2 target color & density (4500m horizon blending seamlessly with ocean mist)
     _tmpFogTarget.copy(_tmpHorizon);
     if (weather === 'rain') {
       _tmpFogTint.copy(_cloudyDayFogTint).lerp(_cloudyNightFogTint, nightFactor);
@@ -747,19 +749,22 @@ export class SkyWeatherSystem {
     } else if (weather === 'storm') {
       _tmpFogTint.copy(_stormDayFogTint).lerp(_stormNightFogTint, nightFactor);
       _tmpFogTarget.lerp(_tmpFogTint, 0.42);
+    } else if (weather === 'clear') {
+      _tmpFogTint.copy(_seaHorizonDayTint).lerp(_seaHorizonNightTint, nightFactor);
+      _tmpFogTarget.lerp(_tmpFogTint, 0.14);
     }
 
     const baseWeatherFogDensity =
       weather === 'fog'
-        ? 0.0046
+        ? 0.0023
         : weather === 'storm'
-        ? 0.00265
+        ? 0.00125
         : weather === 'rain'
-        ? 0.00205
-        : 0.00125;
+        ? 0.00088
+        : 0.00048;
     const targetFogDensity =
       baseWeatherFogDensity +
-      cold * (stormFactor > 0.5 ? 0.0021 : 0.0012) +
+      cold * (stormFactor > 0.5 ? 0.00075 : 0.00042) +
       (regionTint?.fogBoost || 0);
 
     // Smooth frame-rate-independent lerp for FogExp2 color & density

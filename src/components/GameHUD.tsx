@@ -6,6 +6,7 @@ import {
   CloudLightning,
   CloudRain,
   Compass,
+  Cpu,
   Crosshair,
   Crown,
   Eye,
@@ -15,8 +16,11 @@ import {
   Map as MapIcon,
   Maximize2,
   Minimize2,
+  Monitor,
   Music,
   Navigation,
+  Palette,
+  RefreshCw,
   Shield,
   Ship,
   SlidersHorizontal,
@@ -26,6 +30,7 @@ import {
   Volume2,
   VolumeX,
   Waves,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -36,6 +41,7 @@ import { getRegionById } from '../game/regions';
 import { MinimapRadar } from './MinimapRadar';
 import { PWAInstallButton } from './PWAInstallButton';
 import {
+  COLOR_GRADE_PRESETS,
   DEFAULT_GRAPHICS,
   ENHANCEMENT_PRESETS,
   GraphicsEnhancementMode,
@@ -43,9 +49,23 @@ import {
   QUALITY_TIERS,
   QualityPreset,
   WeatherType,
+  getColorGradePreset,
   getQualityProfile,
   getShipById,
 } from '../game/shipsData';
+import {
+  AntiAliasingMode,
+  AnisotropyLevel,
+  DesktopDisplayMode,
+  DesktopSystemGpuInfo,
+  DetectedGpuProfile,
+  FpsCapOption,
+  GraphicsApiMode,
+  OceanDetailLevel,
+  buildDetectedCpuProfile,
+  getGpuTierBadge,
+  getRecommendedButtonLabel,
+} from '../game/pcGraphics';
 import { ControlMode, PlayerProgress } from '../game/storage';
 
 interface GameHUDProps {
@@ -86,6 +106,10 @@ interface GameHUDProps {
   customBossTrackName: string | null;
   onSelectCustomBossMusic: (file: File) => void;
   onClearCustomBossMusic: () => void;
+  gpuProfile?: DetectedGpuProfile | null;
+  desktopGpuInfo?: DesktopSystemGpuInfo | null;
+  apiRestartPending?: boolean;
+  onRelaunchDesktopGraphics?: () => void;
 }
 
 function getTimeLabel(t: number): string {
@@ -140,6 +164,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   customBossTrackName,
   onSelectCustomBossMusic,
   onClearCustomBossMusic,
+  gpuProfile = null,
+  desktopGpuInfo = null,
+  apiRestartPending = false,
+  onRelaunchDesktopGraphics,
 }) => {
   const [showAtmosphere, setShowAtmosphere] = useState(false);
   const [zenMode, setZenMode] = useState(false);
@@ -837,7 +865,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               const isTouch =
                 typeof window !== 'undefined' &&
                 ('ontouchstart' in window || navigator.maxTouchPoints > 0);
-              const activeProfile = getQualityProfile(progress.quality, isTouch);
+              const cpuCores =
+                desktopGpuInfo?.cpu?.cores ||
+                (typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+                  ? navigator.hardwareConcurrency
+                  : 4);
+              const preferResynced =
+                cpuCores >= 4 && gpuProfile?.recommendedPreset === 'resynced';
+              const activeProfile = getQualityProfile(progress.quality, isTouch, preferResynced);
               const activeIndex = Math.max(
                 0,
                 QUALITY_TIERS.findIndex((t) => t.id === activeProfile.id)
@@ -878,11 +913,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                     <div className="flex justify-between text-[10px] text-slate-400">
                       <span>En Düşük</span>
                       <span>Orta</span>
-                      <span>En Yüksek</span>
+                      <span>Resynced</span>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-1.5">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-1.5">
                     {QUALITY_TIERS.map((tier) => {
                       const selected =
                         progress.quality !== 'auto' && progress.quality === tier.id;
@@ -924,12 +959,13 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             </div>
 
-            <div className="grid grid-cols-3 gap-1.5">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
               {(
                 [
                   { id: 'standard' as GraphicsEnhancementMode, label: 'Doğal' },
                   { id: 'vivid' as GraphicsEnhancementMode, label: 'Canlı' },
                   { id: 'cinematic' as GraphicsEnhancementMode, label: 'Sinematik' },
+                  { id: 'resynced' as GraphicsEnhancementMode, label: 'Resynced' },
                 ] as const
               ).map((m) => (
                 <button
@@ -1137,6 +1173,446 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               >
                 Gölgeler: {progress.graphics.shadowsEnabled ? 'Açık' : 'Kapalı'}
               </button>
+            </div>
+          </div>
+
+          {/* PC / Windows 11 / CPU / AMD Radeon / NVIDIA / DirectX & Vulkan Graphics Panel */}
+          <div className="border-t border-slate-800 pt-3 space-y-2.5">
+            {(() => {
+              const cpuProfile = buildDetectedCpuProfile(
+                desktopGpuInfo?.cpu,
+                desktopGpuInfo?.arch
+              );
+              return (
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                      <Cpu className="h-3.5 w-3.5 shrink-0" />
+                      <span>PC, İşlemci &amp; GPU Ayarları</span>
+                    </div>
+                    {gpuProfile && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onChangeQuality(gpuProfile.recommendedPreset);
+                          onChangeGraphics({
+                            ...progress.graphics,
+                            ...ENHANCEMENT_PRESETS[
+                              gpuProfile.recommendedPreset === 'resynced' ? 'resynced' : 'vivid'
+                            ],
+                            shadowsEnabled: true,
+                            antiAliasing: gpuProfile.recommendedAa,
+                            anisotropy: gpuProfile.recommendedAnisotropy,
+                            oceanQuality: gpuProfile.recommendedOceanDetail,
+                            volumetricSun: gpuProfile.recommendedPreset === 'resynced',
+                          });
+                        }}
+                        className="rounded border border-emerald-500/45 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-200 hover:bg-emerald-500/25"
+                      >
+                        {getRecommendedButtonLabel(gpuProfile)}
+                      </button>
+                    )}
+                  </div>
+
+                  {gpuProfile && (
+                    <div className="rounded-lg border border-slate-800 bg-slate-900/80 px-2.5 py-2 space-y-1 text-[10.5px]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-200 truncate">
+                          {gpuProfile.gpuModel}
+                        </span>
+                        <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono-num text-[9.5px] font-semibold text-emerald-300">
+                          {gpuProfile.activeBackend}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[10px] text-slate-400">
+                        <span className="truncate">{getGpuTierBadge(gpuProfile)}</span>
+                        <span className="font-mono-num shrink-0">
+                          Max {gpuProfile.maxAnisotropy}× AF · MSAA {gpuProfile.maxSamples}×
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 border-t border-slate-800/80 pt-1 text-[10px] text-slate-300">
+                        <span className="truncate">{cpuProfile.modelLabel}</span>
+                        <span className="font-mono-num shrink-0 text-amber-200/90">
+                          {cpuProfile.cores} Çekirdek
+                          {cpuProfile.ramGb > 0 ? ` · ${cpuProfile.ramGb} GB` : ''}
+                        </span>
+                      </div>
+                      <div className="text-[9.5px] text-slate-400 truncate">
+                        {cpuProfile.archLabel}
+                        {desktopGpuInfo?.gpus && desktopGpuInfo.gpus.length > 0
+                          ? ` · ${desktopGpuInfo.gpus.length} Windows GPU algılandı`
+                          : ` · ${cpuProfile.compatibilityNote}`}
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-[11px] text-slate-300">
+                <span>Grafik API (Windows 11)</span>
+                <span className="text-[10px] text-slate-400">
+                  {gpuProfile?.isDesktopWin11 ? 'Donanım' : 'Tarayıcı'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'auto' as GraphicsApiMode, label: 'Otomatik (DX11)' },
+                    { id: 'd3d11' as GraphicsApiMode, label: 'DirectX 11/12' },
+                    { id: 'vulkan' as GraphicsApiMode, label: 'Vulkan API' },
+                    { id: 'gl' as GraphicsApiMode, label: 'OpenGL' },
+                  ] as const
+                ).map((api) => (
+                  <button
+                    key={api.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeGraphics({ ...progress.graphics, graphicsApi: api.id })
+                    }
+                    className={`min-h-[32px] rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                      progress.graphics.graphicsApi === api.id
+                        ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {api.label}
+                  </button>
+                ))}
+              </div>
+              {gpuProfile?.isDesktopWin11 && apiRestartPending && onRelaunchDesktopGraphics && (
+                <button
+                  type="button"
+                  onClick={onRelaunchDesktopGraphics}
+                  className="mt-1 flex w-full min-h-[34px] items-center justify-center gap-1.5 rounded-lg border border-amber-400/65 bg-amber-500/20 px-2.5 text-[11px] font-bold text-amber-100 hover:bg-amber-500/30"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>API Değişikliğini Uygula (Yeniden Başlat)</span>
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <span className="block text-[11px] text-slate-300">Kenar Yumuşatma (AA)</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'off' as AntiAliasingMode, label: 'Kapalı' },
+                    { id: 'fxaa' as AntiAliasingMode, label: 'FXAA' },
+                    { id: 'msaa_fxaa' as AntiAliasingMode, label: 'MSAA 4×+FXAA' },
+                  ] as const
+                ).map((aa) => (
+                  <button
+                    key={aa.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeGraphics({ ...progress.graphics, antiAliasing: aa.id })
+                    }
+                    className={`min-h-[32px] rounded-lg border px-1 text-[10.5px] font-semibold transition-colors ${
+                      progress.graphics.antiAliasing === aa.id
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {aa.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <span className="block text-[11px] text-slate-300">Anizotropik Doku Filtresi</span>
+              <div className="grid grid-cols-4 gap-1.5">
+                {([1, 4, 8, 16] as AnisotropyLevel[]).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() =>
+                      onChangeGraphics({ ...progress.graphics, anisotropy: lvl })
+                    }
+                    className={`min-h-[32px] rounded-lg border font-mono-num text-[11px] font-semibold transition-colors ${
+                      progress.graphics.anisotropy === lvl
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {lvl}×
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <span className="block text-[11px] text-slate-300">Okyanus Gölgelendirici Detayı</span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'standard' as OceanDetailLevel, label: 'Standart' },
+                    { id: 'high' as OceanDetailLevel, label: 'Yüksek' },
+                    { id: 'resynced' as OceanDetailLevel, label: 'Resynced' },
+                  ] as const
+                ).map((od) => (
+                  <button
+                    key={od.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeGraphics({ ...progress.graphics, oceanQuality: od.id })
+                    }
+                    className={`min-h-[32px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors ${
+                      progress.graphics.oceanQuality === od.id
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {od.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeGraphics({
+                    ...progress.graphics,
+                    volumetricSun: !progress.graphics.volumetricSun,
+                  })
+                }
+                className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                  progress.graphics.volumetricSun
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                }`}
+              >
+                Güneş Işını: {progress.graphics.volumetricSun ? 'Açık' : 'Kapalı'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeGraphics({
+                    ...progress.graphics,
+                    vsync: !progress.graphics.vsync,
+                  })
+                }
+                className={`min-h-[34px] rounded-lg border px-2 text-[11px] font-semibold transition-colors ${
+                  progress.graphics.vsync
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-slate-800 bg-slate-900/70 text-slate-400'
+                }`}
+              >
+                V-Sync: {progress.graphics.vsync ? 'Açık' : 'Kapalı'}
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <span className="block text-[11px] text-slate-300">Kare Hızı Sınırı (FPS)</span>
+              <div className="grid grid-cols-5 gap-1">
+                {([30, 60, 120, 144, 0] as FpsCapOption[]).map((cap) => (
+                  <button
+                    key={cap}
+                    type="button"
+                    onClick={() =>
+                      onChangeGraphics({ ...progress.graphics, fpsCap: cap })
+                    }
+                    className={`min-h-[32px] rounded-lg border font-mono-num text-[10.5px] font-semibold transition-colors ${
+                      progress.graphics.fpsCap === cap
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    {cap === 0 ? 'Sınırsız' : cap}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {gpuProfile?.isDesktopWin11 && (
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] text-slate-300">
+                  <Monitor className="h-3.5 w-3.5" />
+                  <span>Görüntü Modu (Windows 11)</span>
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { id: 'fullscreen' as DesktopDisplayMode, label: 'Tam Ekran' },
+                      { id: 'borderless' as DesktopDisplayMode, label: 'Kenarsız' },
+                      { id: 'windowed' as DesktopDisplayMode, label: 'Pencere' },
+                    ] as const
+                  ).map((dm) => (
+                    <button
+                      key={dm.id}
+                      type="button"
+                      onClick={() =>
+                        onChangeGraphics({ ...progress.graphics, displayMode: dm.id })
+                      }
+                      className={`min-h-[32px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors ${
+                        progress.graphics.displayMode === dm.id
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      {dm.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="border-t border-slate-800 pt-3 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                <Palette className="h-3.5 w-3.5" />
+                <span>Color Grade (Renk Tonu)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const defPreset = getColorGradePreset(DEFAULT_GRAPHICS.colorGradePreset);
+                  onChangeGraphics({
+                    ...progress.graphics,
+                    colorGradePreset: defPreset.id,
+                    gradeIntensity: DEFAULT_GRAPHICS.gradeIntensity,
+                    temperature: defPreset.defaultTemp,
+                    tint: defPreset.defaultTint,
+                    shadowLift: defPreset.defaultShadowLift,
+                  });
+                }}
+                className="text-[11px] text-slate-400 hover:text-amber-200 transition-colors"
+              >
+                Sıfırla
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {COLOR_GRADE_PRESETS.map((preset) => {
+                const active = progress.graphics.colorGradePreset === preset.id;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() =>
+                      onChangeGraphics({
+                        ...progress.graphics,
+                        colorGradePreset: preset.id,
+                        gradeIntensity:
+                          preset.id === 'neutral'
+                            ? 0.35
+                            : progress.graphics.gradeIntensity < 0.2
+                            ? 0.85
+                            : progress.graphics.gradeIntensity,
+                        temperature: preset.defaultTemp,
+                        tint: preset.defaultTint,
+                        shadowLift: preset.defaultShadowLift,
+                      })
+                    }
+                    className={`flex min-h-[34px] items-center gap-2 rounded-lg border px-2 text-left text-[11px] font-semibold transition-colors ${
+                      active
+                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                        : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
+                    }`}
+                  >
+                    <span
+                      className="flex h-3.5 w-5 shrink-0 overflow-hidden rounded border border-white/20"
+                      aria-hidden="true"
+                    >
+                      <span className="h-full flex-1" style={{ backgroundColor: preset.swatchColors[0] }} />
+                      <span className="h-full flex-1" style={{ backgroundColor: preset.swatchColors[1] }} />
+                      <span className="h-full flex-1" style={{ backgroundColor: preset.swatchColors[2] }} />
+                    </span>
+                    <span className="truncate">{preset.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Grade Yoğunluğu</span>
+                  <span className="font-mono-num text-amber-300">
+                    {Math.round((progress.graphics.gradeIntensity ?? 0.85) * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={1.25}
+                  step={0.02}
+                  value={progress.graphics.gradeIntensity ?? 0.85}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, gradeIntensity: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Renk Sıcaklığı (Soğuk / Sıcak)</span>
+                  <span className="font-mono-num text-amber-300">
+                    {progress.graphics.temperature >= 0 ? '+' : ''}
+                    {Math.round((progress.graphics.temperature ?? 0) * 100)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.5}
+                  max={0.5}
+                  step={0.02}
+                  value={progress.graphics.temperature ?? 0}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, temperature: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Renk Tonu (Yeşil / Eflatun)</span>
+                  <span className="font-mono-num text-amber-300">
+                    {progress.graphics.tint >= 0 ? '+' : ''}
+                    {Math.round((progress.graphics.tint ?? 0) * 100)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.5}
+                  max={0.5}
+                  step={0.02}
+                  value={progress.graphics.tint ?? 0}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, tint: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
+
+              <label className="block text-[11px] text-slate-300">
+                <div className="flex justify-between mb-0.5">
+                  <span>Gölge Derinliği</span>
+                  <span className="font-mono-num text-amber-300">
+                    {progress.graphics.shadowLift >= 0 ? '+' : ''}
+                    {Math.round((progress.graphics.shadowLift ?? 0) * 100)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={-0.2}
+                  max={0.2}
+                  step={0.01}
+                  value={progress.graphics.shadowLift ?? 0}
+                  onChange={(e) =>
+                    onChangeGraphics({ ...progress.graphics, shadowLift: parseFloat(e.target.value) })
+                  }
+                  className="w-full accent-amber-400"
+                />
+              </label>
             </div>
           </div>
 
@@ -1657,54 +2133,93 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   {hud.volleyResetCd <= 0.05 ? 'T' : `${hud.volleyResetCd.toFixed(0)}s`}
                 </span>
               </button>
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                onUnlockAudio();
-                onActivateAbility();
-              }}
-              title={hud.shipAbilitySummary}
-              className={`hud-ability-btn relative overflow-hidden flex max-w-full min-h-[28px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[10px] sm:text-xs font-bold shadow-xl transition-transform active:scale-95 ${
+            {(() => {
+              const AbilityIcon =
+                hud.shipAbilityIcon === 'wind'
+                  ? Wind
+                  : hud.shipAbilityIcon === 'flame'
+                  ? Flame
+                  : hud.shipAbilityIcon === 'barrage'
+                  ? Crosshair
+                  : hud.shipAbilityIcon === 'shield'
+                  ? Shield
+                  : Zap;
+              const isReadyOrActive = hud.shipAbilityActive || hud.shipAbilityCd <= 0.05;
+              const btnTone =
                 hud.shipAbilityActive
-                  ? 'border-amber-300 bg-amber-500/35 text-amber-100'
+                  ? hud.shipAbilityIcon === 'wind'
+                    ? 'border-sky-300 bg-sky-500/35 text-sky-100'
+                    : hud.shipAbilityIcon === 'shield'
+                    ? 'border-emerald-300 bg-emerald-500/35 text-emerald-100'
+                    : hud.shipAbilityIcon === 'barrage'
+                    ? 'border-rose-300 bg-rose-500/35 text-rose-100'
+                    : 'border-amber-300 bg-amber-500/35 text-amber-100'
                   : hud.shipAbilityCd <= 0.05
-                  ? 'border-amber-400/80 bg-[#1a1409]/85 text-amber-200 hover:bg-[#261d0d]'
-                  : 'border-slate-700 bg-[#08131f]/80 text-slate-400'
-              }`}
-            >
-              {!hud.shipAbilityActive && hud.shipAbilityCd > 0.05 && (
-                <div
-                  className="absolute inset-y-0 left-0 bg-amber-500/20 transition-all duration-100"
-                  style={{
-                    width: `${Math.max(
-                      0,
-                      Math.min(100, (1 - hud.shipAbilityCd / Math.max(0.1, hud.shipAbilityMaxCd)) * 100)
-                    )}%`,
+                  ? hud.shipAbilityIcon === 'wind'
+                    ? 'border-sky-400/80 bg-[#081924]/85 text-sky-200 hover:bg-[#0d2636]'
+                    : hud.shipAbilityIcon === 'shield'
+                    ? 'border-emerald-400/80 bg-[#081d18]/85 text-emerald-200 hover:bg-[#0c2c24]'
+                    : hud.shipAbilityIcon === 'barrage'
+                    ? 'border-rose-400/80 bg-[#200c11]/85 text-rose-200 hover:bg-[#2f1118]'
+                    : 'border-amber-400/80 bg-[#1a1409]/85 text-amber-200 hover:bg-[#261d0d]'
+                  : 'border-slate-700 bg-[#08131f]/80 text-slate-400';
+              const iconColor = !isReadyOrActive
+                ? 'text-slate-500'
+                : hud.shipAbilityIcon === 'wind'
+                ? 'text-sky-300'
+                : hud.shipAbilityIcon === 'shield'
+                ? 'text-emerald-300'
+                : hud.shipAbilityIcon === 'barrage'
+                ? 'text-rose-300'
+                : 'text-amber-300';
+              const fillTone =
+                hud.shipAbilityIcon === 'wind'
+                  ? 'bg-sky-500/20'
+                  : hud.shipAbilityIcon === 'shield'
+                  ? 'bg-emerald-500/20'
+                  : hud.shipAbilityIcon === 'barrage'
+                  ? 'bg-rose-500/20'
+                  : 'bg-amber-500/20';
+
+              return (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onUnlockAudio();
+                    onActivateAbility();
                   }}
-                />
-              )}
-              <Zap
-                className={`relative z-10 h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 ${
-                  hud.shipAbilityActive || hud.shipAbilityCd <= 0.05
-                    ? 'text-amber-300'
-                    : 'text-slate-500'
-                }`}
-              />
-              <span className="hud-ability-name relative z-10 max-w-[115px] sm:max-w-none truncate">
-                {hud.shipAbilityName}
-              </span>
-              <span className="relative z-10 font-mono-num text-[9.5px] sm:text-[11px]">
-                {hud.shipAbilityActive
-                  ? `${hud.shipAbilityTimeLeft.toFixed(1)}s`
-                  : hud.shipAbilityCd <= 0.05
-                  ? (
-                    <>
-                      <span className="hud-ability-ready-prefix">HAZIR </span>(V)
-                    </>
-                  )
-                  : `${hud.shipAbilityCd.toFixed(1)}s`}
-              </span>
-            </button>
+                  title={hud.shipAbilitySummary}
+                  className={`hud-ability-btn relative overflow-hidden flex max-w-full min-h-[28px] sm:min-h-[34px] items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[10px] sm:text-xs font-bold shadow-xl transition-transform active:scale-95 ${btnTone}`}
+                >
+                  {!hud.shipAbilityActive && hud.shipAbilityCd > 0.05 && (
+                    <div
+                      className={`absolute inset-y-0 left-0 ${fillTone} transition-all duration-100`}
+                      style={{
+                        width: `${Math.max(
+                          0,
+                          Math.min(100, (1 - hud.shipAbilityCd / Math.max(0.1, hud.shipAbilityMaxCd)) * 100)
+                        )}%`,
+                      }}
+                    />
+                  )}
+                  <AbilityIcon className={`relative z-10 h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0 ${iconColor}`} />
+                  <span className="hud-ability-name relative z-10 max-w-[115px] sm:max-w-none truncate">
+                    {hud.shipAbilityName}
+                  </span>
+                  <span className="relative z-10 font-mono-num text-[9.5px] sm:text-[11px]">
+                    {hud.shipAbilityActive
+                      ? `${hud.shipAbilityTimeLeft.toFixed(1)}s`
+                      : hud.shipAbilityCd <= 0.05
+                      ? (
+                        <>
+                          <span className="hud-ability-ready-prefix">HAZIR </span>(V)
+                        </>
+                      )
+                      : `${hud.shipAbilityCd.toFixed(1)}s`}
+                  </span>
+                </button>
+              );
+            })()}
             </div>
 
             <div className="hud-weapon-bar flex max-w-full flex-nowrap items-end justify-end gap-1 sm:gap-2.5">

@@ -1549,6 +1549,155 @@ export class CombatVfxSystem {
   }
 
   /**
+   * 360-degree fiery close-range ring blast for Jackdaw / Brig ('Jackdaw Ateş Çemberi').
+   */
+  public spawnFireRingBlast(x: number, y: number, z: number, radiusScale = 36): void {
+    const ring = this.acquireRing();
+    ring.x = x;
+    ring.y = y + 0.16;
+    ring.z = z;
+    ring.age = 0;
+    ring.maxAge = 1.15;
+    ring.startScale = 6.0;
+    ring.endScale = Math.max(24, radiusScale * 1.45);
+    ring.startOpacity = 0.95;
+
+    const jetCount = 28;
+    for (let i = 0; i < jetCount; i++) {
+      const ang = (i / jetCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.12;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+
+      const fl = this.acquireParticle();
+      fl.x = x + cosA * 4.0;
+      fl.y = y + 1.1 + Math.random() * 1.2;
+      fl.z = z + sinA * 4.0;
+      const outSpd = 26 + Math.random() * 14;
+      fl.vx = cosA * outSpd;
+      fl.vy = 2.6 + Math.random() * 3.8;
+      fl.vz = sinA * outSpd;
+      fl.age = 0;
+      fl.maxAge = 0.52 + Math.random() * 0.24;
+      const sc = 2.6 + Math.random() * 1.2;
+      fl.startScaleX = sc;
+      fl.endScaleX = sc * 2.4;
+      fl.startScaleY = sc * 1.15;
+      fl.endScaleY = sc * 2.2;
+      fl.rot = Math.random() * Math.PI * 2;
+      fl.rotVel = (Math.random() - 0.5) * 6.0;
+      fl.startOpacity = 0.98;
+      fl.r = 2.75;
+      fl.g = 0.92 + Math.random() * 0.36;
+      fl.b = 0.18;
+      fl.gravity = 2.5;
+      fl.drag = 2.2;
+      fl.windFollow = 0.25;
+      fl.kind = KIND_FIRE_SPARK;
+
+      if (i % 2 === 0) {
+        const sm = this.acquireParticle();
+        sm.x = x + cosA * 6.0;
+        sm.y = y + 1.4;
+        sm.z = z + sinA * 6.0;
+        sm.vx = cosA * (18 + Math.random() * 10);
+        sm.vy = 2.2 + Math.random() * 2.4;
+        sm.vz = sinA * (18 + Math.random() * 10);
+        sm.age = 0;
+        sm.maxAge = 1.25 + Math.random() * 0.45;
+        sm.startScaleX = 2.2;
+        sm.endScaleX = 6.2;
+        sm.startScaleY = 2.2;
+        sm.endScaleY = 5.8;
+        sm.rot = Math.random() * Math.PI * 2;
+        sm.rotVel = (Math.random() - 0.5) * 1.6;
+        sm.startOpacity = 0.62;
+        const c = 0.22 + Math.random() * 0.12;
+        sm.r = c;
+        sm.g = c * 0.92;
+        sm.b = c * 0.85;
+        sm.gravity = -1.2;
+        sm.drag = 2.1;
+        sm.windFollow = 0.85;
+        sm.kind = KIND_SMOKE;
+      }
+    }
+  }
+
+  /**
+   * Heavy radial shrapnel & iron-armor shockwave for Heavy Galleon / Man-O-War ('Demir Kale').
+   */
+  public spawnShrapnelBlast(x: number, y: number, z: number): void {
+    const ring = this.acquireRing();
+    ring.x = x;
+    ring.y = y + 0.18;
+    ring.z = z;
+    ring.age = 0;
+    ring.maxAge = 1.35;
+    ring.startScale = 6.5;
+    ring.endScale = 36.0;
+    ring.startOpacity = 0.92;
+
+    const shardCount = 32;
+    for (let i = 0; i < shardCount; i++) {
+      const ang = (i / shardCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.15;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+
+      const sp = this.acquireParticle();
+      sp.x = x + cosA * 3.5;
+      sp.y = y + 2.0;
+      sp.z = z + sinA * 3.5;
+      const spd = 32 + Math.random() * 18;
+      sp.vx = cosA * spd;
+      sp.vy = 5.0 + Math.random() * 7.5;
+      sp.vz = sinA * spd;
+      sp.age = 0;
+      sp.maxAge = 0.42 + Math.random() * 0.22;
+      sp.startScaleX = 0.65;
+      sp.endScaleX = 0.2;
+      sp.startScaleY = 1.1;
+      sp.endScaleY = 0.3;
+      sp.rot = Math.random() * Math.PI * 2;
+      sp.rotVel = (Math.random() - 0.5) * 16;
+      sp.startOpacity = 0.98;
+      sp.r = 2.4;
+      sp.g = 1.45;
+      sp.b = 0.55;
+      sp.gravity = 16.0;
+      sp.drag = 1.1;
+      sp.windFollow = 0.15;
+      sp.kind = KIND_FIRE_SPARK;
+
+      if (i % 2 === 0) {
+        const wd = this.acquireParticle();
+        wd.x = x + cosA * 3.2;
+        wd.y = y + 1.8;
+        wd.z = z + sinA * 3.2;
+        const wSpd = 24 + Math.random() * 14;
+        wd.vx = cosA * wSpd;
+        wd.vy = 6.5 + Math.random() * 7.0;
+        wd.vz = sinA * wSpd;
+        wd.age = 0;
+        wd.maxAge = 0.65 + Math.random() * 0.3;
+        wd.startScaleX = 0.34;
+        wd.endScaleX = 0.28;
+        wd.startScaleY = 1.05;
+        wd.endScaleY = 1.05;
+        wd.rot = Math.random() * Math.PI * 2;
+        wd.rotVel = (Math.random() < 0.5 ? -1 : 1) * (10 + Math.random() * 10);
+        wd.startOpacity = 0.98;
+        wd.r = 0.32;
+        wd.g = 0.34;
+        wd.b = 0.38;
+        wd.gravity = 22.0;
+        wd.drag = 0.45;
+        wd.windFollow = 0.1;
+        wd.kind = KIND_SPLINTER;
+      }
+    }
+  }
+
+  /**
    * Pooled swirling ocean foam vortex + floating oak barrels & broken planks at wreck site.
    */
   public spawnWreckVortexAndDebris(x: number, z: number, hullLength: number, scale = 1.0): void {

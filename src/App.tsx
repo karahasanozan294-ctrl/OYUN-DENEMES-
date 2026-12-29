@@ -39,6 +39,12 @@ import {
   loadProgress,
   saveProgress,
 } from './game/storage';
+import {
+  DesktopDisplayMode,
+  DesktopSystemGpuInfo,
+  DetectedGpuProfile,
+  GraphicsApiMode,
+} from './game/pcGraphics';
 
 const INITIAL_HUD: GameHudSnapshot = {
   hp: 1200,
@@ -62,7 +68,8 @@ const INITIAL_HUD: GameHudSnapshot = {
   braceActive: false,
   braceTimeLeft: 0,
   shipAbilityName: 'Jackdaw Ateş Çemberi',
-  shipAbilitySummary: '6 sn boyunca tüm toplarda +%35 hasar ve %45 daha seri dolum açar.',
+  shipAbilityIcon: 'flame',
+  shipAbilitySummary: '360° alevli yakın alan patlamasıyla çevredeki tüm gemilere ateş hasarı verir.',
   shipAbilityCd: 0,
   shipAbilityMaxCd: 18,
   shipAbilityActive: false,
@@ -149,6 +156,9 @@ export function App() {
   const [activePortId, setActivePortId] = useState<string | null>(null);
   const [contextLost, setContextLost] = useState(false);
   const [customBossTrackName, setCustomBossTrackName] = useState<string | null>(null);
+  const [gpuProfile, setGpuProfile] = useState<DetectedGpuProfile | null>(null);
+  const [desktopGpuInfo, setDesktopGpuInfo] = useState<DesktopSystemGpuInfo | null>(null);
+  const [apiRestartPending, setApiRestartPending] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -161,6 +171,37 @@ export function App() {
       .catch(() => {
         // Ignore IndexedDB unavailability
       });
+
+    const bridge = window.karayipDesktop;
+    if (bridge?.isDesktop) {
+      bridge
+        .getConfig()
+        .then((cfg) => {
+          if (cancelled) return;
+          setProgress((prev) => ({
+            ...prev,
+            graphics: {
+              ...prev.graphics,
+              graphicsApi: cfg.graphicsApi ?? prev.graphics.graphicsApi,
+              vsync: typeof cfg.vsync === 'boolean' ? cfg.vsync : prev.graphics.vsync,
+              fpsCap: typeof cfg.fpsCap === 'number' ? cfg.fpsCap : prev.graphics.fpsCap,
+              displayMode: cfg.displayMode ?? prev.graphics.displayMode,
+            },
+          }));
+        })
+        .catch(() => {
+          // Ignore desktop config read error
+        });
+      bridge
+        .getSystemGpuInfo()
+        .then((info) => {
+          if (!cancelled) setDesktopGpuInfo(info);
+        })
+        .catch(() => {
+          // Ignore desktop GPU info error
+        });
+    }
+
     return () => {
       cancelled = true;
     };
@@ -274,6 +315,7 @@ export function App() {
         onWeatherAutoChange: (weather) => {
           setProgress((prev) => ({ ...prev, weather }));
         },
+        onGpuDetected: (profile) => setGpuProfile(profile),
         onFortCaptured: (fortId, _fortName, rewardGold) => {
           setProgress((prev) => ({
             ...prev,
@@ -543,18 +585,65 @@ export function App() {
 
   const handleChangeQuality = useCallback((quality: QualityPreset) => {
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const profile = getQualityProfile(quality, isTouch);
+    const cpuCores =
+      typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+        ? navigator.hardwareConcurrency
+        : 4;
+    const preferResynced =
+      cpuCores >= 4 && gpuProfile?.recommendedPreset === 'resynced';
+    const profile = getQualityProfile(quality, isTouch, preferResynced);
     engineRef.current?.setQuality(quality, true);
     setProgress((prev) => ({
       ...prev,
       quality,
-      graphics: { ...profile.graphics },
+      graphics: {
+        ...profile.graphics,
+        graphicsApi: prev.graphics.graphicsApi,
+        fpsCap: prev.graphics.fpsCap,
+        vsync: prev.graphics.vsync,
+        displayMode: prev.graphics.displayMode,
+      },
     }));
-  }, []);
+  }, [gpuProfile]);
 
   const handleChangeGraphics = useCallback((graphics: GraphicsSettings) => {
+    const prevG = progressRef.current.graphics;
     engineRef.current?.setGraphicsSettings(graphics);
     setProgress((prev) => ({ ...prev, graphics }));
+
+    const bridge = window.karayipDesktop;
+    if (bridge?.isDesktop) {
+      if (graphics.displayMode !== prevG.displayMode) {
+        bridge.applyDisplayMode(graphics.displayMode as DesktopDisplayMode).catch(() => {});
+      }
+      const apiOrSyncChanged =
+        graphics.graphicsApi !== prevG.graphicsApi || graphics.vsync !== prevG.vsync;
+      if (apiOrSyncChanged) {
+        setApiRestartPending(true);
+      }
+      bridge
+        .saveConfig({
+          graphicsApi: graphics.graphicsApi as GraphicsApiMode,
+          vsync: graphics.vsync,
+          fpsCap: graphics.fpsCap,
+          displayMode: graphics.displayMode as DesktopDisplayMode,
+        })
+        .catch(() => {});
+    }
+  }, []);
+
+  const handleRelaunchDesktopGraphics = useCallback(() => {
+    const bridge = window.karayipDesktop;
+    if (!bridge?.isDesktop) return;
+    const g = progressRef.current.graphics;
+    bridge
+      .relaunchWithGraphics({
+        graphicsApi: g.graphicsApi,
+        vsync: g.vsync,
+        fpsCap: g.fpsCap,
+        displayMode: g.displayMode,
+      })
+      .catch(() => {});
   }, []);
 
   const handleChangeControlMode = useCallback((controlMode: ControlMode) => {
@@ -832,6 +921,10 @@ export function App() {
         customBossTrackName={customBossTrackName}
         onSelectCustomBossMusic={handleSelectCustomBossMusic}
         onClearCustomBossMusic={handleClearCustomBossMusic}
+        gpuProfile={gpuProfile}
+        desktopGpuInfo={desktopGpuInfo}
+        apiRestartPending={apiRestartPending}
+        onRelaunchDesktopGraphics={handleRelaunchDesktopGraphics}
         />
       )}
 

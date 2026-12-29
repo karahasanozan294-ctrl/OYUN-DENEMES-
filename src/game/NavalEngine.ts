@@ -5,10 +5,13 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { NavalAudioEngine } from './audio';
+import { FXAAShader } from 'three/examples/jsm/shaders/FXAAShader.js';
+import { NavalAudioEngine, resolveShipAudioClass } from './audio';
+import { DetectedGpuProfile, buildDetectedGpuProfile } from './pcGraphics';
 import {
   ComputedCrewBonuses,
   CrewAssignment,
+  ShipAbilityIcon,
   ShipAbilitySpec,
   computeCrewBonuses,
   getCaptainById,
@@ -41,11 +44,17 @@ import {
   UpgradeLevels,
   WeatherType,
   computeShipStats,
+  getColorGradePreset,
   getQualityProfile,
   getShipById,
 } from './shipsData';
 import { SkyWeatherSystem } from './skyWeather';
-import { ProceduralTextureSet, createProceduralTextureSet, disposeProceduralTextureSet } from './textures';
+import {
+  ProceduralTextureSet,
+  createProceduralTextureSet,
+  disposeProceduralTextureSet,
+  updateProceduralTextureAnisotropy,
+} from './textures';
 import { WindVisualSystem } from './windSystem';
 import { IslandBiome, IslandCollider, LootDrop, LootKind, WorldEnvironment, buildOpenWorldArchipelago, computeArcticFactor, createLootCrateMesh } from './worldBuilder';
 import { DeckCrewSystem } from './deckCrew';
@@ -138,6 +147,7 @@ export interface GameHudSnapshot {
   braceActive: boolean;
   braceTimeLeft: number;
   shipAbilityName: string;
+  shipAbilityIcon: ShipAbilityIcon;
   shipAbilitySummary: string;
   shipAbilityCd: number;
   shipAbilityMaxCd: number;
@@ -298,6 +308,10 @@ interface ActiveShip {
   legendaryId?: string;
   legendaryArchetype?: LegendaryArchetype;
   legendaryScale?: number;
+  homeX?: number;
+  homeZ?: number;
+  homeHeading?: number;
+  legendaryState?: 'idle' | 'combat' | 'returning';
   enraged?: boolean;
   flamingShots?: boolean;
   fogBankTimer?: number;
@@ -372,6 +386,7 @@ export interface EngineCallbacks {
   onPlayerSunk: () => void;
   onContextLost: (lost: boolean) => void;
   onWeatherAutoChange?: (weather: WeatherType) => void;
+  onGpuDetected?: (profile: DetectedGpuProfile) => void;
 }
 
 const _v1 = new THREE.Vector3();
@@ -548,11 +563,17 @@ export class NavalEngine {
 
   private isSoftwareGl: boolean;
   private isLowSpec: boolean;
+  private preferResyncedAuto = false;
   private contextLost = false;
   private renderer!: THREE.WebGLRenderer;
   private composer: EffectComposer | null = null;
   private bloomPass: UnrealBloomPass | null = null;
   private enhancePass: ShaderPass | null = null;
+  private fxaaPass: ShaderPass | null = null;
+  private hardwareMaxAniso = 8;
+  private hardwareMaxSamples = 0;
+  private gpuProfile: DetectedGpuProfile | null = null;
+  private lastRenderTimeMs = 0;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private textures!: ProceduralTextureSet;
@@ -661,6 +682,11 @@ export class NavalEngine {
   private currentShipAbility: ShipAbilitySpec;
   private abilityActiveTimer = 0;
   private abilityCd = 0;
+  private serialVolleyRemaining = 0;
+  private serialVolleyTimer = 0;
+  private serialVolleyInterval = 1.0;
+  private serialVolleySide: 'port' | 'starboard' = 'starboard';
+  private heavyCreakTimer = 4.5;
   private regenAccum = 0;
 
   private keys = new Set<string>();
@@ -825,6 +851,7 @@ export class NavalEngine {
 
     this.audio = new NavalAudioEngine();
     this.audio.setEnabled(initialSettings.soundEnabled);
+    this.audio.setShipAudioClass(resolveShipAudioClass(getShipById(initialShipId)));
     // Load user-selected Legendary Ship battle track from IndexedDB if present
     loadCustomBossTrack()
       .then((rec) => {
@@ -841,15 +868,38 @@ export class NavalEngine {
 
     // Initialize renderer first so we inspect its own GL context without calling loseContext() on a throwaway canvas
     this.initRenderer();
-    this.isSoftwareGl = detectSoftwareWebGL(this.renderer.getContext());
+    const gl = this.renderer.getContext();
+    this.isSoftwareGl = detectSoftwareWebGL(gl);
+    const dbgExt = gl.getExtension('WEBGL_debug_renderer_info');
+    const rawGpuName = String(gl.getParameter(dbgExt ? dbgExt.UNMASKED_RENDERER_WEBGL : gl.RENDERER) || '');
+    this.hardwareMaxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.hardwareMaxSamples = this.renderer.capabilities.isWebGL2
+      ? this.renderer.capabilities.maxSamples || 0
+      : 0;
+    this.gpuProfile = buildDetectedGpuProfile(
+      rawGpuName,
+      this.hardwareMaxAniso,
+      this.hardwareMaxSamples,
+      this.renderer.capabilities.maxTextureSize || 4096
+    );
+    const cpuCores =
+      typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+        ? navigator.hardwareConcurrency
+        : 4;
+    this.preferResyncedAuto =
+      !this.isSoftwareGl &&
+      cpuCores >= 4 &&
+      this.gpuProfile.recommendedPreset === 'resynced';
+
     const isMobileTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const profile = getQualityProfile(this.quality, isMobileTouch);
+    const profile = getQualityProfile(this.quality, isMobileTouch, this.preferResyncedAuto);
     this.isLowSpec = this.isSoftwareGl || profile.isLowSpec;
     this.renderer.shadowMap.enabled = !this.isLowSpec;
     this.applyQualityPixelRatio();
 
     this.initScene(initialShipId, initialUpgrades);
     this.initPostProcessing();
+    this.callbacks.onGpuDetected?.(this.gpuProfile);
 
     this.boundOnResize = this.handleResize.bind(this);
     this.boundOnKeyDown = this.handleKeyDown.bind(this);
@@ -876,13 +926,17 @@ export class NavalEngine {
     }
   }
 
+  public getGpuProfile(): DetectedGpuProfile | null {
+    return this.gpuProfile;
+  }
+
   private initRenderer(): void {
     const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      powerPreference: 'default',
+      powerPreference: 'high-performance',
       alpha: false,
       depth: true,
       stencil: false,
@@ -930,6 +984,7 @@ export class NavalEngine {
       this.composer = null;
       this.bloomPass = null;
       this.enhancePass = null;
+      this.fxaaPass = null;
       return;
     }
 
@@ -937,11 +992,18 @@ export class NavalEngine {
       const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
       const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
       const initPr = this.renderer.getPixelRatio();
-      const rt = new THREE.WebGLRenderTarget(
-        Math.max(1, Math.floor(w * initPr)),
-        Math.max(1, Math.floor(h * initPr)),
-        { type: THREE.HalfFloatType }
-      );
+      const rtW = Math.max(1, Math.floor(w * initPr));
+      const rtH = Math.max(1, Math.floor(h * initPr));
+      const useMsaa =
+        this.graphics.antiAliasing === 'msaa_fxaa' &&
+        this.renderer.capabilities.isWebGL2 &&
+        this.hardwareMaxSamples >= 2;
+      const samples = useMsaa ? Math.min(4, this.hardwareMaxSamples) : 0;
+
+      const rt = new THREE.WebGLRenderTarget(rtW, rtH, {
+        type: THREE.HalfFloatType,
+        ...(samples > 0 ? { samples } : {}),
+      });
       const composer = new EffectComposer(this.renderer, rt);
       composer.addPass(new RenderPass(this.scene, this.camera));
 
@@ -955,86 +1017,162 @@ export class NavalEngine {
       composer.addPass(bloom);
       composer.addPass(new OutputPass());
 
-      // Display-space GPU enhancement pass (CAS-style unsharp clarity, vibrance, contrast, vignette)
+      // Display-space GPU enhancement & Color Grading pass (CAS clarity, white balance, shadow lift, 3-way split tone, filmic S-curve, volumetric sun shafts, vibrance, vignette)
+      const gradePreset = getColorGradePreset(this.graphics.colorGradePreset);
       const enhanceShader = {
-      uniforms: {
-        tDiffuse: { value: null },
-        uResolution: { value: new THREE.Vector2(Math.max(1, Math.floor(w * initPr)), Math.max(1, Math.floor(h * initPr))) },
-        uSharpen: { value: this.graphics.sharpen },
-        uVibrance: { value: this.graphics.vibrance },
-        uContrast: { value: this.graphics.contrast },
-        uVignette: { value: this.graphics.vignette },
-      },
-      vertexShader: /* glsl */ `
-        varying vec2 vUv;
-        void main() {
-          vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: /* glsl */ `
-        uniform sampler2D tDiffuse;
-        uniform vec2 uResolution;
-        uniform float uSharpen;
-        uniform float uVibrance;
-        uniform float uContrast;
-        uniform float uVignette;
-        varying vec2 vUv;
-
-        void main() {
-          vec4 base = texture2D(tDiffuse, vUv);
-          vec3 col = base.rgb;
-
-          // Adaptive clamped CAS unsharp mask for razor-sharp colonial balconies, rigging, and wave crests
-          if (uSharpen > 0.005) {
-            vec2 texel = 1.0 / max(uResolution, vec2(1.0));
-            vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb;
-            vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb;
-            vec3 e = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb;
-            vec3 w = texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb;
-            vec3 blur = (n + s + e + w) * 0.25;
-            vec3 detail = clamp(col - blur, vec3(-0.22), vec3(0.22));
-            col = clamp(col + detail * (uSharpen * 1.28), 0.0, 1.0);
+        uniforms: {
+          tDiffuse: { value: null },
+          uResolution: { value: new THREE.Vector2(rtW, rtH) },
+          uSharpen: { value: this.graphics.sharpen },
+          uVibrance: { value: this.graphics.vibrance },
+          uContrast: { value: this.graphics.contrast },
+          uVignette: { value: this.graphics.vignette },
+          uGradeIntensity: { value: this.graphics.gradeIntensity },
+          uTemperature: { value: this.graphics.temperature },
+          uTint: { value: this.graphics.tint },
+          uShadowLift: { value: this.graphics.shadowLift },
+          uFilmicCurve: { value: gradePreset.filmicCurve },
+          uGradeSat: { value: gradePreset.saturation },
+          uShadowTint: { value: new THREE.Vector3(...gradePreset.shadowTint) },
+          uMidTint: { value: new THREE.Vector3(...gradePreset.midTint) },
+          uHighlightTint: { value: new THREE.Vector3(...gradePreset.highlightTint) },
+          uSunScreenPos: { value: new THREE.Vector2(0.5, 0.5) },
+          uSunRayStrength: { value: 0.0 },
+          uSunRayColor: { value: new THREE.Vector3(1.0, 0.88, 0.66) },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
           }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform sampler2D tDiffuse;
+          uniform vec2 uResolution;
+          uniform float uSharpen;
+          uniform float uVibrance;
+          uniform float uContrast;
+          uniform float uVignette;
+          uniform float uGradeIntensity;
+          uniform float uTemperature;
+          uniform float uTint;
+          uniform float uShadowLift;
+          uniform float uFilmicCurve;
+          uniform float uGradeSat;
+          uniform vec3 uShadowTint;
+          uniform vec3 uMidTint;
+          uniform vec3 uHighlightTint;
+          uniform vec2 uSunScreenPos;
+          uniform float uSunRayStrength;
+          uniform vec3 uSunRayColor;
+          varying vec2 vUv;
 
-          // Contrast pivot around perceptual mid-grey
-          col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+          void main() {
+            vec4 base = texture2D(tDiffuse, vUv);
+            vec3 col = base.rgb;
 
-          // Filmic ACES warm sunlit highlight / cool marine-shadow split toning
-          float lumaTon = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          vec3 shadowTint = vec3(0.94, 0.98, 1.05);
-          vec3 hiTint = vec3(1.04, 1.01, 0.95);
-          col = clamp(col * mix(shadowTint, hiTint, smoothstep(0.18, 0.85, lumaTon)), 0.0, 1.0);
+            // Adaptive clamped CAS unsharp mask for razor-sharp colonial balconies, rigging, and wave crests
+            if (uSharpen > 0.005) {
+              vec2 texel = 1.0 / max(uResolution, vec2(1.0));
+              vec3 n = texture2D(tDiffuse, vUv + vec2(0.0, texel.y)).rgb;
+              vec3 s = texture2D(tDiffuse, vUv - vec2(0.0, texel.y)).rgb;
+              vec3 e = texture2D(tDiffuse, vUv + vec2(texel.x, 0.0)).rgb;
+              vec3 w = texture2D(tDiffuse, vUv - vec2(texel.x, 0.0)).rgb;
+              vec3 blur = (n + s + e + w) * 0.25;
+              vec3 detail = clamp(col - blur, vec3(-0.22), vec3(0.22));
+              col = clamp(col + detail * (uSharpen * 1.28), 0.0, 1.0);
+            }
 
-          // Vibrance (boosts muted tones slightly more than already-saturated colors)
-          float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-          float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
-          float vibMix = mix(uVibrance, 1.0, sat * 0.45);
-          col = clamp(mix(vec3(luma), col, vibMix), 0.0, 1.0);
+            // Resynced Screen-Space Volumetric Sun Shafts (God Rays)
+            if (uSunRayStrength > 0.004) {
+              vec2 deltaUv = (vUv - uSunScreenPos) * (0.48 / 10.0);
+              vec2 rayUv = vUv;
+              float rayAccum = 0.0;
+              float illumDecay = 1.0;
+              for (int i = 0; i < 10; i++) {
+                rayUv -= deltaUv;
+                vec3 sCol = texture2D(tDiffuse, clamp(rayUv, vec2(0.001), vec2(0.999))).rgb;
+                float sLuma = dot(sCol, vec3(0.299, 0.587, 0.114));
+                float brightMask = smoothstep(0.66, 0.96, sLuma);
+                rayAccum += brightMask * illumDecay;
+                illumDecay *= 0.86;
+              }
+              float sunFalloff = 1.0 - smoothstep(0.15, 0.95, length(vUv - uSunScreenPos));
+              col = clamp(col + uSunRayColor * (rayAccum * 0.048 * uSunRayStrength * (0.45 + 0.55 * sunFalloff)), 0.0, 1.0);
+            }
 
-          // Soft cinematic edge vignette
-          if (uVignette > 0.005) {
-            vec2 d = vUv - 0.5;
-            float dist = length(d) * 1.4142;
-            float vig = 1.0 - smoothstep(0.55, 1.18, dist) * uVignette;
-            col *= vig;
+            // White-balance Temperature (cool marine blue <-> golden sunlight) & Tint (emerald <-> magenta)
+            vec3 wbScale = vec3(
+              1.0 + uTemperature * 0.24 + uTint * 0.10,
+              1.0 - uTint * 0.16,
+              1.0 - uTemperature * 0.24 + uTint * 0.10
+            );
+            col = clamp(col * wbScale, 0.0, 1.0);
+
+            // Shadow Lift / Blacks Floor (affects deep shadows cleanly without blowing highlights)
+            float lumaLift = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            float liftWeight = (1.0 - lumaLift) * (1.0 - lumaLift);
+            col = clamp(col + vec3(uShadowLift * liftWeight), 0.0, 1.0);
+
+            // Contrast pivot around perceptual mid-grey
+            col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
+
+            // Color Grade Stage: Filmic S-curve + 3-way Lift/Gamma/Gain Split-Toning + Grade Saturation
+            if (uGradeIntensity > 0.005) {
+              vec3 graded = col;
+              vec3 sCurve = graded * graded * (3.0 - 2.0 * graded);
+              graded = mix(graded, sCurve, clamp(uFilmicCurve, 0.0, 0.85));
+
+              float lumaG = dot(graded, vec3(0.2126, 0.7152, 0.0722));
+              float shW = 1.0 - smoothstep(0.06, 0.48, lumaG);
+              float hiW = smoothstep(0.46, 0.92, lumaG);
+              float midW = max(0.0, 1.0 - shW - hiW);
+              vec3 gradeTint = uShadowTint * shW + uMidTint * midW + uHighlightTint * hiW;
+              graded = clamp(graded * gradeTint, 0.0, 1.0);
+
+              float gLuma = dot(graded, vec3(0.2126, 0.7152, 0.0722));
+              graded = clamp(mix(vec3(gLuma), graded, uGradeSat), 0.0, 1.0);
+
+              col = clamp(mix(col, graded, uGradeIntensity), 0.0, 1.0);
+            }
+
+            // Vibrance (boosts muted tones slightly more than already-saturated colors)
+            float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+            float sat = max(col.r, max(col.g, col.b)) - min(col.r, min(col.g, col.b));
+            float vibMix = mix(uVibrance, 1.0, sat * 0.45);
+            col = clamp(mix(vec3(luma), col, vibMix), 0.0, 1.0);
+
+            // Soft cinematic edge vignette
+            if (uVignette > 0.005) {
+              vec2 d = vUv - 0.5;
+              float dist = length(d) * 1.4142;
+              float vig = 1.0 - smoothstep(0.55, 1.18, dist) * uVignette;
+              col *= vig;
+            }
+
+            gl_FragColor = vec4(col, base.a);
           }
+        `,
+      };
+      const enhancePass = new ShaderPass(enhanceShader);
+      composer.addPass(enhancePass);
 
-          gl_FragColor = vec4(col, base.a);
-        }
-      `,
-    };
-    const enhancePass = new ShaderPass(enhanceShader);
-    composer.addPass(enhancePass);
+      const fxaaPass = new ShaderPass(FXAAShader);
+      fxaaPass.uniforms['resolution'].value.set(1 / rtW, 1 / rtH);
+      fxaaPass.enabled = this.graphics.antiAliasing !== 'off';
+      composer.addPass(fxaaPass);
 
-    this.bloomPass = bloom;
-    this.enhancePass = enhancePass;
-    this.composer = composer;
-    this.applyGraphicsState();
+      this.bloomPass = bloom;
+      this.enhancePass = enhancePass;
+      this.fxaaPass = fxaaPass;
+      this.composer = composer;
+      this.applyGraphicsState();
     } catch {
       this.composer = null;
       this.bloomPass = null;
       this.enhancePass = null;
+      this.fxaaPass = null;
     }
   }
 
@@ -1046,7 +1184,7 @@ export class NavalEngine {
     }
     const dpr = window.devicePixelRatio || 1;
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const profile = getQualityProfile(this.quality, isTouch);
+    const profile = getQualityProfile(this.quality, isTouch, this.preferResyncedAuto);
     const scale = THREE.MathUtils.clamp(this.graphics.renderScale || 1.0, 0.7, 1.35);
     const minRatio = profile.id === 'lowest' ? 0.65 : 0.75;
     this.renderer.setPixelRatio(Math.min(profile.maxPixelRatio, Math.max(minRatio, dpr * scale)));
@@ -1055,7 +1193,7 @@ export class NavalEngine {
   private applyGraphicsState(): void {
     if (!this.renderer) return;
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const profile = getQualityProfile(this.quality, isTouch);
+    const profile = getQualityProfile(this.quality, isTouch, this.preferResyncedAuto);
     this.renderer.toneMappingExposure = THREE.MathUtils.clamp(this.graphics.exposure, 0.75, 1.6);
     const shadowsOn =
       !this.isSoftwareGl &&
@@ -1066,9 +1204,25 @@ export class NavalEngine {
       const mapSize = profile.shadowMapSize > 0 ? profile.shadowMapSize : 512;
       this.skyWeather.setShadowsEnabled(shadowsOn, mapSize);
     }
+    if (this.ocean) {
+      this.ocean.setDetailLevel(this.graphics.oceanQuality || 'high');
+    }
+    if (this.textures) {
+      updateProceduralTextureAnisotropy(
+        this.textures,
+        this.graphics.anisotropy || 8,
+        this.hardwareMaxAniso
+      );
+    }
     if (this.scene) {
       const modeBoost =
-        this.graphics.mode === 'cinematic' ? 1.06 : this.graphics.mode === 'vivid' ? 1.02 : 0.94;
+        this.graphics.mode === 'resynced'
+          ? 1.10
+          : this.graphics.mode === 'cinematic'
+          ? 1.06
+          : this.graphics.mode === 'vivid'
+          ? 1.02
+          : 0.94;
       this.scene.environmentIntensity = profile.envIntensity * modeBoost;
     }
     if (this.bloomPass) {
@@ -1076,22 +1230,47 @@ export class NavalEngine {
       this.bloomPass.enabled = allowBloom;
       this.bloomPass.strength = THREE.MathUtils.clamp(this.graphics.bloomStrength, 0, 0.8);
     }
+    if (this.fxaaPass) {
+      this.fxaaPass.enabled = this.graphics.antiAliasing !== 'off';
+    }
     if (this.enhancePass) {
+      const gradePreset = getColorGradePreset(this.graphics.colorGradePreset);
       this.enhancePass.uniforms.uSharpen.value = THREE.MathUtils.clamp(this.graphics.sharpen, 0, 1.2);
       this.enhancePass.uniforms.uVibrance.value = THREE.MathUtils.clamp(this.graphics.vibrance, 0.6, 1.6);
       this.enhancePass.uniforms.uContrast.value = THREE.MathUtils.clamp(this.graphics.contrast, 0.8, 1.45);
       this.enhancePass.uniforms.uVignette.value = THREE.MathUtils.clamp(this.graphics.vignette, 0, 0.7);
+      this.enhancePass.uniforms.uGradeIntensity.value = THREE.MathUtils.clamp(
+        this.graphics.gradeIntensity ?? 0.85,
+        0,
+        1.25
+      );
+      this.enhancePass.uniforms.uTemperature.value = THREE.MathUtils.clamp(
+        this.graphics.temperature ?? 0,
+        -0.5,
+        0.5
+      );
+      this.enhancePass.uniforms.uTint.value = THREE.MathUtils.clamp(this.graphics.tint ?? 0, -0.5, 0.5);
+      this.enhancePass.uniforms.uShadowLift.value = THREE.MathUtils.clamp(
+        this.graphics.shadowLift ?? 0,
+        -0.2,
+        0.2
+      );
+      this.enhancePass.uniforms.uFilmicCurve.value = gradePreset.filmicCurve;
+      this.enhancePass.uniforms.uGradeSat.value = gradePreset.saturation;
+      (this.enhancePass.uniforms.uShadowTint.value as THREE.Vector3).set(...gradePreset.shadowTint);
+      (this.enhancePass.uniforms.uMidTint.value as THREE.Vector3).set(...gradePreset.midTint);
+      (this.enhancePass.uniforms.uHighlightTint.value as THREE.Vector3).set(...gradePreset.highlightTint);
     }
     this.applyQualityPixelRatio();
   }
 
   private initScene(shipId: string, upgrades: UpgradeLevels): void {
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x8dc9e6, 0.00125);
+    this.scene.fog = new THREE.FogExp2(0x8dc9e6, 0.00048);
 
     const w = Math.max(1, this.container.clientWidth || window.innerWidth || 1);
     const h = Math.max(1, this.container.clientHeight || window.innerHeight || 1);
-    this.camera = new THREE.PerspectiveCamera(w > h ? 60 : 56, w / h, 0.5, 1400);
+    this.camera = new THREE.PerspectiveCamera(w > h ? 60 : 56, w / h, 0.5, 4500);
 
     if (!this.contextLost && !this.renderer.getContext().isContextLost()) {
       let pmremGenerator: THREE.PMREMGenerator | null = null;
@@ -1160,9 +1339,10 @@ export class NavalEngine {
     }
 
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const initProfile = getQualityProfile(this.quality, isTouch);
+    const initProfile = getQualityProfile(this.quality, isTouch, this.preferResyncedAuto);
     const oceanSegs = this.isSoftwareGl ? 64 : initProfile.oceanSegs;
     this.ocean = new OceanSystem(oceanSegs);
+    this.ocean.setDetailLevel(this.graphics.oceanQuality || 'high');
     this.ocean.setRegionColors(
       this.currentRegion.oceanDeepHex,
       this.currentRegion.oceanShallowHex,
@@ -1378,8 +1558,11 @@ export class NavalEngine {
     this.currentShipAbility = getShipAbility(shipId);
     this.abilityActiveTimer = 0;
     this.abilityCd = 0;
+    this.serialVolleyRemaining = 0;
+    this.serialVolleyTimer = 0;
 
     const spec = getShipById(shipId);
+    this.audio.setShipAudioClass(resolveShipAudioClass(spec));
     const stats = this.computeEffectivePlayerStats(spec, upgrades);
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     const model = buildCompositeShip(spec, this.textures, maxAniso, {
@@ -1456,6 +1639,9 @@ export class NavalEngine {
       e.isHostile = false;
       e.chargingAttack = null;
       e.aiMode = 'patrol';
+      if (e.legendaryId && e.legendaryState === 'combat') {
+        e.legendaryState = 'returning';
+      }
       if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
       if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
     });
@@ -1469,6 +1655,7 @@ export class NavalEngine {
     if (!this.shipyardMode && !this.portModalOpen) {
       this.syncLegendaryAudioAndCutscene(0, true);
     }
+    this.emitHudSnapshot();
   }
 
   public repairPlayerShip(): void {
@@ -1479,6 +1666,9 @@ export class NavalEngine {
       e.isHostile = false;
       e.chargingAttack = null;
       e.aiMode = 'patrol';
+      if (e.legendaryId && e.legendaryState === 'combat') {
+        e.legendaryState = 'returning';
+      }
       if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
       if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
     });
@@ -1559,15 +1749,15 @@ export class NavalEngine {
     const findSafeCorner = (cx: number, cz: number, offset = 0): [number, number] => {
       const baseX = cx + offset;
       const baseZ = cz;
-      if (!this.isInsideIsland(baseX, baseZ, 52) && Math.hypot(baseX, baseZ) >= 720) {
+      if (!this.isInsideIsland(baseX, baseZ, 52) && Math.hypot(baseX, baseZ) >= 7000) {
         return [baseX, baseZ];
       }
-      for (let r = 40; r <= 180; r += 35) {
+      for (let r = 40; r <= 240; r += 40) {
         for (let a = 0; a < 8; a++) {
           const ang = (a / 8) * Math.PI * 2;
           const tx = baseX + Math.cos(ang) * r;
           const tz = baseZ + Math.sin(ang) * r;
-          if (!this.isInsideIsland(tx, tz, 52) && Math.hypot(tx, tz) >= 720) return [tx, tz];
+          if (!this.isInsideIsland(tx, tz, 52) && Math.hypot(tx, tz) >= 7000) return [tx, tz];
         }
       }
       return [baseX, baseZ];
@@ -1672,7 +1862,7 @@ export class NavalEngine {
           x: sx,
           z: sz,
           heading,
-          speed: stats.maxSpeed * 0.35,
+          speed: 0,
           hp: bossHp,
           maxHp: bossHp,
           broadsideTimer: 2.0 + Math.random() * 1.5,
@@ -1704,7 +1894,7 @@ export class NavalEngine {
           wreckSpawned: false,
           bankAngle: 0,
           heelAngle: 0,
-          sailDeploy: 0.85,
+          sailDeploy: 0.08,
           sailDamage: 0,
           scorchIntensity: 0,
           scorchCursor: 0,
@@ -1719,6 +1909,10 @@ export class NavalEngine {
           legendaryId: def.id,
           legendaryArchetype: def.archetype,
           legendaryScale: def.scale,
+          homeX: sx,
+          homeZ: sz,
+          homeHeading: heading,
+          legendaryState: 'idle',
           enraged: false,
           flamingShots: false,
           fogBankTimer: def.archetype === 'hms_prince' ? 3.5 : 0,
@@ -2075,7 +2269,7 @@ export class NavalEngine {
 
   public setFleetOrder(order: FleetOrderMode): void {
     this.fleetOrder = order;
-    this.audio.playAbilityActivate();
+    this.audio.playAbilityActivate('barrage');
     this.showBanner(
       order === 'follow'
         ? 'Filo Emri: V Formasyonu — Beni Takip Et!'
@@ -2323,13 +2517,29 @@ export class NavalEngine {
   public setQuality(quality: QualityPreset, applyPresetGraphics = false): void {
     this.quality = quality;
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const profile = getQualityProfile(quality, isTouch);
+    const profile = getQualityProfile(quality, isTouch, this.preferResyncedAuto);
     this.isLowSpec = this.isSoftwareGl || profile.isLowSpec;
+    const prevMsaa = this.graphics.antiAliasing === 'msaa_fxaa';
     if (applyPresetGraphics) {
-      this.graphics = { ...profile.graphics };
+      this.graphics = {
+        ...profile.graphics,
+        graphicsApi: this.graphics.graphicsApi,
+        fpsCap: this.graphics.fpsCap,
+        vsync: this.graphics.vsync,
+        displayMode: this.graphics.displayMode,
+      };
     }
     if (this.ocean) {
       this.ocean.setSegments(this.isSoftwareGl ? 64 : profile.oceanSegs);
+    }
+    const nextMsaa = this.graphics.antiAliasing === 'msaa_fxaa';
+    if (prevMsaa !== nextMsaa && !this.isSoftwareGl && this.composer) {
+      this.composer.dispose();
+      this.composer = null;
+      this.bloomPass = null;
+      this.enhancePass = null;
+      this.fxaaPass = null;
+      this.initPostProcessing();
     }
     this.applyGraphicsState();
     this.handleResize();
@@ -2337,8 +2547,19 @@ export class NavalEngine {
 
   public setGraphicsSettings(settings: GraphicsSettings): void {
     const scaleChanged = Math.abs((this.graphics.renderScale || 1) - (settings.renderScale || 1)) > 0.001;
+    const msaaChanged =
+      (this.graphics.antiAliasing === 'msaa_fxaa') !== (settings.antiAliasing === 'msaa_fxaa');
     this.graphics = { ...settings };
-    this.applyGraphicsState();
+    if (msaaChanged && !this.isSoftwareGl) {
+      this.composer?.dispose();
+      this.composer = null;
+      this.bloomPass = null;
+      this.enhancePass = null;
+      this.fxaaPass = null;
+      this.initPostProcessing();
+    } else {
+      this.applyGraphicsState();
+    }
     if (scaleChanged) {
       this.handleResize();
     }
@@ -2804,6 +3025,8 @@ export class NavalEngine {
     this.sailLevel = 0;
     this.heavyAmmo = this.playerShip.stats.heavyMaxAmmo;
     this.applyShipHeal(this.playerShip, this.playerShip.maxHp, true);
+    this.world.update(outX, outZ);
+    this.ocean.setIslands(this.world.islands, outX, outZ);
     this.showBanner(`${fort.def.name} kalesine hızlı seyahat edildi!`);
     this.emitHudSnapshot();
     return true;
@@ -2945,7 +3168,10 @@ export class NavalEngine {
     const ability = this.currentShipAbility;
     this.abilityActiveTimer = ability.duration;
     this.abilityCd = this.getShipAbilityMaxCd();
-    this.audio.playAbilityActivate();
+    this.audio.playAbilityActivate(ability.icon);
+
+    const stormScale = this.weather === 'storm' ? 1.85 : this.weather === 'rain' ? 1.25 : 1.0;
+    const wy = sampleGerstnerWave(ship.x, ship.z, this.clock.elapsedTime, stormScale).height;
 
     if (ability.instantHealPct > 0) {
       const healAmt = Math.round(ship.maxHp * (ability.instantHealPct / 100));
@@ -2958,12 +3184,91 @@ export class NavalEngine {
       ship.chainTimer = 0;
     }
     if (ability.revealWeakPoints) {
-      this.enemies.forEach((e) => {
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
         if (!e.sinking && Math.hypot(e.x - ship.x, e.z - ship.z) <= 190) {
           e.weakPointTimer = Math.max(e.weakPointTimer, 5.5);
         }
-      });
+      }
     }
+
+    // 1) Schooner / Fast Raider: 'Rüzgâr Hamlesi' (+60% instant speed surge)
+    if (ability.icon === 'wind' && ability.speedBoostPct >= 50) {
+      ship.speed = Math.max(ship.speed, ship.stats.maxSpeed * 1.28);
+      const fwdX = -Math.sin(ship.heading);
+      const fwdZ = -Math.cos(ship.heading);
+      this.vfx.spawnBowSpray(
+        ship.x + fwdX * ship.spec.hullLength * 0.45,
+        wy + 1.1,
+        ship.z + fwdZ * ship.spec.hullLength * 0.45,
+        fwdX * 9,
+        3.5,
+        fwdZ * 9,
+        0.92
+      );
+    }
+
+    // 2) Jackdaw / Brig: 'Jackdaw Ateş Çemberi' (360-degree close-range fiery ring explosion)
+    if (ability.fireRingRadius && ability.fireRingDamage) {
+      this.vfx.spawnFireRingBlast(ship.x, wy, ship.z, ability.fireRingRadius * 0.42);
+      this.audio.playHeavyShotRoar(0.88);
+      const dmg = Math.round(
+        ability.fireRingDamage *
+          (1 + (this.currentUpgrades.broadside - 1) * 0.16) *
+          this.crewBonuses.broadsideMult
+      );
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (e.sinking) continue;
+        const dist = Math.hypot(e.x - ship.x, e.z - ship.z);
+        if (dist <= ability.fireRingRadius) {
+          const falloff = Math.max(0.58, 1 - (dist / ability.fireRingRadius) * 0.35);
+          const hitDmg = Math.round(dmg * falloff);
+          e.weakPointTimer = Math.max(e.weakPointTimer, 4.5);
+          this.vfx.spawnShipHitEffect(e.x, wy + 2.8, e.z, true, true);
+          this.damageShip(e, hitDmg, true, 'heavy');
+        }
+      }
+      this.camShake = Math.max(this.camShake, 0.85);
+    }
+
+    // 3) Frigate: 'Zincirleme Yaylım' (3 continuous serial broadsides over 3 seconds)
+    if (ability.serialVolleyCount && ability.serialVolleyCount > 0) {
+      const camLook = this.getCameraLookDirXZ();
+      const rightX = Math.cos(ship.heading);
+      const rightZ = -Math.sin(ship.heading);
+      this.serialVolleySide = camLook.x * rightX + camLook.z * rightZ >= 0 ? 'starboard' : 'port';
+      this.serialVolleyInterval = ability.serialVolleyInterval || 1.0;
+      this.serialVolleyRemaining = Math.max(0, ability.serialVolleyCount - 1);
+      this.serialVolleyTimer = this.serialVolleyInterval;
+      this.fireSerialAbilityVolley(ship, this.serialVolleySide);
+    }
+
+    // 4) Heavy Galleon / Man-O-War: 'Demir Kale' (80% damage resistance + radial heavy shrapnel blast)
+    if (ability.shrapnelRadius && ability.shrapnelDamage) {
+      this.vfx.spawnShrapnelBlast(ship.x, wy, ship.z);
+      this.audio.playHeavyShotRoar(1.0);
+      this.audio.playWoodCrack(true, 0.88);
+      const dmg = Math.round(
+        ability.shrapnelDamage *
+          (1 + (this.currentUpgrades.hull - 1) * 0.15) *
+          this.crewBonuses.broadsideMult
+      );
+      for (let i = 0; i < this.enemies.length; i++) {
+        const e = this.enemies[i];
+        if (e.sinking) continue;
+        const dist = Math.hypot(e.x - ship.x, e.z - ship.z);
+        if (dist <= ability.shrapnelRadius) {
+          const falloff = Math.max(0.55, 1 - (dist / ability.shrapnelRadius) * 0.4);
+          const hitDmg = Math.round(dmg * falloff);
+          e.slowTimer = Math.max(e.slowTimer, 3.0);
+          this.vfx.spawnShipHitEffect(e.x, wy + 2.6, e.z, true, false);
+          this.damageShip(e, hitDmg, true, 'heavy');
+        }
+      }
+      this.camShake = Math.max(this.camShake, 0.92);
+    }
+
     if (ability.mortarStormCount > 0) {
       ship.model.root.updateMatrixWorld();
       _v1.copy(ship.model.mortarMuzzle).applyMatrix4(ship.model.root.matrixWorld);
@@ -3008,6 +3313,40 @@ export class NavalEngine {
     this.crewFireSide = 'both';
     this.crewReloadTimer = 1.9;
     this.showBanner(`${ability.name} Etkin!`);
+  }
+
+  private fireSerialAbilityVolley(ship: ActiveShip, fallbackSide: 'port' | 'starboard'): void {
+    const camLook = this.getCameraLookDirXZ();
+    const rightX = Math.cos(ship.heading);
+    const rightZ = -Math.sin(ship.heading);
+
+    const nearest = this.findNearestEnemy(220);
+    let chosenSide: 'port' | 'starboard' = fallbackSide;
+    let aimDir: { x: number; z: number } | undefined;
+
+    if (nearest) {
+      const dx = nearest.x - ship.x;
+      const dz = nearest.z - ship.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const nx = dx / len;
+      const nz = dz / len;
+      const dotR = nx * rightX + nz * rightZ;
+      if (Math.abs(dotR) > 0.22) {
+        chosenSide = dotR >= 0 ? 'starboard' : 'port';
+        aimDir = { x: nx, z: nz };
+      } else {
+        chosenSide = camLook.x * rightX + camLook.z * rightZ >= 0 ? 'starboard' : 'port';
+      }
+    } else {
+      const dotCam = camLook.x * rightX + camLook.z * rightZ;
+      chosenSide = dotCam >= 0 ? 'starboard' : 'port';
+      if (Math.abs(dotCam) > 0.15) {
+        aimDir = { x: camLook.x, z: camLook.z };
+      }
+    }
+
+    this.launchBroadsideVolley(ship, chosenSide, aimDir);
+    this.camShake = Math.max(this.camShake, 0.42);
   }
 
   private computeMortarTargetPosition(): THREE.Vector3 {
@@ -3115,7 +3454,7 @@ export class NavalEngine {
       this.audio.playCrewWarCry(atten * 0.92);
       this.crewShoutCooldown = 2.6;
     }
-    this.audio.playCannonFire(muzzles.length, atten, staggerStep, isGrandSalvo);
+    this.audio.playCannonFire(muzzles.length, atten, staggerStep, isGrandSalvo, ship.isPlayer);
   }
 
   private enqueueCannonShot(cfg: {
@@ -3330,7 +3669,12 @@ export class NavalEngine {
     }
     if (this.enhancePass) {
       const pr = this.renderer.getPixelRatio();
-      this.enhancePass.uniforms.uResolution.value.set(Math.max(1, Math.floor(w * pr)), Math.max(1, Math.floor(h * pr)));
+      const rtW = Math.max(1, Math.floor(w * pr));
+      const rtH = Math.max(1, Math.floor(h * pr));
+      this.enhancePass.uniforms.uResolution.value.set(rtW, rtH);
+      if (this.fxaaPass) {
+        this.fxaaPass.uniforms['resolution'].value.set(1 / rtW, 1 / rtH);
+      }
     }
   }
 
@@ -3383,6 +3727,16 @@ export class NavalEngine {
         this.callbacks.onContextLost(true);
       }
       return;
+    }
+
+    if (!this.isSoftwareGl && this.graphics.fpsCap > 0) {
+      const nowMs = performance.now();
+      const minIntervalMs = 1000 / this.graphics.fpsCap;
+      if (this.lastRenderTimeMs > 0 && nowMs - this.lastRenderTimeMs < minIntervalMs - 0.8) {
+        this.frameId = requestAnimationFrame(this.tick);
+        return;
+      }
+      this.lastRenderTimeMs = nowMs;
     }
 
     const rawDt = this.clock.getDelta();
@@ -3443,7 +3797,14 @@ export class NavalEngine {
     });
 
     if (this.portCities) {
-      this.portCities.update(dt, elapsed, atm.stormFactor, atm.nightFactor);
+      this.portCities.update(
+        dt,
+        elapsed,
+        atm.stormFactor,
+        atm.nightFactor,
+        this.playerShip.x,
+        this.playerShip.z
+      );
       const safePort = this.portCities.checkSafeHarbor(this.playerShip.x, this.playerShip.z);
       this.safeHarborName = safePort ? safePort.name : null;
       const dockCand = this.portCities.checkDockingCandidate(this.playerShip.x, this.playerShip.z);
@@ -3568,9 +3929,9 @@ export class NavalEngine {
       this.volleyResetCd = Math.max(0, this.volleyResetCd - dt);
       this.foghornCooldown = Math.max(0, this.foghornCooldown - dt);
 
-      // Update Fog of War exploration cells (160m grid around player)
-      const cx = Math.floor(this.playerShip.x / 160);
-      const cz = Math.floor(this.playerShip.z / 160);
+      // Update Fog of War exploration cells (1000m grid covering -10,000..+10,000)
+      const cx = Math.floor(this.playerShip.x / 1000);
+      const cz = Math.floor(this.playerShip.z / 1000);
       const cellKey = `${cx}_${cz}`;
       if (cellKey !== this.lastExploredKey) {
         this.lastExploredKey = cellKey;
@@ -3929,6 +4290,35 @@ export class NavalEngine {
       this.windStrength
     );
 
+    if (this.enhancePass) {
+      let rayStrength = 0.0;
+      if (this.graphics.volumetricSun && atm.sunDir.y > -0.05 && atm.nightFactor < 0.72) {
+        this.camera.getWorldDirection(_v2);
+        const camDot = THREE.MathUtils.clamp(_v2.dot(atm.sunDir), 0, 1);
+        if (camDot > 0.12) {
+          _v3.copy(this.camera.position).addScaledVector(atm.sunDir, 1200).project(this.camera);
+          if (_v3.z < 1.0) {
+            (this.enhancePass.uniforms.uSunScreenPos.value as THREE.Vector2).set(
+              _v3.x * 0.5 + 0.5,
+              _v3.y * 0.5 + 0.5
+            );
+            (this.enhancePass.uniforms.uSunRayColor.value as THREE.Vector3).set(
+              atm.sunColor.r,
+              atm.sunColor.g,
+              atm.sunColor.b
+            );
+            rayStrength =
+              Math.pow(camDot, 1.8) *
+              (1 - atm.stormFactor * 0.78) *
+              (1 - atm.fogFactor * 0.65) *
+              (1 - atm.nightFactor) *
+              0.38;
+          }
+        }
+      }
+      this.enhancePass.uniforms.uSunRayStrength.value = rayStrength;
+    }
+
     if (!this.contextLost && !this.renderer.getContext().isContextLost()) {
       if (this.composer && !this.isSoftwareGl) {
         try {
@@ -3938,6 +4328,7 @@ export class NavalEngine {
           this.composer = null;
           this.bloomPass = null;
           this.enhancePass = null;
+          this.fxaaPass = null;
           this.renderer.render(this.scene, this.camera);
         }
       } else {
@@ -4063,8 +4454,19 @@ export class NavalEngine {
     this.abilityCd = Math.max(0, this.abilityCd - dt);
 
     if (ship.sinking) {
+      this.serialVolleyRemaining = 0;
       this.updateSinkingShip(ship, dt, elapsed, stormScale);
       return;
+    }
+
+    // Frigate 'Zincirleme Yaylım' continuous 3-round serial broadside cadence
+    if (this.serialVolleyRemaining > 0) {
+      this.serialVolleyTimer -= dt;
+      if (this.serialVolleyTimer <= 0) {
+        this.serialVolleyRemaining -= 1;
+        this.serialVolleyTimer += this.serialVolleyInterval;
+        this.fireSerialAbilityVolley(ship, this.serialVolleySide);
+      }
     }
 
     // Passive Carpenter hull regeneration
@@ -4107,7 +4509,15 @@ export class NavalEngine {
         : rawWindMult;
 
     const dmgSpeedMult = this.getDamageSpeedMult(ship);
-    const targetSpeed = ship.stats.maxSpeed * abilitySpeedMult * targetSpeedRatio * windSpeedMult * dmgSpeedMult;
+    const outOfCombatCruiseMult =
+      !this.isPlayerInCombat() && targetSpeedRatio >= 0.95 ? 1.6 : 1.0;
+    const targetSpeed =
+      ship.stats.maxSpeed *
+      abilitySpeedMult *
+      targetSpeedRatio *
+      windSpeedMult *
+      dmgSpeedMult *
+      outOfCombatCruiseMult;
     const speedDampRate = this.sailLevel === 0 ? 2.45 : 1.8;
     ship.speed = THREE.MathUtils.damp(ship.speed, targetSpeed, speedDampRate, dt);
 
@@ -4142,11 +4552,18 @@ export class NavalEngine {
     const turnRate =
       ship.stats.turnSpeed *
       abilityTurnMult *
-      (0.45 + 0.55 * (ship.speed / Math.max(1, ship.stats.maxSpeed)));
+      (0.45 + 0.55 * Math.min(1.15, ship.speed / Math.max(1, ship.stats.maxSpeed)));
     ship.heading -= steerInput * turnRate * dt;
 
     ship.x -= Math.sin(ship.heading) * ship.speed * dt;
     ship.z -= Math.cos(ship.heading) * ship.speed * dt;
+
+    // Clamp player ship inside expanded 20,000m x 20,000m Caribbean boundaries (±9920m)
+    if (ship.x < -9920 || ship.x > 9920 || ship.z < -9920 || ship.z > 9920) {
+      ship.x = THREE.MathUtils.clamp(ship.x, -9920, 9920);
+      ship.z = THREE.MathUtils.clamp(ship.z, -9920, 9920);
+      ship.speed *= 0.72;
+    }
 
     this.resolveIslandCollision(ship, 12);
 
@@ -4208,6 +4625,19 @@ export class NavalEngine {
           this.damageShip(ship, dmgInt, false, 'broadside');
           this.camShake = Math.max(this.camShake, 0.25);
         }
+      }
+    }
+
+    const audioClass = this.audio.getShipAudioClass();
+    if (audioClass === 'heavy' || audioClass === 'frigate') {
+      const motionStress =
+        Math.abs(steerInput) * 1.45 +
+        (ship.speed / Math.max(1, ship.stats.maxSpeed)) * 0.65 +
+        stormScale * 0.7;
+      this.heavyCreakTimer -= dt * (0.65 + motionStress);
+      if (this.heavyCreakTimer <= 0) {
+        this.audio.playHeavyHullCreak(0.45 + Math.min(0.55, motionStress * 0.25));
+        this.heavyCreakTimer = audioClass === 'heavy' ? 4.4 + Math.random() * 4.2 : 7.5 + Math.random() * 5.0;
       }
     }
 
@@ -4305,7 +4735,11 @@ export class NavalEngine {
         a.z += spout.pullZ * dt * 0.7;
       }
 
-      this.applyShipWavePhysics(a, dt, elapsed, stormScale, nightFactor, -steer);
+      const distSqToPlayer = (a.x - p.x) ** 2 + (a.z - p.z) ** 2;
+      a.model.root.visible = distSqToPlayer <= 3500 * 3500;
+      if (a.model.root.visible) {
+        this.applyShipWavePhysics(a, dt, elapsed, stormScale, nightFactor, -steer);
+      }
 
       // Automatic Allied Broadside Fire against nearby enemies
       if (targetEnemy && a.broadsideTimer <= 0 && bestDist < 155) {
@@ -4655,8 +5089,11 @@ export class NavalEngine {
       _aiActiveObstacles.push(o);
     }
 
+    const shipCullDistSq = 3500 * 3500;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
+      const edSq = (p.x - e.x) ** 2 + (p.z - e.z) ** 2;
+      e.model.root.visible = edSq <= shipCullDistSq;
       if (e.sinking) {
         if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
         if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
@@ -4737,16 +5174,130 @@ export class NavalEngine {
         e.fogMesh.visible = e.fogMat.opacity > 0.02;
       }
 
-      // Auto-aggro legendary bosses when the player sails into their corner waters
-      if (e.legendaryId && !e.isHostile && dist < 240 && !p.sinking && !this.safeHarborName) {
-        e.isHostile = true;
-        this.audio.playWaveHorn(true);
-        const legDef = getLegendaryById(e.legendaryId);
-        this.showBanner(`${legDef?.name || e.spec.name}: ${legDef?.mechanicHint || 'Efsanevi savaş başladı!'}`);
-      }
+      // Territory Aggro state machine for the 4 Legendary Ships:
+      // 1) IDLE: hold anchor at corner (homeX, homeZ) rocking gently with waves
+      // 2) COMBAT (< 650m from active player ship): aggro, attack, trigger cutscene & music
+      // 3) RETURNING (> 950m or safe harbor / sunk): drop pursuit, sail home to origin, reset to IDLE
+      const playerEligibleForAggro = !p.sinking && !this.safeHarborName && !this.shipyardMode && !this.portModalOpen;
+      if (e.legendaryId) {
+        const legState = e.legendaryState || 'idle';
+        if (legState !== 'combat' && dist < 650 && playerEligibleForAggro) {
+          e.legendaryState = 'combat';
+          e.isHostile = true;
+          if (e.legendaryArchetype === 'twins') {
+            for (let k = 0; k < this.enemies.length; k++) {
+              const twin = this.enemies[k];
+              if (twin.legendaryId === e.legendaryId && !twin.sinking) {
+                twin.legendaryState = 'combat';
+                twin.isHostile = true;
+              }
+            }
+          }
+          this.audio.playWaveHorn(true);
+          const legDef = getLegendaryById(e.legendaryId);
+          this.showBanner(`${legDef?.name || e.spec.name}: ${legDef?.mechanicHint || 'Efsanevi savaş başladı!'}`);
+        } else if (legState === 'combat' && (dist > 950 || p.sinking || Boolean(this.safeHarborName))) {
+          let twinStillInRange = false;
+          if (e.legendaryArchetype === 'twins' && !p.sinking && !this.safeHarborName) {
+            for (let k = 0; k < this.enemies.length; k++) {
+              const twin = this.enemies[k];
+              if (twin.id !== e.id && twin.legendaryId === e.legendaryId && !twin.sinking) {
+                if (Math.hypot(p.x - twin.x, p.z - twin.z) <= 950) {
+                  twinStillInRange = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (!twinStillInRange) {
+            e.legendaryState = 'returning';
+            e.isHostile = false;
+            e.chargingAttack = null;
+            e.aiMode = 'patrol';
+            e.patrolHeading = e.heading;
+            if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
+            if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
+            if (dist > 950) {
+              const legDef = getLegendaryById(e.legendaryId);
+              this.introducedLegendaryIds.delete(e.legendaryId);
+              this.showBanner(`${legDef?.name || e.spec.name} bölgesinden uzaklaştın — gemi noktasına dönüyor.`);
+            }
+            if (e.legendaryArchetype === 'twins') {
+              for (let k = 0; k < this.enemies.length; k++) {
+                const twin = this.enemies[k];
+                if (twin.legendaryId === e.legendaryId && !twin.sinking) {
+                  twin.legendaryState = 'returning';
+                  twin.isHostile = false;
+                  twin.chargingAttack = null;
+                }
+              }
+            }
+          }
+        }
 
-      // Lose aggro if player sails far out of combat range, enters Safe Harbor Zone, or is sinking
-      if (e.isHostile && (dist > 310 || p.sinking || Boolean(this.safeHarborName))) {
+        const activeLegState = e.legendaryState || 'idle';
+        if (activeLegState === 'idle') {
+          const hx = e.homeX ?? e.x;
+          const hz = e.homeZ ?? e.z;
+          const hh = e.homeHeading ?? e.heading;
+          let hDiff = hh - e.heading;
+          while (hDiff > Math.PI) hDiff -= Math.PI * 2;
+          while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+          e.heading += THREE.MathUtils.clamp(hDiff, -1, 1) * 0.35 * dt;
+          e.x = THREE.MathUtils.damp(e.x, hx, 1.5, dt);
+          e.z = THREE.MathUtils.damp(e.z, hz, 1.5, dt);
+          e.speed = THREE.MathUtils.damp(e.speed, 0, 3.0, dt);
+          e.sailDeploy = THREE.MathUtils.damp(e.sailDeploy, 0.08, 2.5, dt);
+          e.chargingAttack = null;
+          if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
+          if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
+          if (e.model.root.visible) {
+            this.applyShipWavePhysics(e, dt, elapsed, stormScale, nightFactor, 0);
+          } else if (e.fogMesh) {
+            e.fogMesh.visible = false;
+          }
+          continue;
+        } else if (activeLegState === 'returning') {
+          const hx = e.homeX ?? e.x;
+          const hz = e.homeZ ?? e.z;
+          const hdx = hx - e.x;
+          const hdz = hz - e.z;
+          const homeDist = Math.hypot(hdx, hdz);
+          e.chargingAttack = null;
+          if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
+          if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
+          if (homeDist <= 18) {
+            e.legendaryState = 'idle';
+            e.isHostile = false;
+            e.speed = 0;
+            e.sailDeploy = 0.08;
+            if (e.model.root.visible) {
+              this.applyShipWavePhysics(e, dt, elapsed, stormScale, nightFactor, 0);
+            } else if (e.fogMesh) {
+              e.fogMesh.visible = false;
+            }
+            continue;
+          }
+          const desiredHomeHeading = Math.atan2(-hdx, -hdz);
+          let rDiff = desiredHomeHeading - e.heading;
+          while (rDiff > Math.PI) rDiff -= Math.PI * 2;
+          while (rDiff < -Math.PI) rDiff += Math.PI * 2;
+          const returnSteer = THREE.MathUtils.clamp(rDiff * 1.45, -1, 1);
+          e.heading += returnSteer * e.stats.turnSpeed * 0.85 * dt;
+          e.sailDeploy = THREE.MathUtils.damp(e.sailDeploy, 0.72, 2.5, dt);
+          e.speed = THREE.MathUtils.damp(e.speed, e.stats.maxSpeed * 0.72, 1.6, dt);
+          e.x -= Math.sin(e.heading) * e.speed * dt;
+          e.z -= Math.cos(e.heading) * e.speed * dt;
+          this.resolveIslandCollision(e, e.legendaryScale ? 24 : 14);
+          if (e.model.root.visible) {
+            this.applyShipWavePhysics(e, dt, elapsed, stormScale, nightFactor, -returnSteer);
+          } else if (e.fogMesh) {
+            e.fogMesh.visible = false;
+          }
+          continue;
+        }
+      } else if (e.isHostile && (dist > 310 || p.sinking || Boolean(this.safeHarborName))) {
+        // Lose aggro if player sails far out of combat range, enters Safe Harbor Zone, or is sinking
         e.isHostile = false;
         e.chargingAttack = null;
         e.aiMode = 'patrol';
@@ -4832,7 +5383,11 @@ export class NavalEngine {
       e.z -= Math.cos(e.heading) * e.speed * dt;
       this.resolveIslandCollision(e, e.legendaryScale ? 24 : 14);
 
-      this.applyShipWavePhysics(e, dt, elapsed, stormScale, nightFactor, -steer);
+      if (e.model.root.visible) {
+        this.applyShipWavePhysics(e, dt, elapsed, stormScale, nightFactor, -steer);
+      } else if (e.fogMesh) {
+        e.fogMesh.visible = false;
+      }
 
       // Neutral ships never charge or fire attacks unless the player attacks them first
       if (!e.isHostile) {
@@ -5157,6 +5712,7 @@ export class NavalEngine {
             const d = Math.hypot(p.pos.x - ship.x, p.pos.z - ship.z);
             if (d <= provokeR) {
               ship.isHostile = true;
+              if (ship.legendaryId) ship.legendaryState = 'combat';
               this.showBanner(`${ship.spec.name} ateşe karşılık veriyor!`);
             }
           }
@@ -5182,6 +5738,7 @@ export class NavalEngine {
 
     if (!ship.isPlayer && !ship.isHostile) {
       ship.isHostile = true;
+      if (ship.legendaryId) ship.legendaryState = 'combat';
       this.showBanner(`${ship.spec.name} ateşe karşılık veriyor!`);
     }
 
@@ -5826,6 +6383,7 @@ export class NavalEngine {
       braceActive: this.playerBraceTimer > 0,
       braceTimeLeft: this.playerBraceTimer,
       shipAbilityName: this.currentShipAbility.name,
+      shipAbilityIcon: this.currentShipAbility.icon,
       shipAbilitySummary: this.currentShipAbility.summary,
       shipAbilityCd: this.abilityCd,
       shipAbilityMaxCd: this.getShipAbilityMaxCd(),
@@ -6059,7 +6617,7 @@ export class NavalEngine {
         const e = this.enemies[i];
         if (e.sinking || !e.legendaryId || this.introducedLegendaryIds.has(e.legendaryId)) continue;
         const d = Math.hypot(e.x - pos.x, e.z - pos.z);
-        if (d <= 600) {
+        if (d < 650) {
           this.introducedLegendaryIds.add(e.legendaryId);
           const legDef = getLegendaryById(e.legendaryId);
           this.cutsceneState = {
@@ -6078,8 +6636,8 @@ export class NavalEngine {
 
     // Strict Legendary battle music hysteresis based on active player ship position:
     // - Never plays at spawn / open sea
-    // - Starts with 2s fade-in at <= 650m
-    // - Stops with 2.5s fade-out + rewind at > 850m
+    // - Starts with 2s fade-in when entering combat territory (< 650m)
+    // - Stops with 2.5s fade-out + rewind when leaving territory (> 950m)
     let nearestLegendaryDist = Infinity;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
@@ -6090,9 +6648,9 @@ export class NavalEngine {
 
     if (activeShip.sinking) {
       if (this.bossMusic.isAudible) this.bossMusic.stopImmediate();
-    } else if (nearestLegendaryDist <= 650) {
+    } else if (nearestLegendaryDist < 650) {
       if (!this.bossMusic.isPlaying) this.bossMusic.start();
-    } else if (nearestLegendaryDist > 850) {
+    } else if (nearestLegendaryDist > 950) {
       if (this.bossMusic.isPlaying) this.bossMusic.stop();
     }
 

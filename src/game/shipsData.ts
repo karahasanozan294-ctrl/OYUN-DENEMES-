@@ -1,12 +1,142 @@
+import {
+  AntiAliasingMode,
+  AnisotropyLevel,
+  DesktopDisplayMode,
+  FpsCapOption,
+  GraphicsApiMode,
+  OceanDetailLevel,
+} from './pcGraphics';
+
 export type ShipClass = 'schooner' | 'brig' | 'frigate' | 'galleon' | 'legendary';
 
 export type WeatherType = 'clear' | 'rain' | 'storm' | 'fog';
 
-export type QualityPreset = 'auto' | 'lowest' | 'low' | 'medium' | 'high' | 'very_high' | 'ultra';
+export type QualityPreset = 'auto' | 'lowest' | 'low' | 'medium' | 'high' | 'very_high' | 'ultra' | 'resynced';
 
 export type QualityTier = Exclude<QualityPreset, 'auto'>;
 
-export type GraphicsEnhancementMode = 'standard' | 'vivid' | 'cinematic';
+export type GraphicsEnhancementMode = 'standard' | 'vivid' | 'cinematic' | 'resynced';
+
+export type ColorGradePresetId =
+  | 'caribbean_gold'
+  | 'black_flag'
+  | 'black_flag_resynced'
+  | 'storm_steel'
+  | 'emerald_mystic'
+  | 'polar_ice'
+  | 'neutral';
+
+export interface ColorGradePresetSpec {
+  id: ColorGradePresetId;
+  label: string;
+  swatchColors: [string, string, string];
+  shadowTint: [number, number, number];
+  midTint: [number, number, number];
+  highlightTint: [number, number, number];
+  saturation: number;
+  filmicCurve: number;
+  defaultTemp: number;
+  defaultTint: number;
+  defaultShadowLift: number;
+}
+
+export const COLOR_GRADE_PRESETS: ColorGradePresetSpec[] = [
+  {
+    id: 'caribbean_gold',
+    label: 'Karayip Altını',
+    swatchColors: ['#0d4f6b', '#d97706', '#fde68a'],
+    shadowTint: [0.91, 0.99, 1.07],
+    midTint: [1.02, 1.0, 0.96],
+    highlightTint: [1.08, 1.02, 0.90],
+    saturation: 1.06,
+    filmicCurve: 0.22,
+    defaultTemp: 0.08,
+    defaultTint: 0.0,
+    defaultShadowLift: 0.01,
+  },
+  {
+    id: 'black_flag',
+    label: 'Black Flag',
+    swatchColors: ['#0b2e3c', '#b45309', '#f59e0b'],
+    shadowTint: [0.86, 0.98, 1.08],
+    midTint: [1.03, 0.99, 0.92],
+    highlightTint: [1.10, 1.01, 0.86],
+    saturation: 1.04,
+    filmicCurve: 0.42,
+    defaultTemp: 0.14,
+    defaultTint: 0.02,
+    defaultShadowLift: -0.03,
+  },
+  {
+    id: 'black_flag_resynced',
+    label: 'Black Flag Resynced',
+    swatchColors: ['#063c4b', '#14b8a6', '#fbbf24'],
+    shadowTint: [0.85, 1.01, 1.11],
+    midTint: [1.03, 1.01, 0.95],
+    highlightTint: [1.12, 1.04, 0.89],
+    saturation: 1.11,
+    filmicCurve: 0.46,
+    defaultTemp: 0.10,
+    defaultTint: -0.02,
+    defaultShadowLift: -0.02,
+  },
+  {
+    id: 'storm_steel',
+    label: 'Fırtına Çeliği',
+    swatchColors: ['#1e293b', '#475569', '#cbd5e1'],
+    shadowTint: [0.90, 0.96, 1.08],
+    midTint: [0.96, 0.99, 1.03],
+    highlightTint: [1.02, 1.04, 1.08],
+    saturation: 0.86,
+    filmicCurve: 0.36,
+    defaultTemp: -0.14,
+    defaultTint: -0.02,
+    defaultShadowLift: -0.04,
+  },
+  {
+    id: 'emerald_mystic',
+    label: 'Zümrüt Sular',
+    swatchColors: ['#064e3b', '#0d9488', '#a7f3d0'],
+    shadowTint: [0.88, 1.03, 1.02],
+    midTint: [0.96, 1.03, 0.98],
+    highlightTint: [1.04, 1.05, 0.95],
+    saturation: 1.05,
+    filmicCurve: 0.28,
+    defaultTemp: -0.05,
+    defaultTint: -0.08,
+    defaultShadowLift: 0.0,
+  },
+  {
+    id: 'polar_ice',
+    label: 'Kutup Kristali',
+    swatchColors: ['#0c4a6e', '#38bdf8', '#e0f2fe'],
+    shadowTint: [0.88, 0.96, 1.12],
+    midTint: [0.97, 1.0, 1.06],
+    highlightTint: [1.02, 1.05, 1.10],
+    saturation: 0.95,
+    filmicCurve: 0.24,
+    defaultTemp: -0.22,
+    defaultTint: 0.01,
+    defaultShadowLift: 0.02,
+  },
+  {
+    id: 'neutral',
+    label: 'Nötr',
+    swatchColors: ['#334155', '#64748b', '#e2e8f0'],
+    shadowTint: [1.0, 1.0, 1.0],
+    midTint: [1.0, 1.0, 1.0],
+    highlightTint: [1.0, 1.0, 1.0],
+    saturation: 1.0,
+    filmicCurve: 0.0,
+    defaultTemp: 0.0,
+    defaultTint: 0.0,
+    defaultShadowLift: 0.0,
+  },
+];
+
+export function getColorGradePreset(id: ColorGradePresetId | undefined): ColorGradePresetSpec {
+  return COLOR_GRADE_PRESETS.find((p) => p.id === id) || COLOR_GRADE_PRESETS[0];
+}
 
 export interface GraphicsSettings {
   mode: GraphicsEnhancementMode;
@@ -19,9 +149,37 @@ export interface GraphicsSettings {
   shadowsEnabled: boolean;
   vignette: number;     // 0..0.6
   renderScale: number;  // 0.75..1.25 DPR multiplier
+  colorGradePreset: ColorGradePresetId;
+  gradeIntensity: number; // 0..1.25
+  temperature: number;    // -0.5..0.5
+  tint: number;           // -0.5..0.5
+  shadowLift: number;     // -0.2..0.2
+  // PC / NVIDIA / DirectX / Vulkan hardware rendering controls
+  graphicsApi: GraphicsApiMode;
+  antiAliasing: AntiAliasingMode;
+  anisotropy: AnisotropyLevel;
+  oceanQuality: OceanDetailLevel;
+  volumetricSun: boolean;
+  fpsCap: FpsCapOption;
+  vsync: boolean;
+  displayMode: DesktopDisplayMode;
 }
 
-export const ENHANCEMENT_PRESETS: Record<GraphicsEnhancementMode, Omit<GraphicsSettings, 'shadowsEnabled' | 'renderScale'>> = {
+export type GraphicsEnhancementSlice = Omit<
+  GraphicsSettings,
+  | 'shadowsEnabled'
+  | 'renderScale'
+  | 'graphicsApi'
+  | 'antiAliasing'
+  | 'anisotropy'
+  | 'oceanQuality'
+  | 'volumetricSun'
+  | 'fpsCap'
+  | 'vsync'
+  | 'displayMode'
+>;
+
+export const ENHANCEMENT_PRESETS: Record<GraphicsEnhancementMode, GraphicsEnhancementSlice> = {
   standard: {
     mode: 'standard',
     sharpen: 0.08,
@@ -31,6 +189,11 @@ export const ENHANCEMENT_PRESETS: Record<GraphicsEnhancementMode, Omit<GraphicsS
     bloomEnabled: true,
     bloomStrength: 0.10,
     vignette: 0.0,
+    colorGradePreset: 'neutral',
+    gradeIntensity: 0.35,
+    temperature: 0.0,
+    tint: 0.0,
+    shadowLift: 0.0,
   },
   vivid: {
     mode: 'vivid',
@@ -41,6 +204,11 @@ export const ENHANCEMENT_PRESETS: Record<GraphicsEnhancementMode, Omit<GraphicsS
     bloomEnabled: true,
     bloomStrength: 0.16,
     vignette: 0.14,
+    colorGradePreset: 'caribbean_gold',
+    gradeIntensity: 0.85,
+    temperature: 0.08,
+    tint: 0.0,
+    shadowLift: 0.01,
   },
   cinematic: {
     mode: 'cinematic',
@@ -51,13 +219,48 @@ export const ENHANCEMENT_PRESETS: Record<GraphicsEnhancementMode, Omit<GraphicsS
     bloomEnabled: true,
     bloomStrength: 0.22,
     vignette: 0.28,
+    colorGradePreset: 'black_flag',
+    gradeIntensity: 1.0,
+    temperature: 0.14,
+    tint: 0.02,
+    shadowLift: -0.03,
   },
+  resynced: {
+    mode: 'resynced',
+    sharpen: 0.64,
+    vibrance: 1.26,
+    contrast: 1.18,
+    exposure: 1.10,
+    bloomEnabled: true,
+    bloomStrength: 0.24,
+    vignette: 0.16,
+    colorGradePreset: 'black_flag_resynced',
+    gradeIntensity: 1.05,
+    temperature: 0.10,
+    tint: -0.02,
+    shadowLift: -0.02,
+  },
+};
+
+export const DEFAULT_PC_GRAPHICS_FIELDS: Pick<
+  GraphicsSettings,
+  'graphicsApi' | 'antiAliasing' | 'anisotropy' | 'oceanQuality' | 'volumetricSun' | 'fpsCap' | 'vsync' | 'displayMode'
+> = {
+  graphicsApi: 'auto',
+  antiAliasing: 'fxaa',
+  anisotropy: 8,
+  oceanQuality: 'high',
+  volumetricSun: true,
+  fpsCap: 0,
+  vsync: true,
+  displayMode: 'fullscreen',
 };
 
 export const DEFAULT_GRAPHICS: GraphicsSettings = {
   ...ENHANCEMENT_PRESETS.vivid,
   shadowsEnabled: true,
   renderScale: 1.0,
+  ...DEFAULT_PC_GRAPHICS_FIELDS,
 };
 
 export interface QualityProfile {
@@ -93,6 +296,16 @@ export const QUALITY_TIERS: QualityProfile[] = [
       shadowsEnabled: false,
       vignette: 0.0,
       renderScale: 0.75,
+      colorGradePreset: 'neutral',
+      gradeIntensity: 0.0,
+      temperature: 0.0,
+      tint: 0.0,
+      shadowLift: 0.0,
+      ...DEFAULT_PC_GRAPHICS_FIELDS,
+      antiAliasing: 'off',
+      anisotropy: 1,
+      oceanQuality: 'standard',
+      volumetricSun: false,
     },
   },
   {
@@ -115,6 +328,16 @@ export const QUALITY_TIERS: QualityProfile[] = [
       shadowsEnabled: false,
       vignette: 0.0,
       renderScale: 0.85,
+      colorGradePreset: 'caribbean_gold',
+      gradeIntensity: 0.55,
+      temperature: 0.04,
+      tint: 0.0,
+      shadowLift: 0.0,
+      ...DEFAULT_PC_GRAPHICS_FIELDS,
+      antiAliasing: 'off',
+      anisotropy: 4,
+      oceanQuality: 'standard',
+      volumetricSun: false,
     },
   },
   {
@@ -137,6 +360,16 @@ export const QUALITY_TIERS: QualityProfile[] = [
       shadowsEnabled: true,
       vignette: 0.0,
       renderScale: 0.95,
+      colorGradePreset: 'caribbean_gold',
+      gradeIntensity: 0.75,
+      temperature: 0.06,
+      tint: 0.0,
+      shadowLift: 0.0,
+      ...DEFAULT_PC_GRAPHICS_FIELDS,
+      antiAliasing: 'fxaa',
+      anisotropy: 4,
+      oceanQuality: 'standard',
+      volumetricSun: false,
     },
   },
   {
@@ -155,6 +388,11 @@ export const QUALITY_TIERS: QualityProfile[] = [
       vignette: 0.08,
       shadowsEnabled: true,
       renderScale: 1.0,
+      ...DEFAULT_PC_GRAPHICS_FIELDS,
+      antiAliasing: 'fxaa',
+      anisotropy: 8,
+      oceanQuality: 'high',
+      volumetricSun: true,
     },
   },
   {
@@ -173,17 +411,22 @@ export const QUALITY_TIERS: QualityProfile[] = [
       vignette: 0.14,
       shadowsEnabled: true,
       renderScale: 1.1,
+      ...DEFAULT_PC_GRAPHICS_FIELDS,
+      antiAliasing: 'fxaa',
+      anisotropy: 8,
+      oceanQuality: 'high',
+      volumetricSun: true,
     },
   },
   {
     id: 'ultra',
     label: 'En Yüksek (Ultra)',
-    shortLabel: 'En Yüksek',
+    shortLabel: 'Ultra',
     oceanSegs: 232,
     maxPixelRatio: 2.5,
     shadowMapSize: 2048,
     isLowSpec: false,
-    envIntensity: 1.12,
+    envIntensity: 1.14,
     graphics: {
       ...ENHANCEMENT_PRESETS.cinematic,
       sharpen: 0.54,
@@ -195,6 +438,31 @@ export const QUALITY_TIERS: QualityProfile[] = [
       vignette: 0.2,
       shadowsEnabled: true,
       renderScale: 1.2,
+      ...DEFAULT_PC_GRAPHICS_FIELDS,
+      antiAliasing: 'msaa_fxaa',
+      anisotropy: 16,
+      oceanQuality: 'resynced',
+      volumetricSun: true,
+    },
+  },
+  {
+    id: 'resynced',
+    label: 'Black Flag Resynced (PC Ultra)',
+    shortLabel: 'Resynced',
+    oceanSegs: 280,
+    maxPixelRatio: 2.5,
+    shadowMapSize: 4096,
+    isLowSpec: false,
+    envIntensity: 1.22,
+    graphics: {
+      ...ENHANCEMENT_PRESETS.resynced,
+      shadowsEnabled: true,
+      renderScale: 1.25,
+      ...DEFAULT_PC_GRAPHICS_FIELDS,
+      antiAliasing: 'msaa_fxaa',
+      anisotropy: 16,
+      oceanQuality: 'resynced',
+      volumetricSun: true,
     },
   },
 ];
@@ -209,22 +477,32 @@ export function normalizeQualityPreset(raw: string | undefined): QualityPreset {
     raw === 'medium' ||
     raw === 'high' ||
     raw === 'very_high' ||
-    raw === 'ultra'
+    raw === 'ultra' ||
+    raw === 'resynced'
   ) {
     return raw;
   }
   return 'auto';
 }
 
-export function resolveQualityTier(preset: QualityPreset, isTouch: boolean): QualityTier {
+export function resolveQualityTier(
+  preset: QualityPreset,
+  isTouch: boolean,
+  preferResynced = false
+): QualityTier {
   if (preset === 'auto') {
+    if (preferResynced && !isTouch) return 'resynced';
     return isTouch ? 'medium' : 'high';
   }
   return preset;
 }
 
-export function getQualityProfile(preset: QualityPreset, isTouch = false): QualityProfile {
-  const tier = resolveQualityTier(preset, isTouch);
+export function getQualityProfile(
+  preset: QualityPreset,
+  isTouch = false,
+  preferResynced = false
+): QualityProfile {
+  const tier = resolveQualityTier(preset, isTouch, preferResynced);
   return QUALITY_TIERS.find((t) => t.id === tier) || QUALITY_TIERS[3];
 }
 
