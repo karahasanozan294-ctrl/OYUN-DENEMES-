@@ -550,6 +550,448 @@ export function evaluateEnemyNavalAi(
   return _aiDecision;
 }
 
+export type LegendaryBossPhase =
+  | 'dama_standoff'
+  | 'dama_counter_pivot'
+  | 'impoluto_widen'
+  | 'impoluto_lineup'
+  | 'impoluto_ram_charge'
+  | 'prince_vanish'
+  | 'prince_stalk_blindspot'
+  | 'prince_ambush_emerge'
+  | 'twins_pincer'
+  | 'twins_enraged';
+
+export interface BossAiQuery {
+  id: number;
+  archetype: 'impoluto' | 'dama_negra' | 'hms_prince' | 'twins';
+  x: number;
+  z: number;
+  heading: number;
+  speed: number;
+  maxSpeed: number;
+  hullLength: number;
+  hullWidth: number;
+  hp: number;
+  maxHp: number;
+  slowTimer: number;
+  sailDamage: number;
+  bossPhase: LegendaryBossPhase;
+  bossPhaseTimer: number;
+  preferredSide: number; // -1 port, +1 starboard
+  enraged: boolean;
+  partnerAlive: boolean;
+  partnerX: number;
+  partnerZ: number;
+  chargingKind: 'broadside' | 'mortar' | 'ram' | null;
+}
+
+export interface BossAiDecision {
+  phase: LegendaryBossPhase;
+  phaseTimer: number;
+  preferredSide: number;
+  desiredHeading: number;
+  speedFactor: number;
+  desiredSailDeploy: number;
+  turnScale: number;
+  avoidUrgency: number;
+  stealthTargetAlpha: number;
+  requestRamCharge: boolean;
+  requestAmbushBroadside: boolean;
+  endRamCharge: boolean;
+}
+
+const _bossDecision: BossAiDecision = {
+  phase: 'dama_standoff',
+  phaseTimer: 0,
+  preferredSide: 1,
+  desiredHeading: 0,
+  speedFactor: 0.7,
+  desiredSailDeploy: 0.85,
+  turnScale: 1.0,
+  avoidUrgency: 0,
+  stealthTargetAlpha: 1.0,
+  requestRamCharge: false,
+  requestAmbushBroadside: false,
+  endRamCharge: false,
+};
+
+/**
+ * Dedicated Boss State Machine for AC Black Flag Legendary Ships.
+ * Replaces standard patrol/chase AI completely while sharing island/ship feeler avoidance.
+ */
+export function evaluateLegendaryBossAi(
+  boss: BossAiQuery,
+  player: AiPlayerQuery,
+  windDirAngle: number,
+  islands: readonly IslandCollider[],
+  otherShips: readonly AiObstacleShip[],
+  dt: number
+): BossAiDecision {
+  const safeBossX = Number.isFinite(boss.x) ? boss.x : 0;
+  const safeBossZ = Number.isFinite(boss.z) ? boss.z : 0;
+  const safeBossHeading = Number.isFinite(boss.heading) ? boss.heading : 0;
+  const safePlayerX = Number.isFinite(player.x) ? player.x : 0;
+  const safePlayerZ = Number.isFinite(player.z) ? player.z : 0;
+  const safePlayerHeading = Number.isFinite(player.heading) ? player.heading : 0;
+  const safePlayerVx = Number.isFinite(player.vx) ? player.vx : 0;
+  const safePlayerVz = Number.isFinite(player.vz) ? player.vz : 0;
+
+  const dx = safePlayerX - safeBossX;
+  const dz = safePlayerZ - safeBossZ;
+  const dist = Math.hypot(dx, dz) || 0.001;
+  const dirToPlayerX = dx / dist;
+  const dirToPlayerZ = dz / dist;
+  const angleToPlayer = Math.atan2(-dx, -dz);
+  const awayFromPlayer = normalizeAngle(angleToPlayer + Math.PI);
+
+  const fwdX = -Math.sin(safeBossHeading);
+  const fwdZ = -Math.cos(safeBossHeading);
+  const bowDot = dirToPlayerX * fwdX + dirToPlayerZ * fwdZ; // +1 facing player bow-on, -1 showing stern
+
+  let phase = boss.bossPhase;
+  let phaseTimer = Math.max(0, (Number.isFinite(boss.bossPhaseTimer) ? boss.bossPhaseTimer : 0) - dt);
+  let preferredSide = boss.preferredSide >= 0 ? 1 : -1;
+
+  let tacticalHeading = angleToPlayer;
+  let speedFactor = 0.8;
+  let desiredSailDeploy = 0.9;
+  let turnScale = 1.0;
+  let stealthTargetAlpha = 1.0;
+  let requestRamCharge = false;
+  let requestAmbushBroadside = false;
+  let endRamCharge = false;
+
+  if (boss.archetype === 'dama_negra') {
+    // LA DAMA NEGRA: Heavy bow & broadside armor; only stern is vulnerable!
+    // Continuously denies stern angle while maintaining 125-215m mortar + armored broadside distance.
+    if (phase !== 'dama_standoff' && phase !== 'dama_counter_pivot') {
+      phase = 'dama_standoff';
+      phaseTimer = 2.0;
+    }
+
+    const sternExposed = bowDot < -0.14;
+    if (sternExposed) {
+      if (phase !== 'dama_counter_pivot') {
+        phase = 'dama_counter_pivot';
+        phaseTimer = 1.6;
+      }
+    } else if (phase === 'dama_counter_pivot' && bowDot > 0.25 && phaseTimer <= 0) {
+      phase = 'dama_standoff';
+      phaseTimer = 2.4;
+    }
+
+    if (phase === 'dama_counter_pivot') {
+      // Rapidly whip around toward shortest armored bow-quarter or armored broadside to seal stern
+      const starBroad = normalizeAngle(angleToPlayer - Math.PI * 0.42);
+      const portBroad = normalizeAngle(angleToPlayer + Math.PI * 0.42);
+      const bowQuarter = normalizeAngle(angleToPlayer + preferredSide * 0.36);
+      const dStar = Math.abs(normalizeAngle(starBroad - boss.heading));
+      const dPort = Math.abs(normalizeAngle(portBroad - boss.heading));
+      const dBow = Math.abs(normalizeAngle(bowQuarter - boss.heading));
+      if (dBow <= dStar && dBow <= dPort) {
+        tacticalHeading = bowQuarter;
+      } else if (dStar <= dPort) {
+        tacticalHeading = starBroad;
+        preferredSide = 1;
+      } else {
+        tacticalHeading = portBroad;
+        preferredSide = -1;
+      }
+      speedFactor = dist < 115 ? 0.68 : 0.52;
+      desiredSailDeploy = 0.62;
+      turnScale = 1.58;
+    } else {
+      // Armored Standoff: hold 130-210m presenting bow-quarter or broadside; never sail directly away showing stern
+      if (phaseTimer <= 0) {
+        phaseTimer = 5.5 + Math.random() * 3.0;
+        if (Math.random() < 0.45) preferredSide *= -1;
+      }
+      const idealDist = 168;
+      // Angle around +/- 72 deg from bow-on keeps front/side plates facing player while sliding sideways
+      const distBias = THREE.MathUtils.clamp((dist - idealDist) / 70, -0.45, 0.55);
+      const offsetRad = THREE.MathUtils.clamp(1.22 - distBias * 0.65, 0.55, 1.52);
+      tacticalHeading = normalizeAngle(angleToPlayer + preferredSide * offsetRad);
+      speedFactor = dist < 105 ? 0.88 : dist > 235 ? 0.96 : 0.72;
+      desiredSailDeploy = speedFactor > 0.82 ? 0.92 : 0.74;
+      turnScale = 1.26;
+    }
+  } else if (boss.archetype === 'impoluto') {
+    // EL IMPOLUTO: Never trades broadsides side-by-side — breaks away wide, lines up, then turbo-rams!
+    if (
+      phase !== 'impoluto_widen' &&
+      phase !== 'impoluto_lineup' &&
+      phase !== 'impoluto_ram_charge'
+    ) {
+      phase = dist < 145 ? 'impoluto_widen' : 'impoluto_lineup';
+      phaseTimer = phase === 'impoluto_widen' ? 3.8 : 2.2;
+    }
+
+    if (phase === 'impoluto_widen') {
+      // Peel outward at wide oblique angle to build 175-240m run-up space
+      tacticalHeading = normalizeAngle(awayFromPlayer + preferredSide * 0.52);
+      speedFactor = 1.12;
+      desiredSailDeploy = 1.0;
+      turnScale = 1.22;
+      if (dist >= 182 || (phaseTimer <= 0 && dist >= 142)) {
+        phase = 'impoluto_lineup';
+        phaseTimer = 2.6;
+        preferredSide *= -1;
+      }
+    } else if (phase === 'impoluto_lineup') {
+      // Snap bow onto predicted intercept vector
+      const leadT = THREE.MathUtils.clamp(dist / Math.max(18, boss.maxSpeed * 1.45), 0.2, 1.2);
+      const aimX = safePlayerX + safePlayerVx * leadT * 0.7 - safeBossX;
+      const aimZ = safePlayerZ + safePlayerVz * leadT * 0.7 - safeBossZ;
+      tacticalHeading = Math.atan2(-aimX, -aimZ);
+      speedFactor = 0.90;
+      desiredSailDeploy = 0.92;
+      turnScale = 1.42;
+
+      if ((bowDot > 0.82 && dist >= 95) || (phaseTimer <= 0 && bowDot > 0.52)) {
+        phase = 'impoluto_ram_charge';
+        phaseTimer = 4.2;
+        requestRamCharge = true;
+      } else if (dist < 62 && phaseTimer <= 0) {
+        // Player chased too closely during turn-in — break wide again
+        phase = 'impoluto_widen';
+        phaseTimer = 3.4;
+      }
+    } else {
+      // phase === 'impoluto_ram_charge' — Turbo Ram Lock!
+      const leadT = THREE.MathUtils.clamp(dist / Math.max(20, boss.speed + 12), 0.08, 1.15);
+      const predX = safePlayerX + safePlayerVx * leadT * 0.75 - safeBossX;
+      const predZ = safePlayerZ + safePlayerVz * leadT * 0.75 - safeBossZ;
+      tacticalHeading = Math.atan2(-predX, -predZ);
+      speedFactor = 1.92;
+      desiredSailDeploy = 1.0;
+      turnScale = 1.48;
+
+      const overshot = bowDot < -0.22 && dist > 38;
+      if (overshot || phaseTimer <= 0 || (!boss.chargingKind && phaseTimer < 3.6)) {
+        endRamCharge = true;
+        phase = 'impoluto_widen';
+        phaseTimer = 3.6 + Math.random() * 0.8;
+        preferredSide *= -1;
+      }
+    }
+  } else if (boss.archetype === 'hms_prince') {
+    // HMS PRINCE: Cloaks in dense fog, stalks player's rear/side blind spot, emerges for heavy salvo, vanishes!
+    if (
+      phase !== 'prince_vanish' &&
+      phase !== 'prince_stalk_blindspot' &&
+      phase !== 'prince_ambush_emerge'
+    ) {
+      phase = 'prince_vanish';
+      phaseTimer = 3.4;
+    }
+
+    if (phase === 'prince_vanish') {
+      stealthTargetAlpha = 0.28;
+      tacticalHeading = normalizeAngle(awayFromPlayer + preferredSide * 0.78);
+      speedFactor = 1.28;
+      desiredSailDeploy = 1.0;
+      turnScale = 1.22;
+      if (phaseTimer <= 0 || dist >= 195) {
+        phase = 'prince_stalk_blindspot';
+        phaseTimer = 5.4;
+        preferredSide *= -1;
+      }
+    } else if (phase === 'prince_stalk_blindspot') {
+      stealthTargetAlpha = 0.30;
+      // Target a blind-spot point behind the player's stern / rear quarter (105m away)
+      const blindSpotWorldAngle = normalizeAngle(safePlayerHeading + Math.PI + preferredSide * 0.62);
+      const anchorX = safePlayerX - Math.sin(blindSpotWorldAngle) * 104;
+      const anchorZ = safePlayerZ - Math.cos(blindSpotWorldAngle) * 104;
+      const toAncX = anchorX - safeBossX;
+      const toAncZ = anchorZ - safeBossZ;
+      const ancDist = Math.hypot(toAncX, toAncZ);
+
+      tacticalHeading = Math.atan2(-toAncX, -toAncZ);
+      speedFactor = ancDist > 70 ? 1.36 : 1.10;
+      desiredSailDeploy = 1.0;
+      turnScale = 1.34;
+
+      // Check if positioned behind/flanking player's bow (blind spot) and close enough to strike
+      const pFwdX = -Math.sin(safePlayerHeading);
+      const pFwdZ = -Math.cos(safePlayerHeading);
+      const relFromPlayerDot = (-dirToPlayerX * pFwdX) + (-dirToPlayerZ * pFwdZ); // < 0.25 means behind/side of player
+      if ((ancDist < 42 || (dist < 132 && relFromPlayerDot < 0.25)) || phaseTimer <= 0) {
+        phase = 'prince_ambush_emerge';
+        phaseTimer = 3.2;
+        requestAmbushBroadside = true;
+      }
+    } else {
+      // phase === 'prince_ambush_emerge' — materialize & line up broadside cleanly, then slip back into fog!
+      stealthTargetAlpha = 1.0;
+      const starHead = normalizeAngle(angleToPlayer - Math.PI * 0.5);
+      const portHead = normalizeAngle(angleToPlayer + Math.PI * 0.5);
+      const dStar = Math.abs(normalizeAngle(starHead - boss.heading));
+      const dPort = Math.abs(normalizeAngle(portHead - boss.heading));
+      tacticalHeading = dStar <= dPort ? starHead : portHead;
+      preferredSide = dStar <= dPort ? 1 : -1;
+      speedFactor = 0.72;
+      desiredSailDeploy = 0.76;
+      turnScale = 1.48;
+
+      if (phaseTimer <= 0) {
+        phase = 'prince_vanish';
+        phaseTimer = 3.8;
+      }
+    }
+  } else {
+    // HMS FEARLESS & ROYAL SOVEREIGN (Twins): Coordinated Pincer Crossfire + Solo Enrage Mode!
+    if (boss.enraged || !boss.partnerAlive) {
+      phase = 'twins_enraged';
+      if (phaseTimer <= 0) {
+        phaseTimer = 4.5 + Math.random() * 2.5;
+        preferredSide *= -1;
+      }
+      const baseParallel = normalizeAngle(angleToPlayer - preferredSide * (Math.PI * 0.5));
+      const radialErr = THREE.MathUtils.clamp((dist - 96) / 36, -1, 1);
+      tacticalHeading = normalizeAngle(baseParallel + radialErr * 0.48 * preferredSide);
+      speedFactor = dist > 130 ? 1.24 : 1.12;
+      desiredSailDeploy = 1.0;
+      turnScale = 1.34;
+    } else {
+      phase = 'twins_pincer';
+      // Position strictly on the opposite side of the player from the twin partner for true 180° crossfire!
+      const pToPartnerX = boss.partnerX - player.x;
+      const pToPartnerZ = boss.partnerZ - player.z;
+      const pLen = Math.hypot(pToPartnerX, pToPartnerZ) || 1;
+      const oppX = -pToPartnerX / pLen;
+      const oppZ = -pToPartnerZ / pLen;
+      // Add slight tangential rotation around player so both twins orbit smoothly opposite each other
+      const tangX = -oppZ * preferredSide;
+      const tangZ = oppX * preferredSide;
+      const orbitDist = 112;
+      const targetX = player.x + (oppX * 0.86 + tangX * 0.50) * orbitDist;
+      const targetZ = player.z + (oppZ * 0.86 + tangZ * 0.50) * orbitDist;
+      const toSlotX = targetX - boss.x;
+      const toSlotZ = targetZ - boss.z;
+      const slotDist = Math.hypot(toSlotX, toSlotZ);
+
+      if (slotDist > 58) {
+        tacticalHeading = Math.atan2(-toSlotX, -toSlotZ);
+        speedFactor = slotDist > 120 ? 1.12 : 0.96;
+      } else {
+        // Settled into opposite crossfire pocket -> match broadside orbit around player!
+        const starHead = normalizeAngle(angleToPlayer - Math.PI * 0.5);
+        const portHead = normalizeAngle(angleToPlayer + Math.PI * 0.5);
+        const dStar = Math.abs(normalizeAngle(starHead - boss.heading));
+        const dPort = Math.abs(normalizeAngle(portHead - boss.heading));
+        const baseParallel = dStar <= dPort ? starHead : portHead;
+        const sideSign = dStar <= dPort ? 1 : -1;
+        const radialErr = THREE.MathUtils.clamp((dist - 108) / 36, -1, 1);
+        tacticalHeading = normalizeAngle(baseParallel + radialErr * 0.45 * sideSign);
+        speedFactor = dist > 130 ? 0.94 : 0.82;
+      }
+      desiredSailDeploy = 0.94;
+      turnScale = 1.18;
+    }
+  }
+
+  // Virtual Feeler Obstacle Avoidance (Islands + Non-Ram Ships)
+  const feelers = scanObstacleFeelers(
+    {
+      id: boss.id,
+      x: boss.x,
+      z: boss.z,
+      heading: boss.heading,
+      speed: boss.speed,
+      maxSpeed: boss.maxSpeed,
+      hullLength: boss.hullLength,
+      hullWidth: boss.hullWidth,
+      hp: boss.hp,
+      maxHp: boss.maxHp,
+      slowTimer: boss.slowTimer,
+      sailDamage: boss.sailDamage,
+      isHostile: true,
+      isBoss: true,
+      hasRam: boss.archetype === 'impoluto',
+      shipClass: 'manowar',
+      aiMode: 'approach',
+      aiModeTimer: 0,
+      aiPreferredSide: preferredSide,
+      aiFlankTimer: 0,
+      patrolHeading: boss.heading,
+      chargingKind: boss.chargingKind,
+    },
+    islands,
+    otherShips,
+    phase === 'impoluto_ram_charge'
+  );
+
+  let desiredHeading = tacticalHeading;
+  let avoidUrgency = 0;
+
+  const minForward = Math.min(
+    feelers.centerHitNorm,
+    feelers.leftHitNorm * 1.06,
+    feelers.rightHitNorm * 1.06
+  );
+
+  if (minForward < 0.98 || feelers.nearestPenetration > 0.05) {
+    const rayUrgency = THREE.MathUtils.clamp((1 - minForward) / 0.72, 0, 1);
+    avoidUrgency = Math.max(rayUrgency, feelers.nearestPenetration);
+
+    const leftClearance = feelers.leftHitNorm * 0.65 + feelers.wideLeftHitNorm * 0.35;
+    const rightClearance = feelers.rightHitNorm * 0.65 + feelers.wideRightHitNorm * 0.35;
+    const avoidDirSign =
+      Math.abs(leftClearance - rightClearance) > 0.06
+        ? leftClearance > rightClearance
+          ? 1
+          : -1
+        : preferredSide;
+
+    let avoidHeading = normalizeAngle(boss.heading + avoidDirSign * (0.68 + avoidUrgency * 0.95));
+    if (feelers.nearestPenetration > 0.25 && (feelers.nearestPushX !== 0 || feelers.nearestPushZ !== 0)) {
+      const pushHeading = Math.atan2(-feelers.nearestPushX, -feelers.nearestPushZ);
+      avoidHeading = lerpAngle(avoidHeading, pushHeading, feelers.nearestPenetration * 0.75);
+    }
+
+    const blend = avoidUrgency > 0.74 ? 1.0 : THREE.MathUtils.smoothstep(avoidUrgency, 0.08, 0.78);
+    desiredHeading = lerpAngle(tacticalHeading, avoidHeading, blend);
+    turnScale = Math.max(turnScale, 1.05 + avoidUrgency * 0.4);
+
+    if (avoidUrgency > 0.55 && phase !== 'impoluto_ram_charge') {
+      speedFactor *= THREE.MathUtils.lerp(1.0, 0.62, (avoidUrgency - 0.55) / 0.45);
+    }
+  }
+
+  // Slight wind sensitivity unless in turbo ram or enraged sprint
+  if (phase !== 'impoluto_ram_charge' && phase !== 'twins_enraged') {
+    const windBonus = computeWindAlign(desiredHeading, windDirAngle);
+    if (windBonus < -0.65 && avoidUrgency < 0.2) {
+      speedFactor *= 0.92;
+    }
+  }
+
+  if (boss.slowTimer > 0 && phase !== 'impoluto_ram_charge') {
+    desiredSailDeploy = Math.min(desiredSailDeploy, 0.42);
+  }
+
+  const safeHeadingOut = Number.isFinite(desiredHeading) ? normalizeAngle(desiredHeading) : safeBossHeading;
+  const safeSpeedOut = Number.isFinite(speedFactor) ? THREE.MathUtils.clamp(speedFactor, 0.25, 2.1) : 0.8;
+  const safeSailOut = Number.isFinite(desiredSailDeploy) ? THREE.MathUtils.clamp(desiredSailDeploy, 0.1, 1.0) : 0.85;
+  const safeTurnOut = Number.isFinite(turnScale) ? THREE.MathUtils.clamp(turnScale, 0.5, 2.0) : 1.0;
+  const safeStealthOut = Number.isFinite(stealthTargetAlpha) ? THREE.MathUtils.clamp(stealthTargetAlpha, 0.24, 1.0) : 1.0;
+
+  _bossDecision.phase = phase;
+  _bossDecision.phaseTimer = Number.isFinite(phaseTimer) ? phaseTimer : 2.0;
+  _bossDecision.preferredSide = preferredSide;
+  _bossDecision.desiredHeading = safeHeadingOut;
+  _bossDecision.speedFactor = safeSpeedOut;
+  _bossDecision.desiredSailDeploy = safeSailOut;
+  _bossDecision.turnScale = safeTurnOut;
+  _bossDecision.avoidUrgency = Number.isFinite(avoidUrgency) ? avoidUrgency : 0;
+  _bossDecision.stealthTargetAlpha = safeStealthOut;
+  _bossDecision.requestRamCharge = requestRamCharge;
+  _bossDecision.requestAmbushBroadside = requestAmbushBroadside;
+  _bossDecision.endRamCharge = endRamCharge;
+  return _bossDecision;
+}
+
 const _aimResult: PredictiveAimResult = {
   dirX: 0,
   dirZ: -1,

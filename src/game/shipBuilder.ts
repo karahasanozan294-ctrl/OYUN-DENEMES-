@@ -1117,7 +1117,7 @@ function applyClothWindShader(
   uniforms: ClothWindUniforms,
   isFlag: boolean
 ): void {
-  material.customProgramCacheKey = () => (isFlag ? 'pirate-cloth-flag-v3' : 'pirate-cloth-sail-v3');
+  material.customProgramCacheKey = () => (isFlag ? 'pirate-cloth-flag-v4' : 'pirate-cloth-sail-v4');
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = uniforms.uTime;
     shader.uniforms.uWindStrength = uniforms.uWindStrength;
@@ -1156,13 +1156,16 @@ function applyClothWindShader(
             vClothUv = uv;
             vClothLocalPos = position;
             vViewSunDir = normalize(mat3(viewMatrix) * uSunDir);
-            float fRate = uTime * (6.8 + uWindStrength * 8.6);
-            float fWave = sin(transformed.x * 2.5 - fRate) * 0.25
-                        + sin(transformed.x * 4.8 - fRate * 1.45 + transformed.y * 1.9) * 0.105;
-            float fSnap = cos(transformed.x * 1.9 - fRate * 0.9) * 0.085;
-            float fScale = (0.42 + uWindStrength * 0.96) * aClothPin;
+            float fStrength = clamp(uWindStrength, 0.25, 1.65);
+            float fRate = uTime * (6.2 + fStrength * 8.8);
+            float fWave = sin(transformed.x * 2.4 - fRate) * 0.24
+                        + sin(transformed.x * 4.9 - fRate * 1.48 + transformed.y * 2.1) * 0.11
+                        + sin(transformed.x * 8.2 - fRate * 2.15 - transformed.y * 1.4) * 0.045;
+            float fSnap = cos(transformed.x * 2.0 - fRate * 0.92) * 0.085;
+            float fScale = (0.34 + fStrength * 0.96) * aClothPin;
+            float calmDroop = (1.0 - clamp(fStrength * 0.72, 0.25, 1.0)) * 0.22 * aClothPin * aClothPin;
             transformed.z += fWave * fScale;
-            transformed.y += fSnap * fScale;
+            transformed.y += fSnap * fScale - calmDroop;
           `
           : /* glsl */ `
             #include <begin_vertex>
@@ -1172,32 +1175,61 @@ function applyClothWindShader(
             vViewSunDir = normalize(mat3(viewMatrix) * uSunDir);
             float deploy = clamp(uSailDeploy, 0.0, 1.0);
             float deployPow = pow(deploy, 0.78);
-            // uLocalWind.y < 0 means wind blows forward (-Z) into the back of square sails (tailwind)
-            float tailAlign = clamp(-uLocalWind.y * 0.5 + 0.5, 0.0, 1.0);
-            float headLuff = smoothstep(0.08, 0.92, uLocalWind.y);
+            float windLen = length(uLocalWind);
+            vec2 wDir = windLen > 0.001 ? (uLocalWind / windLen) : vec2(0.0, -1.0);
+            // uLocalWind.y < 0 means tailwind pushing forward (-Z) into the back of square sails
+            float tailAlign = clamp(-wDir.y * 0.5 + 0.5, 0.0, 1.0);
+            float headLuff = smoothstep(-0.08, 0.88, wDir.y);
             float tearSlack = clamp(uDamageTear, 0.0, 1.0);
-            float billowForce = (0.28 + 0.72 * tailAlign) * (0.26 * uWindStrength + 0.24 * uShipSpeedRatio + 0.14 * deploy) * (1.0 - tearSlack * 0.34);
+            float windPush = (0.34 * uWindStrength + 0.16 * uShipSpeedRatio + 0.12 * deploy) * (1.0 - tearSlack * 0.34);
             float billowEnv = sin(aClothPin * 2.65) * aClothPin * deployPow;
-            float billow = billowEnv * billowForce * 1.18;
 
-            // Multi-frequency organic linen ripple & brisk flutter at full sail, headwind luff, or torn tatters
-            float freqBoost = mix(0.75, 1.42, deploy) + headLuff * 0.45 + tearSlack * 0.55;
-            float spd = uTime * (2.6 + uWindStrength * 4.1) * freqBoost;
-            float w1 = sin(transformed.x * 1.38 - spd + transformed.y * 0.68) * 0.175;
-            float w2 = cos(transformed.y * 1.92 + spd * 1.28 + transformed.x * 0.92) * 0.115;
-            float luffRipple = sin(transformed.x * 3.8 + uTime * 11.5 + transformed.y * 2.4) * (0.095 * (headLuff + tearSlack * 0.85));
-            float flutterAmp = (0.26 + uWindStrength * 0.88) * mix(0.48, 1.15, deploy) * aClothPin * (1.0 + tearSlack * 0.42);
+            // Directional billow vector: full forward swell in tailwind, strong leeward lean in beam wind, slack collapse in headwind
+            float zDirForce = (0.14 + 0.86 * tailAlign - headLuff * 0.42) * windPush;
+            float zBillow = billowEnv * zDirForce * 1.15;
+            float xBillow = wDir.x * billowEnv * (0.48 + uWindStrength * 0.46) * (1.0 - tearSlack * 0.28);
+
+            // Wind-aligned organic linen ripple & luffing flutter propagating along local wind vector
+            float windCoord = transformed.x * wDir.x + transformed.z * wDir.y + transformed.y * 0.36;
+            float freqBoost = mix(0.75, 1.42, deploy) + headLuff * 0.58 + tearSlack * 0.55;
+            float spd = uTime * (2.8 + uWindStrength * 4.2) * freqBoost;
+            float w1 = sin(windCoord * 1.45 - spd + transformed.x * 0.55) * 0.17;
+            float w2 = cos(transformed.y * 1.85 - spd * 1.25 + windCoord * 0.95) * 0.11;
+            float luffRipple = sin(transformed.x * 3.9 + uTime * 11.8 + transformed.y * 2.4) * (0.115 * (headLuff + tearSlack * 0.85));
+            float flutterAmp = (0.24 + uWindStrength * 0.88) * mix(0.45, 1.15, deploy) * aClothPin * (1.0 + tearSlack * 0.42 + headLuff * 0.25);
             float wSway = (w1 + w2 + luffRipple) * flutterAmp;
 
-            // Crosswind leeward lean + gentle corner snap
-            transformed.z += -billow + wSway;
-            transformed.x += uLocalWind.x * billowEnv * (0.24 + uWindStrength * 0.28)
-                           + sin(transformed.y * 1.6 + uTime * 2.6 * freqBoost) * 0.06 * flutterAmp;
-            transformed.y += cos(transformed.x * 1.4 - spd * 0.85) * 0.025 * flutterAmp;
+            transformed.z += -zBillow + wSway * (0.65 + 0.35 * abs(wDir.y));
+            transformed.x += xBillow + wSway * (0.22 + 0.55 * abs(wDir.x))
+                           + sin(transformed.y * 1.6 + uTime * 2.6 * freqBoost) * 0.055 * flutterAmp;
+            transformed.y += cos(windCoord * 1.4 - spd * 0.85) * 0.025 * flutterAmp;
           `
       );
 
-    if (!isFlag) {
+    if (isFlag) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          /* glsl */ `
+          #include <common>
+          uniform float uSunIntensity;
+          varying float vClothPin;
+          varying vec3 vViewSunDir;
+          `
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          /* glsl */ `
+          #include <emissivemap_fragment>
+          vec3 flagViewDir = normalize(vViewPosition);
+          vec3 flagSunV = normalize(vViewSunDir);
+          float flagBackDot = clamp(dot(flagViewDir, -flagSunV), 0.0, 1.0);
+          float flagTrans = (pow(flagBackDot, 2.0) * 0.58 + 0.18 * abs(dot(normalize(normal), flagSunV)))
+                          * (0.35 + 0.65 * vClothPin) * uSunIntensity;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.86, 0.60) * (flagTrans * 0.38);
+          `
+        );
+    } else {
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <common>',
@@ -1261,13 +1293,17 @@ function applyClothWindShader(
           vec3 clothViewDir = normalize(vViewPosition);
           vec3 clothSunV = normalize(vViewSunDir);
           float backDot = clamp(dot(clothViewDir, -clothSunV), 0.0, 1.0);
-          float backLight = pow(backDot, 2.0) * 0.72 + pow(backDot, 5.0) * 0.42;
-          float sideScatter = pow(clamp(1.0 - abs(dot(normalize(normal), clothViewDir)), 0.0, 1.0), 1.6) * 0.22;
+          float backLight = pow(backDot, 2.0) * 0.78 + pow(backDot, 5.0) * 0.46;
+          float sideScatter = pow(clamp(1.0 - abs(dot(normalize(normal), clothViewDir)), 0.0, 1.0), 1.6) * 0.24;
           float wrapGlow = 0.38 + 0.62 * abs(dot(normalize(normal), clothSunV));
+          // Vertical stitched seams & horizontal reefing bands block slightly more sunlight than single-layer linen
+          float seamBlock = smoothstep(0.0, 0.09, 1.0 - abs(fract(vClothUv.x * 8.0) - 0.5) * 2.0);
+          float reefBlock = smoothstep(0.0, 0.07, 1.0 - abs(fract(vClothUv.y * 4.0) - 0.5) * 2.0);
+          float linenFilter = 0.46 + 0.54 * (seamBlock * 0.7 + reefBlock * 0.3);
           float weaveThickness = clamp(dot(diffuseColor.rgb, vec3(0.3, 0.59, 0.11)), 0.18, 1.0);
           float translucency = (backLight * wrapGlow + sideScatter * clamp(clothSunV.y * 0.5 + 0.5, 0.15, 1.0))
-                             * (0.34 + 0.66 * vClothPin) * uSunIntensity * (0.55 + 0.45 * weaveThickness);
-          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.85, 0.58) * (translucency * 0.52);
+                             * (0.34 + 0.66 * vClothPin) * uSunIntensity * (0.55 + 0.45 * weaveThickness) * linenFilter;
+          totalEmissiveRadiance += diffuseColor.rgb * vec3(1.0, 0.85, 0.58) * (translucency * 0.56);
           `
         );
     }
@@ -1320,11 +1356,11 @@ export function buildCompositeShip(
       color: 0xffffff,
       map: textures.hullPlankMap,
       normalMap: textures.hullPlankNormal,
-      normalScale: new THREE.Vector2(1.45, 1.45),
+      normalScale: new THREE.Vector2(1.65, 1.65),
       roughnessMap: textures.hullRoughnessMap,
       aoMap: textures.hullAoMap,
-      aoMapIntensity: 0.78,
-      roughness: 0.80,
+      aoMapIntensity: 0.82,
+      roughness: 0.82,
       metalness: 0.05,
       clearcoat: 0.14,
       clearcoatRoughness: 0.56,
@@ -1432,11 +1468,11 @@ export function buildCompositeShip(
       color: 0x624024,
       map: textures.hullPlankMap,
       normalMap: textures.hullPlankNormal,
-      normalScale: new THREE.Vector2(1.15, 1.15),
+      normalScale: new THREE.Vector2(1.35, 1.35),
       roughnessMap: textures.hullRoughnessMap,
       aoMap: textures.hullAoMap,
-      aoMapIntensity: 0.72,
-      roughness: 0.78,
+      aoMapIntensity: 0.75,
+      roughness: 0.80,
       metalness: 0.03,
     })
   );
@@ -1447,10 +1483,11 @@ export function buildCompositeShip(
       color: 0x7c201c,
       map: textures.hullPlankMap,
       normalMap: textures.hullPlankNormal,
-      normalScale: new THREE.Vector2(0.95, 0.95),
+      normalScale: new THREE.Vector2(1.10, 1.10),
+      roughnessMap: textures.hullRoughnessMap,
       aoMap: textures.hullAoMap,
-      aoMapIntensity: 0.68,
-      roughness: 0.80,
+      aoMapIntensity: 0.70,
+      roughness: 0.82,
       metalness: 0.03,
     })
   );
@@ -1563,16 +1600,17 @@ export function buildCompositeShip(
     uDamageTear: { value: 0.0 },
   };
 
-  // Physical woven canvas — subtle cloth sheen + GPU wind cloth shader + sunlit subsurface translucency
+  // Physical woven linen canvas — weave normal + roughness maps + subtle sheen + directional wind cloth shader + backlit translucency
   const emblemSailMat = regMat(
     new THREE.MeshPhysicalMaterial({
       map: sailTex,
-      bumpMap: textures.sailWeaveBump,
-      bumpScale: 0.095,
-      roughness: 0.92,
+      normalMap: textures.sailWeaveNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: textures.sailWeaveRoughness,
+      roughness: 0.94,
       metalness: 0.0,
-      sheen: 0.24,
-      sheenRoughness: 0.85,
+      sheen: 0.30,
+      sheenRoughness: 0.82,
       sheenColor: new THREE.Color(0xe6dac4),
       side: THREE.DoubleSide,
     })
@@ -1589,12 +1627,13 @@ export function buildCompositeShip(
     new THREE.MeshPhysicalMaterial({
       color: isJackdaw ? 0xffffff : spec.sailColor,
       map: isJackdaw && jackdawTrimTex ? jackdawTrimTex : textures.plainSailMap,
-      bumpMap: textures.sailWeaveBump,
-      bumpScale: 0.095,
-      roughness: 0.93,
+      normalMap: textures.sailWeaveNormal,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughnessMap: textures.sailWeaveRoughness,
+      roughness: 0.94,
       metalness: 0.0,
-      sheen: 0.22,
-      sheenRoughness: 0.86,
+      sheen: 0.28,
+      sheenRoughness: 0.84,
       sheenColor: new THREE.Color(isJackdaw ? 0xe3b242 : 0xe6dac4),
       side: THREE.DoubleSide,
     })
@@ -3635,7 +3674,10 @@ export function buildCompositeShip(
     new THREE.MeshStandardMaterial({
       color: isJackdaw ? 0xffffff : spec.isLegendary ? spec.trimColor : spec.emblemColor,
       map: isJackdaw && jackdawFlagTex ? jackdawFlagTex : null,
-      roughness: 0.84,
+      normalMap: textures.sailWeaveNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.sailWeaveRoughness,
+      roughness: 0.88,
       emissive: isJackdaw ? 0x111114 : spec.isLegendary ? spec.trimColor : spec.emblemColor,
       emissiveIntensity: 0.04,
       side: THREE.DoubleSide,
@@ -3653,16 +3695,28 @@ export function buildCompositeShip(
     root.add(flagMesh);
   }
 
-  // Angled Stern Flagstaff + Ensign Flag (iconic Jackdaw silhouette!)
+  // Angled Stern Flagstaff + Ensign Flag (uses true flag cloth shader so it streams with global wind!)
   const ensignStaffGeo = new THREE.CylinderGeometry(0.04, 0.06, isJackdaw ? 4.2 : 3.8, 6);
   ensignStaffGeo.rotateX(0.45);
   ensignStaffGeo.translate(0, sternTopY + (isJackdaw ? 1.80 : 1.65), sternTopZ + (isJackdaw ? 0.94 : 0.88));
   const ensignStaffMesh = new THREE.Mesh(regGeo(ensignStaffGeo), mastWoodMat);
   root.add(ensignStaffMesh);
 
+  const sternFlagMat = regMat(
+    new THREE.MeshStandardMaterial({
+      map: sailTex,
+      normalMap: textures.sailWeaveNormal,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughnessMap: textures.sailWeaveRoughness,
+      roughness: 0.90,
+      side: THREE.DoubleSide,
+    })
+  );
+  applyClothWindShader(sternFlagMat, clothUniforms, true);
+
   const sternFlagLen = isJackdaw ? 3.0 : 2.6;
   const sternFlagGeo = regGeo(createClothFlagGeo(sternFlagLen, isJackdaw ? 1.68 : 1.45, false));
-  const sternFlagMesh = new THREE.Mesh(sternFlagGeo, emblemSailMat);
+  const sternFlagMesh = new THREE.Mesh(sternFlagGeo, sternFlagMat);
   sternFlagMesh.position.set(0, sternTopY + (isJackdaw ? 2.95 : 2.75), sternTopZ + (isJackdaw ? 1.52 : 1.42));
   sternFlagMesh.rotation.y = Math.PI * 0.5;
   root.add(sternFlagMesh);
@@ -3699,6 +3753,8 @@ export function buildCompositeShip(
       if (custom.sailColor === 'default' && custom.sailEmblem === 'default') {
         emblemSailMat.map = sailTex;
         emblemSailMat.needsUpdate = true;
+        sternFlagMat.map = sailTex;
+        sternFlagMat.needsUpdate = true;
         plainSailMat.color.setHex(defaultPlainSailHex);
         plainSailMat.map = isJackdaw && jackdawTrimTex ? jackdawTrimTex : textures.plainSailMap;
         plainSailMat.needsUpdate = true;
@@ -3721,6 +3777,8 @@ export function buildCompositeShip(
         const nextTex = createSailEmblemTexture(sailHex, emblemHex, emblemSymbol, aniso);
         emblemSailMat.map = nextTex;
         emblemSailMat.needsUpdate = true;
+        sternFlagMat.map = nextTex;
+        sternFlagMat.needsUpdate = true;
         plainSailMat.map = textures.plainSailMap;
         plainSailMat.color.setHex(sailHex);
         plainSailMat.needsUpdate = true;

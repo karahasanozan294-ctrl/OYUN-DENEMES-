@@ -63,6 +63,13 @@ const INITIAL_HUD: GameHudSnapshot = {
   mortarMaxCd: 7.8,
   chainCd: 0,
   chainMaxCd: 5.2,
+  fireCd: 0,
+  fireMaxCd: 3.0,
+  grapeCd: 0,
+  grapeMaxCd: 3.8,
+  selectedAmmo: 'fire',
+  mortarAimActive: false,
+  mortarTargetDist: 0,
   braceCd: 0,
   braceMaxCd: 4.6,
   braceActive: false,
@@ -84,6 +91,7 @@ const INITIAL_HUD: GameHudSnapshot = {
   lockedTargetDist: 0,
   lockedTargetWeakPoint: 0,
   lockedTargetSlowed: 0,
+  lockedTargetCrewSlowed: 0,
   incomingAttack: null,
   timeOfDay: 0.42,
   weather: 'clear',
@@ -243,7 +251,7 @@ export function App() {
         completedQuests: initial.completedQuests,
         activeQuestId: initial.activeQuestId,
         activeQuestProgress: initial.activeQuestProgress,
-        defeatedLegendaryIds: initial.defeatedLegendaryIds,
+        defeatedLegendaryIds: [],
         capturedFortIds: initial.capturedFortIds,
         exploredCells: initial.exploredCells,
         shantyEnabled: initial.shantyEnabled,
@@ -272,13 +280,13 @@ export function App() {
             activeBountyId: prev.activeBountyId === bountyId ? null : prev.activeBountyId,
           }));
         },
-        onLegendaryDefeated: (legendaryId, _name, rewardGold, rewardInfamy, rewardHull, rewardSail) => {
+        onLegendaryDefeated: (_legendaryId, _name, rewardGold, rewardInfamy, rewardHull, rewardSail) => {
           setProgress((prev) => ({
             ...prev,
             gold: prev.gold + rewardGold,
             infamy: prev.infamy + rewardInfamy,
             shipsSunk: prev.shipsSunk + 1,
-            defeatedLegendaryIds: Array.from(new Set([...(prev.defeatedLegendaryIds || []), legendaryId])),
+            defeatedLegendaryIds: [],
             ownedCosmetics: {
               ...prev.ownedCosmetics,
               hullStyles: Array.from(new Set([...prev.ownedCosmetics.hullStyles, rewardHull])),
@@ -662,6 +670,16 @@ export function App() {
     }));
   }, []);
 
+  const handleFastTravelLegendary = useCallback(
+    (legendaryId: string, regionId: WorldRegionId) => {
+      if (regionId !== progressRef.current.regionId) {
+        handleTravelRegion(regionId);
+      }
+      engineRef.current?.fastTravelToLegendary(legendaryId);
+    },
+    [handleTravelRegion]
+  );
+
   const handleSelectCaptain = useCallback((captainId: string) => {
     setProgress((prev) => {
       const next: PlayerProgress = { ...prev, selectedCaptainId: captainId };
@@ -895,6 +913,11 @@ export function App() {
         onFireHeavy={() => engineRef.current?.fireHeavyCannons()}
         onFireMortar={() => engineRef.current?.fireMortar()}
         onFireChain={() => engineRef.current?.fireChainShot()}
+        onSelectAmmo={(ammo) => engineRef.current?.setSelectedAmmo(ammo)}
+        onBeginMortarAim={() => engineRef.current?.beginMortarAim()}
+        onMoveMortarAim={(x, y) => engineRef.current?.updateMortarAimScreen(x, y)}
+        onConfirmMortarFire={() => engineRef.current?.confirmMortarFire()}
+        onCancelMortarAim={() => engineRef.current?.cancelMortarAim()}
         onActivateBrace={() => engineRef.current?.activateBrace()}
         onActivateAbility={() => engineRef.current?.activateShipAbility()}
         onActivateVolleyReset={() => engineRef.current?.activateVolleyReset()}
@@ -938,6 +961,7 @@ export function App() {
           onSetWaypoint={(wp) => engineRef.current?.setWaypoint(wp)}
           onClearWaypoint={() => engineRef.current?.clearWaypoint()}
           onFastTravelFort={(fortId) => engineRef.current?.fastTravelToFort(fortId)}
+          onFastTravelLegendary={handleFastTravelLegendary}
         />
       )}
 

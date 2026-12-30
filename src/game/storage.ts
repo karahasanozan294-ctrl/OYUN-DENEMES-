@@ -267,9 +267,7 @@ export function loadProgress(): PlayerProgress {
           ? Math.max(40, Math.min(100, Math.round(parsed.crewMorale)))
           : 85,
       activeBountyId: typeof parsed.activeBountyId === 'string' ? parsed.activeBountyId : null,
-      defeatedLegendaryIds: Array.isArray(parsed.defeatedLegendaryIds)
-        ? Array.from(new Set(parsed.defeatedLegendaryIds.filter((v): v is string => typeof v === 'string')))
-        : [],
+      defeatedLegendaryIds: [],
       capturedFortIds: Array.isArray(parsed.capturedFortIds)
         ? Array.from(new Set(parsed.capturedFortIds.filter((v): v is string => typeof v === 'string')))
         : [],

@@ -78,7 +78,7 @@ export const LEGENDARY_SHIPS: LegendaryShipDef[] = [
   },
   {
     id: 'leg_twins',
-    name: 'İkiz Gemiler',
+    name: 'HMS Fearless & Royal Sovereign',
     archetype: 'twins',
     cornerLabel: 'Güneydoğu',
     cornerX: 8200,
@@ -110,4 +110,5 @@ export interface LegendaryMarkerHud {
   defeated: boolean;
   active: boolean;
   hpRatio: number;
+  respawnLeftSec?: number;
 }

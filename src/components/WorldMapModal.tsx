@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Compass, MapPin, Navigation, Snowflake, Flame, Landmark, Mountain, Plus, Minus, RotateCcw, Sun, X } from 'lucide-react';
+import { Compass, MapPin, Navigation, Snowflake, Flame, Landmark, Mountain, Plus, Minus, RotateCcw, Skull, Sun, X } from 'lucide-react';
 import { GameHudSnapshot } from '../game/NavalEngine';
+import { LEGENDARY_SHIPS, LegendaryMarkerHud } from '../game/legendaryShips';
 import { RegionConfig, RegionIslandSpec, WORLD_REGIONS, WorldRegionId } from '../game/regions';
 import { ContinentSpec, IslandBiome } from '../game/worldBuilder';
 
@@ -12,6 +13,7 @@ interface WorldMapModalProps {
   onSetWaypoint: (wp: { id: string; name: string; x: number; z: number }) => void;
   onClearWaypoint: () => void;
   onFastTravelFort: (fortId: string) => void;
+  onFastTravelLegendary: (legendaryId: string, regionId: WorldRegionId) => void;
 }
 
 interface SelectedMapTarget {
@@ -21,6 +23,7 @@ interface SelectedMapTarget {
   x: number;
   z: number;
   isCapturedFort?: boolean;
+  legendaryId?: string;
 }
 
 function getBiomeFill(biome: IslandBiome): { fill: string; stroke: string; label: string } {
@@ -67,6 +70,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   onSetWaypoint,
   onClearWaypoint,
   onFastTravelFort,
+  onFastTravelLegendary,
 }) => {
   const [selectedId, setSelectedId] = useState<WorldRegionId>(currentRegionId);
   const [focusedIsland, setFocusedIsland] = useState<RegionIslandSpec | null>(null);
@@ -146,6 +150,25 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
   }, [isHere, selectedRegion, hud.islands]);
 
   const chartContinents: ContinentSpec[] = selectedRegion.continents || [];
+
+  // Always show all 4 legendary encounters (El Impoluto, La Dama Negra, HMS Prince, HMS Fearless & Royal Sovereign)
+  const mapLegendaries: LegendaryMarkerHud[] = useMemo(() => {
+    return LEGENDARY_SHIPS.map((def) => {
+      const live = isHere ? hud.legendaryMarkers?.find((m) => m.id === def.id) : undefined;
+      return {
+        id: def.id,
+        name: def.name,
+        archetype: def.archetype,
+        cornerLabel: def.cornerLabel,
+        x: live ? live.x : def.cornerX,
+        z: live ? live.z : def.cornerZ,
+        defeated: live ? live.defeated : false,
+        active: live ? live.active : true,
+        hpRatio: live ? live.hpRatio : 1,
+        respawnLeftSec: live?.respawnLeftSec,
+      };
+    });
+  }, [isHere, hud.legendaryMarkers]);
   const mapCenterX = 0;
   const mapCenterZ = 0;
   const viewHalf = 10000;
@@ -390,6 +413,44 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                 <Navigation className="h-4 w-4" />
                 <span>{isHere ? 'Şu An Bu Bölgedesin' : `${selectedRegion.name} Bölgesine Git`}</span>
               </button>
+            </div>
+
+            {/* Always-Accessible Legendary Ships Quick-Select Strip */}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {mapLegendaries.map((leg) => {
+                const isSel = selectedTarget?.legendaryId === leg.id;
+                return (
+                  <button
+                    key={leg.id}
+                    type="button"
+                    onClick={() => {
+                      setFocusedIsland(null);
+                      setFocusedContinent(null);
+                      setPan(clampPan(leg.x * 0.55, leg.z * 0.55));
+                      setZoom((z) => Math.max(z, 1.35));
+                      setSelectedTarget({
+                        id: `leg_${leg.id}`,
+                        name: leg.name,
+                        subtitle:
+                          leg.defeated && leg.respawnLeftSec !== undefined
+                            ? `Efsanevi Gemi · ${leg.respawnLeftSec}s sonra doğar (Hızlı Seyahat ile hemen çağır)`
+                            : `Efsanevi Gemi · ${leg.cornerLabel}`,
+                        x: leg.x,
+                        z: leg.z,
+                        legendaryId: leg.id,
+                      });
+                    }}
+                    className={`flex min-h-[34px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                      isSel
+                        ? 'border-amber-300 bg-rose-900/90 text-amber-100'
+                        : 'border-rose-500/45 bg-[#2a1215]/85 text-amber-200 hover:border-amber-400/70 hover:bg-rose-950'
+                    }`}
+                  >
+                    <Skull className="h-3.5 w-3.5 shrink-0 text-amber-300" />
+                    <span className="truncate">{leg.name}</span>
+                  </button>
+                );
+              })}
             </div>
 
             {/* Interactive SVG Nautical Parchment Chart (Pan + Zoom + Waypoint) */}
@@ -666,6 +727,20 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   );
                 })}
 
+                {/* Soft Misty Fog of War over unexplored 1000m cells (drawn UNDER interactive markers so Legendaries stay 100% visible) */}
+                {isHere &&
+                  fogCells.map((cell) => (
+                    <rect
+                      key={cell.key}
+                      x={cell.cx * 1000}
+                      y={cell.cz * 1000}
+                      width="1008"
+                      height="1008"
+                      fill="rgba(26,18,10,0.44)"
+                      pointerEvents="none"
+                    />
+                  ))}
+
                 {/* Live enemies when viewing current region */}
                 {isHere &&
                   hud.enemies.map((en) => (
@@ -680,62 +755,80 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     />
                   ))}
 
-                {/* 4 Corner Legendary Ship Boss Markers (clickable) */}
-                {isHere &&
-                  hud.legendaryMarkers.map((leg) => (
-                    <g
-                      key={leg.id}
-                      transform={`translate(${leg.x}, ${leg.z}) scale(${12 * invScale})`}
-                      className="cursor-pointer"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (dragRef.current.moved) return;
-                        setSelectedTarget({
-                          id: `leg_${leg.id}`,
-                          name: leg.name,
-                          subtitle: leg.defeated ? 'Efsanevi Gemi (Batırıldı)' : `Efsanevi Gemi · ${leg.cornerLabel}`,
-                          x: leg.x,
-                          z: leg.z,
-                        });
-                      }}
+                {/* 4 Corner Legendary Ship Boss Markers (ALWAYS visible above Fog of War, clickable for Route & Fast Travel) */}
+                {mapLegendaries.map((leg) => (
+                  <g
+                    key={leg.id}
+                    transform={`translate(${leg.x}, ${leg.z}) scale(${13 * invScale})`}
+                    className="cursor-pointer"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (dragRef.current.moved) return;
+                      setFocusedIsland(null);
+                      setFocusedContinent(null);
+                      setSelectedTarget({
+                        id: `leg_${leg.id}`,
+                        name: leg.name,
+                        subtitle:
+                          leg.defeated && leg.respawnLeftSec !== undefined
+                            ? `Efsanevi Gemi · ${leg.respawnLeftSec}s sonra doğar (Hızlı Seyahat ile hemen çağır)`
+                            : `Efsanevi Gemi · ${leg.cornerLabel}`,
+                        x: leg.x,
+                        z: leg.z,
+                        legendaryId: leg.id,
+                      });
+                    }}
+                  >
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="36"
+                      fill="rgba(225,29,72,0.22)"
+                      stroke="rgba(251,191,36,0.85)"
+                      strokeWidth="3.5"
+                      strokeDasharray="8 6"
+                    />
+                    <circle
+                      cx="0"
+                      cy="0"
+                      r="19"
+                      fill={leg.defeated ? '#4c0519' : '#9f1239'}
+                      stroke="#fde047"
+                      strokeWidth="3.8"
+                    />
+                    <text x="0" y="7" textAnchor="middle" fill="#fef08a" fontSize="20" fontWeight="800">
+                      ☠
+                    </text>
+                    <text
+                      x="0"
+                      y="44"
+                      textAnchor="middle"
+                      fill="#fde68a"
+                      stroke="rgba(20,12,6,0.95)"
+                      strokeWidth="6"
+                      paintOrder="stroke"
+                      fontSize="21"
+                      fontWeight="800"
                     >
-                      {!leg.defeated && (
-                        <circle
-                          cx="0"
-                          cy="0"
-                          r="34"
-                          fill="rgba(225,29,72,0.18)"
-                          stroke="rgba(251,191,36,0.75)"
-                          strokeWidth="3.5"
-                          strokeDasharray="8 6"
-                        />
-                      )}
-                      <circle
-                        cx="0"
-                        cy="0"
-                        r="18"
-                        fill={leg.defeated ? '#0f172a' : '#9f1239'}
-                        stroke={leg.defeated ? '#475569' : '#fde047'}
-                        strokeWidth="3.5"
-                      />
-                      <text x="0" y="7" textAnchor="middle" fill={leg.defeated ? '#64748b' : '#fef08a'} fontSize="20" fontWeight="800">
-                        {leg.defeated ? '✓' : '☠'}
-                      </text>
+                      {leg.name}
+                    </text>
+                    {leg.defeated && leg.respawnLeftSec !== undefined && (
                       <text
                         x="0"
-                        y="42"
+                        y="64"
                         textAnchor="middle"
-                        fill={leg.defeated ? 'rgba(148,163,184,0.8)' : '#fde68a'}
-                        stroke="rgba(20,12,6,0.9)"
-                        strokeWidth="5.5"
+                        fill="#fca5a5"
+                        stroke="rgba(20,12,6,0.95)"
+                        strokeWidth="4.5"
                         paintOrder="stroke"
-                        fontSize="22"
-                        fontWeight="800"
+                        fontSize="15"
+                        fontWeight="700"
                       >
-                        {leg.name}
+                        Yeniden doğuş: {leg.respawnLeftSec}s
                       </text>
-                    </g>
-                  ))}
+                    )}
+                  </g>
+                ))}
 
                 {/* Capturable Coastal Forts (clickable for Route & Fast Travel) */}
                 {isHere &&
@@ -831,19 +924,7 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                     </g>
                   ))}
 
-                {/* Soft Misty Fog of War over unexplored 1000m cells */}
-                {isHere &&
-                  fogCells.map((cell) => (
-                    <rect
-                      key={cell.key}
-                      x={cell.cx * 1000}
-                      y={cell.cz * 1000}
-                      width="1008"
-                      height="1008"
-                      fill="rgba(26,18,10,0.44)"
-                      pointerEvents="none"
-                    />
-                  ))}
+                {/* Route and player markers follow */}
 
                 {/* Dashed Gold Route Line to Active Waypoint */}
                 {isHere && hud.activeWaypoint && (
@@ -912,22 +993,24 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                   )}
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {selectedTarget && isHere && (
+                  {selectedTarget && (isHere || selectedTarget.legendaryId) && (
                     <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSetWaypoint({
-                            id: selectedTarget.id,
-                            name: selectedTarget.name,
-                            x: selectedTarget.x,
-                            z: selectedTarget.z,
-                          });
-                        }}
-                        className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400"
-                      >
-                        ROTA ÇİZ
-                      </button>
+                      {isHere && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSetWaypoint({
+                              id: selectedTarget.id,
+                              name: selectedTarget.name,
+                              x: selectedTarget.x,
+                              z: selectedTarget.z,
+                            });
+                          }}
+                          className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-400"
+                        >
+                          ROTA ÇİZ
+                        </button>
+                      )}
                       {selectedTarget.isCapturedFort && (
                         <button
                           type="button"
@@ -943,6 +1026,23 @@ export const WorldMapModal: React.FC<WorldMapModalProps> = ({
                           }`}
                         >
                           {hud.inCombat ? 'Çatışmada' : 'HIZLI SEYAHAT'}
+                        </button>
+                      )}
+                      {selectedTarget.legendaryId && (
+                        <button
+                          type="button"
+                          disabled={hud.isSunk}
+                          onClick={() => {
+                            onFastTravelLegendary(selectedTarget.legendaryId!, selectedRegion.id);
+                            onClose();
+                          }}
+                          className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                            hud.isSunk
+                              ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              : 'bg-rose-500 text-white hover:bg-rose-400'
+                          }`}
+                        >
+                          HIZLI SEYAHAT
                         </button>
                       )}
                     </>

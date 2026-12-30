@@ -703,7 +703,8 @@ export class SkyWeatherSystem {
     onThunder?: (pan: number) => void,
     coldTarget = 0,
     regionTint?: { skyHex: number; strength: number; fogBoost: number },
-    cameraDir?: THREE.Vector3
+    cameraDir?: THREE.Vector3,
+    bossFogOverride?: { fogFactorMin: number; fogDensityMin: number }
   ): void {
     this.skyDome.position.copy(playerPos);
     this.state.coldFactor = THREE.MathUtils.damp(this.state.coldFactor, THREE.MathUtils.clamp(coldTarget, 0, 1), 1.6, dt);
@@ -725,7 +726,8 @@ export class SkyWeatherSystem {
     // Smooth atmospheric weather front transitions
     const targetStorm = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.56 : weather === 'fog' ? 0.24 : 0.0;
     const targetRain = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.72 : 0.0;
-    const targetFog = weather === 'fog' ? 1.0 : weather === 'storm' ? 0.48 : weather === 'rain' ? 0.28 : 0.0;
+    const baseTargetFog = weather === 'fog' ? 1.0 : weather === 'storm' ? 0.48 : weather === 'rain' ? 0.28 : 0.0;
+    const targetFog = bossFogOverride ? Math.max(baseTargetFog, bossFogOverride.fogFactorMin) : baseTargetFog;
     const targetCloud = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.84 : weather === 'fog' ? 0.62 : 0.26;
     const targetWind = weather === 'storm' ? 1.18 : weather === 'rain' ? 0.76 : weather === 'fog' ? 0.26 : 0.34;
     const targetWaveScale = weather === 'storm' ? 1.88 : weather === 'rain' ? 1.34 : weather === 'fog' ? 0.90 : 1.0;
@@ -828,10 +830,13 @@ export class SkyWeatherSystem {
         : weather === 'rain'
         ? 0.00088
         : 0.00048;
-    const targetFogDensity =
+    const baseFogDensity =
       baseWeatherFogDensity +
       cold * (stormFactor > 0.5 ? 0.00075 : 0.00042) +
       (regionTint?.fogBoost || 0);
+    const targetFogDensity = bossFogOverride
+      ? Math.max(baseFogDensity, bossFogOverride.fogDensityMin)
+      : baseFogDensity;
 
     // Smooth frame-rate-independent lerp for FogExp2 color & density
     const fogColorLerp = 1.0 - Math.exp(-1.6 * dt);

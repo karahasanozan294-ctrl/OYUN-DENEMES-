@@ -984,7 +984,7 @@ export class CombatVfxSystem {
     vx: number,
     vy: number,
     vz: number,
-    kind: 'broadside' | 'heavy' | 'mortar' | 'chain'
+    kind: 'broadside' | 'heavy' | 'mortar' | 'chain' | 'fire' | 'grape'
   ): void {
     const tr = this.acquireParticle();
     tr.x = x;
@@ -994,31 +994,55 @@ export class CombatVfxSystem {
     tr.vy = vy * 0.02 + 0.45;
     tr.vz = vz * 0.04 + (Math.random() - 0.5) * 0.45;
     tr.age = 0;
-    tr.maxAge = kind === 'mortar' ? 0.48 : kind === 'heavy' ? 0.38 : 0.28;
+    tr.maxAge =
+      kind === 'mortar'
+        ? 0.52
+        : kind === 'heavy' || kind === 'fire'
+        ? 0.4
+        : kind === 'grape'
+        ? 0.16
+        : 0.28;
 
-    const baseSz = kind === 'mortar' ? 0.72 : kind === 'heavy' ? 0.58 : 0.38;
+    const baseSz =
+      kind === 'mortar'
+        ? 0.78
+        : kind === 'heavy'
+        ? 0.62
+        : kind === 'fire'
+        ? 0.52
+        : kind === 'grape'
+        ? 0.2
+        : 0.38;
     tr.startScaleX = baseSz;
-    tr.endScaleX = baseSz * 2.45;
+    tr.endScaleX = baseSz * (kind === 'grape' ? 1.7 : 2.45);
     tr.startScaleY = baseSz;
-    tr.endScaleY = baseSz * 2.45;
+    tr.endScaleY = baseSz * (kind === 'grape' ? 1.7 : 2.45);
     tr.rot = Math.random() * Math.PI * 2;
     tr.rotVel = (Math.random() - 0.5) * 1.4;
-    tr.startOpacity = kind === 'broadside' ? 0.28 : 0.42;
+    tr.startOpacity = kind === 'broadside' ? 0.28 : kind === 'grape' ? 0.24 : kind === 'fire' ? 0.52 : 0.42;
 
-    if (kind === 'heavy') {
-      tr.r = 0.96;
-      tr.g = 0.68;
-      tr.b = 0.46;
+    if (kind === 'fire') {
+      tr.r = 1.0;
+      tr.g = 0.48;
+      tr.b = 0.12;
+    } else if (kind === 'heavy') {
+      tr.r = 0.98;
+      tr.g = 0.32;
+      tr.b = 0.22;
     } else if (kind === 'chain') {
-      tr.r = 0.72;
-      tr.g = 0.84;
-      tr.b = 0.92;
+      tr.r = 0.48;
+      tr.g = 0.78;
+      tr.b = 1.0;
+    } else if (kind === 'grape') {
+      tr.r = 0.98;
+      tr.g = 0.82;
+      tr.b = 0.36;
     } else {
       tr.r = 0.82;
       tr.g = 0.85;
       tr.b = 0.88;
     }
-    tr.gravity = -0.35;
+    tr.gravity = kind === 'fire' ? -0.65 : -0.35;
     tr.drag = 1.6;
     tr.windFollow = 0.55;
     tr.kind = KIND_TRAIL;
@@ -1307,7 +1331,73 @@ export class CombatVfxSystem {
   }
 
   /**
-   * Pooled storm bow spray particle (zero heap allocation).
+   * Metallic armor ricochet burst (white-hot bounce sparks, zero wood splinters) for La Dama Negra's armored bow & broadsides.
+   */
+  public spawnRicochetSparks(
+    x: number,
+    y: number,
+    z: number,
+    outX: number,
+    outY: number,
+    outZ: number
+  ): void {
+    const lowBudget = this.maxParticles <= 540;
+    const count = lowBudget ? 9 : 15;
+    const oLen = Math.hypot(outX, outY, outZ) || 1;
+    const nx = outX / oLen;
+    const ny = outY / oLen;
+    const nz = outZ / oLen;
+
+    for (let i = 0; i < count; i++) {
+      const sp = this.acquireParticle();
+      const isFlash = i === 0;
+      sp.x = x + (Math.random() - 0.5) * (isFlash ? 0.2 : 0.75);
+      sp.y = y + (Math.random() - 0.2) * (isFlash ? 0.2 : 0.75);
+      sp.z = z + (Math.random() - 0.5) * (isFlash ? 0.2 : 0.75);
+
+      if (isFlash) {
+        sp.vx = 0;
+        sp.vy = 0.6;
+        sp.vz = 0;
+        sp.maxAge = 0.11;
+        sp.startScaleX = 2.1;
+        sp.endScaleX = 3.4;
+        sp.startScaleY = 2.1;
+        sp.endScaleY = 3.4;
+        sp.r = 3.1;
+        sp.g = 2.55;
+        sp.b = 1.45;
+        sp.gravity = 0;
+        sp.drag = 3.0;
+      } else {
+        const spd = 13 + Math.random() * 16;
+        const spread = 0.78;
+        sp.vx = (nx + (Math.random() - 0.5) * spread) * spd;
+        sp.vy = (Math.max(0.22, ny) + Math.random() * 0.65) * spd * 0.72;
+        sp.vz = (nz + (Math.random() - 0.5) * spread) * spd;
+        sp.maxAge = 0.24 + Math.random() * 0.22;
+        const sz = 0.42 + Math.random() * 0.26;
+        sp.startScaleX = sz * 0.85;
+        sp.endScaleX = 0.08;
+        sp.startScaleY = sz * 1.9;
+        sp.endScaleY = 0.15;
+        sp.r = 3.0;
+        sp.g = 1.95 + Math.random() * 0.85;
+        sp.b = 0.55 + Math.random() * 0.55;
+        sp.gravity = 22.0;
+        sp.drag = 1.2;
+      }
+      sp.age = 0;
+      sp.rot = Math.random() * Math.PI * 2;
+      sp.rotVel = (Math.random() - 0.5) * 18;
+      sp.startOpacity = 1.0;
+      sp.windFollow = 0.08;
+      sp.kind = KIND_FIRE_SPARK;
+    }
+  }
+
+  /**
+   * Pooled bow cutwater spray particle (zero heap allocation).
    */
   public spawnBowSpray(
     x: number,
@@ -1316,7 +1406,8 @@ export class CombatVfxSystem {
     vx: number,
     vy: number,
     vz: number,
-    opacity: number
+    opacity: number,
+    scale = 1.0
   ): void {
     const p = this.acquireParticle();
     p.x = x;
@@ -1326,20 +1417,20 @@ export class CombatVfxSystem {
     p.vy = vy;
     p.vz = vz;
     p.age = 0;
-    p.maxAge = 0.60;
-    p.startScaleX = 0.9;
-    p.endScaleX = 2.9;
-    p.startScaleY = 0.9;
-    p.endScaleY = 2.9;
+    p.maxAge = 0.48 + Math.min(0.22, scale * 0.16);
+    p.startScaleX = 0.78 * scale;
+    p.endScaleX = 2.45 * scale;
+    p.startScaleY = 0.82 * scale;
+    p.endScaleY = 2.45 * scale;
     p.rot = Math.random() * Math.PI * 2;
-    p.rotVel = (Math.random() - 0.5) * 2.2;
+    p.rotVel = (Math.random() - 0.5) * 2.4;
     p.startOpacity = opacity;
-    p.r = 0.88;
-    p.g = 0.95;
+    p.r = 0.91;
+    p.g = 0.97;
     p.b = 1.0;
-    p.gravity = 5.8;
-    p.drag = 1.2;
-    p.windFollow = 0.45;
+    p.gravity = 8.4;
+    p.drag = 1.15;
+    p.windFollow = 0.35;
     p.kind = KIND_WATER;
   }
 
@@ -1363,35 +1454,35 @@ export class CombatVfxSystem {
     const rightX = Math.cos(heading);
     const rightZ = -Math.sin(heading);
 
-    // 1. V-shaped bow foam wing puffs (port & starboard diverging outward)
-    const bowX = x + fwdX * halfL * 0.86 * shipScale;
-    const bowZ = z + fwdZ * halfL * 0.86 * shipScale;
+    // 1. V-shaped bow cutwater foam wings (tight at prow stem, parting port & starboard)
+    const bowTipX = x + fwdX * halfL * 0.96 * shipScale;
+    const bowTipZ = z + fwdZ * halfL * 0.96 * shipScale;
     for (let s = -1; s <= 1; s += 2) {
       const p = this.acquireParticle();
-      const spread = (halfW * 0.42 + 0.6) * shipScale;
-      p.x = bowX + rightX * s * spread;
-      p.y = waterY + 0.25;
-      p.z = bowZ + rightZ * s * spread;
-      const outVel = (2.6 + sr * 4.2) * Math.min(1.6, shipScale * 0.75 + 0.25);
-      p.vx = rightX * s * outVel - fwdX * sr * 1.4;
-      p.vy = 0.45 + sr * 0.85;
-      p.vz = rightZ * s * outVel - fwdZ * sr * 1.4;
+      const spread = (0.34 + halfW * 0.14) * shipScale;
+      p.x = bowTipX + rightX * s * spread;
+      p.y = waterY + 0.16;
+      p.z = bowTipZ + rightZ * s * spread;
+      const outVel = (2.8 + sr * 4.6) * Math.min(1.6, shipScale * 0.72 + 0.28);
+      p.vx = rightX * s * outVel - fwdX * (0.9 + sr * 1.9);
+      p.vy = 0.52 + sr * 0.92;
+      p.vz = rightZ * s * outVel - fwdZ * (0.9 + sr * 1.9);
       p.age = 0;
-      p.maxAge = 0.78 + sr * 0.35;
-      const baseSc = (1.1 + halfW * 0.14) * Math.min(1.9, shipScale);
-      p.startScaleX = baseSc * 0.75;
-      p.endScaleX = baseSc * (2.6 + sr * 1.4);
-      p.startScaleY = baseSc * 0.6;
-      p.endScaleY = baseSc * 1.5;
+      p.maxAge = 0.74 + sr * 0.34;
+      const baseSc = (0.95 + halfW * 0.12) * Math.min(1.85, shipScale);
+      p.startScaleX = baseSc * 0.68;
+      p.endScaleX = baseSc * (2.5 + sr * 1.45);
+      p.startScaleY = baseSc * 0.54;
+      p.endScaleY = baseSc * 1.4;
       p.rot = Math.random() * Math.PI * 2;
-      p.rotVel = (Math.random() - 0.5) * 1.1;
-      p.startOpacity = Math.min(0.72, 0.32 + sr * 0.36);
-      p.r = 0.94;
+      p.rotVel = (Math.random() - 0.5) * 1.25;
+      p.startOpacity = Math.min(0.76, 0.34 + sr * 0.38);
+      p.r = 0.95;
       p.g = 0.98;
       p.b = 1.0;
-      p.gravity = 0.5;
-      p.drag = 1.8;
-      p.windFollow = 0.12;
+      p.gravity = 0.65;
+      p.drag = 1.95;
+      p.windFollow = 0.14;
       p.kind = KIND_WATER;
     }
 

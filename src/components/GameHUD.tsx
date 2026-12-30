@@ -3,6 +3,7 @@ import {
   Anchor,
   ChevronLeft,
   ChevronRight,
+  CircleDot,
   CloudLightning,
   CloudRain,
   Compass,
@@ -35,7 +36,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { useFullscreen } from '../hooks/useFullscreen';
-import { GameHudSnapshot } from '../game/NavalEngine';
+import { AmmoType, GameHudSnapshot } from '../game/NavalEngine';
 import { FleetOrderMode } from '../game/fleetQuestData';
 import { getRegionById } from '../game/regions';
 import { MinimapRadar } from './MinimapRadar';
@@ -80,6 +81,11 @@ interface GameHUDProps {
   onFireHeavy: () => void;
   onFireMortar: () => void;
   onFireChain: () => void;
+  onSelectAmmo: (ammo: AmmoType) => void;
+  onBeginMortarAim: () => void;
+  onMoveMortarAim: (clientX: number, clientY: number) => void;
+  onConfirmMortarFire: () => void;
+  onCancelMortarAim: () => void;
   onActivateBrace: () => void;
   onActivateAbility: () => void;
   onActivateVolleyReset: () => void;
@@ -138,6 +144,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onFireHeavy,
   onFireMortar,
   onFireChain,
+  onSelectAmmo,
+  onBeginMortarAim,
+  onMoveMortarAim,
+  onConfirmMortarFire,
+  onCancelMortarAim,
   onActivateBrace,
   onActivateAbility,
   onActivateVolleyReset,
@@ -185,6 +196,9 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
   const camPointerId = useRef<number | null>(null);
   const lastCamPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const mortarBtnPointerId = useRef<number | null>(null);
+  const mortarBtnStartPos = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const mortarBtnDragged = useRef(false);
 
   const shipSpec = getShipById(progress.selectedShipId);
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
@@ -243,6 +257,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             setZenMode(false);
             return;
           }
+          if (hud.mortarAimActive) {
+            camPointerId.current = e.pointerId;
+            onMoveMortarAim(e.clientX, e.clientY);
+            return;
+          }
           if (camPointerId.current === null) {
             camPointerId.current = e.pointerId;
             lastCamPos.current = { x: e.clientX, y: e.clientY };
@@ -250,6 +269,10 @@ export const GameHUD: React.FC<GameHUDProps> = ({
         }}
         onPointerMove={(e) => {
           if (camPointerId.current === e.pointerId) {
+            if (hud.mortarAimActive) {
+              onMoveMortarAim(e.clientX, e.clientY);
+              return;
+            }
             const dx = e.clientX - lastCamPos.current.x;
             const dy = e.clientY - lastCamPos.current.y;
             lastCamPos.current = { x: e.clientX, y: e.clientY };
@@ -2231,12 +2254,168 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             })()}
             </div>
 
+            {/* Floating Black Flag Mortar Aim Controls */}
+            {hud.mortarAimActive && (
+              <div className="pointer-events-auto mb-1 flex items-center gap-1.5 rounded-xl border border-orange-400/75 bg-[#1b0e08]/92 px-2.5 py-1.5 shadow-2xl">
+                <Crosshair className="h-4 w-4 text-orange-400 animate-pulse shrink-0" />
+                <div className="flex flex-col leading-none pr-1">
+                  <span className="text-[9.5px] sm:text-[10.5px] font-bold uppercase tracking-wider text-orange-200">
+                    Havan Nişan
+                  </span>
+                  <span className="font-mono-num text-[9px] text-amber-300/90">
+                    {hud.mortarTargetDist}m · Sürükle & Bırak
+                  </span>
+                </div>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onConfirmMortarFire();
+                  }}
+                  className="min-h-[36px] rounded-lg border border-orange-300 bg-orange-600 px-3 text-[11px] font-black uppercase tracking-wide text-white shadow-lg transition-transform active:scale-95"
+                >
+                  Ateş Et
+                </button>
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCancelMortarAim();
+                  }}
+                  className="min-h-[36px] rounded-lg border border-slate-500/70 bg-slate-900/90 px-2 text-[11px] font-bold text-slate-200 transition-transform active:scale-95"
+                  aria-label="Havan Nişanını İptal Et"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            {/* AC Pirates 4-Ammo Type Selector (Fire / Chain / Grape / Heavy) */}
+            <div className="pointer-events-auto flex max-w-full flex-nowrap items-center justify-end gap-1 sm:gap-1.5">
+              {(
+                [
+                  {
+                    id: 'fire' as AmmoType,
+                    label: 'Ateşli',
+                    key: '1',
+                    cd: hud.fireCd,
+                    maxCd: hud.fireMaxCd,
+                    stroke: '#fb923c',
+                    activeCls: 'border-orange-400 bg-orange-950/92 text-orange-100 ring-1 ring-orange-300/80',
+                    idleCls: 'border-orange-500/35 bg-[#110c08]/84 text-orange-200/80',
+                    Icon: Flame,
+                  },
+                  {
+                    id: 'chain' as AmmoType,
+                    label: 'Zincir',
+                    key: '2',
+                    cd: hud.chainCd,
+                    maxCd: hud.chainMaxCd,
+                    stroke: '#38bdf8',
+                    activeCls: 'border-sky-400 bg-sky-950/92 text-sky-100 ring-1 ring-sky-300/80',
+                    idleCls: 'border-sky-500/35 bg-[#07111a]/84 text-sky-200/80',
+                    Icon: Link2,
+                  },
+                  {
+                    id: 'grape' as AmmoType,
+                    label: 'Üzüm',
+                    key: '3',
+                    cd: hud.grapeCd,
+                    maxCd: hud.grapeMaxCd,
+                    stroke: '#facc15',
+                    activeCls: 'border-yellow-400 bg-amber-950/92 text-yellow-100 ring-1 ring-yellow-300/80',
+                    idleCls: 'border-yellow-500/35 bg-[#141006]/84 text-yellow-200/80',
+                    Icon: CircleDot,
+                  },
+                  {
+                    id: 'heavy' as AmmoType,
+                    label: 'Ağır',
+                    key: '4',
+                    cd: hud.heavyAmmo <= 0 ? 99 : hud.heavyCd,
+                    maxCd: hud.heavyAmmo <= 0 ? 99 : hud.heavyMaxCd,
+                    stroke: '#f43f5e',
+                    activeCls: 'border-rose-400 bg-rose-950/92 text-rose-100 ring-1 ring-rose-300/80',
+                    idleCls:
+                      hud.heavyAmmo <= 0
+                        ? 'border-slate-700 bg-[#080d14]/80 text-slate-500'
+                        : 'border-rose-500/35 bg-[#15080b]/84 text-rose-200/80',
+                    Icon: Sparkles,
+                    badge: `${hud.heavyAmmo}`,
+                  },
+                ] as const
+              ).map((ammo) => {
+                const isSelected = hud.selectedAmmo === ammo.id;
+                const ready = ammo.cd <= 0.05;
+                const isEmpty = ammo.cd >= 90;
+                const progress = ready
+                  ? 1
+                  : isEmpty
+                  ? 0
+                  : Math.max(0, Math.min(1, 1 - ammo.cd / Math.max(0.1, ammo.maxCd)));
+                const radius = 14;
+                const circumference = 2 * Math.PI * radius;
+                const dashOffset = circumference * (1 - progress);
+                const AmmoIcon = ammo.Icon;
+
+                return (
+                  <button
+                    key={ammo.id}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onUnlockAudio();
+                      onSelectAmmo(ammo.id);
+                    }}
+                    className={`relative flex min-h-[34px] sm:min-h-[38px] items-center gap-1 rounded-lg border px-1.5 sm:px-2 py-0.5 text-[9.5px] sm:text-[11px] font-bold shadow-lg transition-transform active:scale-95 ${
+                      isSelected ? ammo.activeCls : ammo.idleCls
+                    }`}
+                  >
+                    <div className="relative flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center shrink-0">
+                      <svg className="absolute inset-0 -rotate-90 h-full w-full" viewBox="0 0 32 32">
+                        <circle
+                          cx="16"
+                          cy="16"
+                          r={radius}
+                          fill="none"
+                          stroke="rgba(148,163,184,0.22)"
+                          strokeWidth="2.5"
+                        />
+                        {!isEmpty && (
+                          <circle
+                            cx="16"
+                            cy="16"
+                            r={radius}
+                            fill="none"
+                            stroke={ready ? ammo.stroke : 'rgba(226,232,240,0.65)'}
+                            strokeWidth="2.5"
+                            strokeDasharray={circumference}
+                            strokeDashoffset={dashOffset}
+                            strokeLinecap="round"
+                          />
+                        )}
+                      </svg>
+                      <AmmoIcon className="relative z-10 h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                    </div>
+                    <span className="leading-none whitespace-nowrap">
+                      {ready ? ammo.label : isEmpty ? '0' : `${ammo.cd.toFixed(1)}s`}
+                    </span>
+                    {'badge' in ammo && ammo.badge !== undefined && ready && (
+                      <span className="font-mono-num text-[8px] sm:text-[9px] text-rose-200/90 leading-none">
+                        ×{ammo.badge}
+                      </span>
+                    )}
+                    <span className="hidden sm:inline text-[8.5px] font-mono-num opacity-65">
+                      {ammo.key}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="hud-weapon-bar flex max-w-full flex-nowrap items-end justify-end gap-1 sm:gap-2.5">
               <WeaponButton
                 label={hud.braceActive ? 'SİPER!' : 'Siper'}
                 shortcut="B"
                 cooldown={hud.braceActive ? 0 : hud.braceCd}
                 maxCooldown={hud.braceMaxCd}
+                ringColor="#38bdf8"
                 accentClass={
                   hud.braceActive
                     ? 'border-sky-300 bg-sky-500/40 text-white'
@@ -2255,6 +2434,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 shortcut="C"
                 cooldown={hud.chainCd}
                 maxCooldown={hud.chainMaxCd}
+                ringColor="#38bdf8"
                 accentClass="border-cyan-400/65 bg-cyan-950/88 text-cyan-100"
                 fillClass="bg-cyan-500/30"
                 Icon={Link2}
@@ -2262,17 +2442,62 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onClick={() => onFireChain()}
               />
 
-              <WeaponButton
-                label="Havan"
-                shortcut="R"
-                cooldown={hud.mortarCd}
-                maxCooldown={hud.mortarMaxCd}
-                accentClass="border-orange-500/60 bg-orange-950/88 text-orange-100"
-                fillClass="bg-orange-500/30"
-                Icon={Flame}
-                compact
-                onClick={() => onFireMortar()}
-              />
+              <div
+                className="relative shrink-0"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  onUnlockAudio();
+                  if (hud.mortarCd > 0.05) return;
+                  if (hud.mortarAimActive) {
+                    onConfirmMortarFire();
+                    return;
+                  }
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  mortarBtnPointerId.current = e.pointerId;
+                  mortarBtnStartPos.current = { x: e.clientX, y: e.clientY };
+                  mortarBtnDragged.current = false;
+                  onBeginMortarAim();
+                }}
+                onPointerMove={(e) => {
+                  if (mortarBtnPointerId.current !== e.pointerId) return;
+                  e.stopPropagation();
+                  const d = Math.hypot(
+                    e.clientX - mortarBtnStartPos.current.x,
+                    e.clientY - mortarBtnStartPos.current.y
+                  );
+                  if (d > 10) mortarBtnDragged.current = true;
+                  onMoveMortarAim(e.clientX, e.clientY);
+                }}
+                onPointerUp={(e) => {
+                  if (mortarBtnPointerId.current !== e.pointerId) return;
+                  e.stopPropagation();
+                  mortarBtnPointerId.current = null;
+                  if (mortarBtnDragged.current) {
+                    onConfirmMortarFire();
+                  }
+                }}
+                onPointerCancel={(e) => {
+                  if (mortarBtnPointerId.current !== e.pointerId) return;
+                  mortarBtnPointerId.current = null;
+                }}
+              >
+                <WeaponButton
+                  label={hud.mortarAimActive ? 'ATEŞ!' : 'Havan'}
+                  shortcut="R"
+                  cooldown={hud.mortarCd}
+                  maxCooldown={hud.mortarMaxCd}
+                  ringColor="#fb923c"
+                  accentClass={
+                    hud.mortarAimActive
+                      ? 'border-orange-300 bg-orange-600/95 text-white ring-2 ring-orange-400/80 animate-pulse'
+                      : 'border-orange-500/60 bg-orange-950/88 text-orange-100'
+                  }
+                  fillClass="bg-orange-500/30"
+                  Icon={Crosshair}
+                  compact
+                  onClick={() => {}}
+                />
+              </div>
 
               <WeaponButton
                 label="Ağır"
@@ -2280,6 +2505,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 badge={`${hud.heavyAmmo}/${hud.heavyMaxAmmo}`}
                 cooldown={hud.heavyAmmo <= 0 ? 99 : hud.heavyCd}
                 maxCooldown={hud.heavyAmmo <= 0 ? 99 : hud.heavyMaxCd}
+                ringColor="#f43f5e"
                 accentClass={
                   hud.heavyAmmo <= 0
                     ? 'border-slate-700 bg-[#08131f]/80 text-slate-500'
@@ -2293,21 +2519,65 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 onClick={() => onFireHeavy()}
               />
 
-              <WeaponButton
-                label={hud.lockedTargetWeakPoint > 0 ? 'KRİTİK!' : 'Borda'}
-                shortcut="Space"
-                cooldown={hud.broadsideCd}
-                maxCooldown={hud.broadsideMaxCd}
-                accentClass={
-                  hud.lockedTargetWeakPoint > 0
-                    ? 'border-yellow-300 bg-yellow-600/85 text-slate-950'
-                    : 'border-amber-400/80 bg-[#1a1409]/92 text-amber-100'
-                }
-                fillClass="bg-amber-400/25"
-                Icon={Anchor}
-                large
-                onClick={() => onFireBroadside('auto')}
-              />
+              {(() => {
+                const activeMeta =
+                  hud.selectedAmmo === 'chain'
+                    ? {
+                        label: 'Zincir!',
+                        cd: hud.chainCd,
+                        maxCd: hud.chainMaxCd,
+                        ringColor: '#38bdf8',
+                        cls: 'border-sky-400/90 bg-sky-950/92 text-sky-100',
+                        fill: 'bg-sky-400/25',
+                        Icon: Link2,
+                      }
+                    : hud.selectedAmmo === 'grape'
+                    ? {
+                        label: 'Üzüm!',
+                        cd: hud.grapeCd,
+                        maxCd: hud.grapeMaxCd,
+                        ringColor: '#facc15',
+                        cls: 'border-yellow-400/90 bg-amber-950/92 text-yellow-100',
+                        fill: 'bg-yellow-400/25',
+                        Icon: CircleDot,
+                      }
+                    : hud.selectedAmmo === 'heavy'
+                    ? {
+                        label: 'Zırh Del!',
+                        cd: hud.heavyAmmo <= 0 ? 99 : hud.heavyCd,
+                        maxCd: hud.heavyAmmo <= 0 ? 99 : hud.heavyMaxCd,
+                        ringColor: '#f43f5e',
+                        cls: 'border-rose-400/90 bg-rose-950/92 text-rose-100',
+                        fill: 'bg-rose-400/25',
+                        Icon: Sparkles,
+                      }
+                    : {
+                        label: hud.lockedTargetWeakPoint > 0 ? 'KRİTİK!' : 'Borda',
+                        cd: Math.max(hud.broadsideCd, hud.fireCd * 0.0),
+                        maxCd: hud.broadsideMaxCd,
+                        ringColor: '#fb923c',
+                        cls:
+                          hud.lockedTargetWeakPoint > 0
+                            ? 'border-yellow-300 bg-yellow-600/85 text-slate-950'
+                            : 'border-orange-400/90 bg-[#1d1106]/92 text-orange-100',
+                        fill: 'bg-orange-400/25',
+                        Icon: Anchor,
+                      };
+                return (
+                  <WeaponButton
+                    label={activeMeta.label}
+                    shortcut="Space"
+                    cooldown={activeMeta.cd}
+                    maxCooldown={activeMeta.maxCd}
+                    ringColor={activeMeta.ringColor}
+                    accentClass={activeMeta.cls}
+                    fillClass={activeMeta.fill}
+                    Icon={activeMeta.Icon}
+                    large
+                    onClick={() => onFireBroadside('auto')}
+                  />
+                );
+              })()}
             </div>
           </div>
         </footer>
@@ -2322,6 +2592,7 @@ interface WeaponButtonProps {
   badge?: string;
   cooldown: number;
   maxCooldown: number;
+  ringColor?: string;
   accentClass: string;
   fillClass: string;
   Icon: React.FC<{ className?: string }>;
@@ -2336,6 +2607,7 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
   badge,
   cooldown,
   maxCooldown,
+  ringColor = '#fbbf24',
   accentClass,
   fillClass,
   Icon,
@@ -2345,7 +2617,11 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
 }) => {
   const ready = cooldown <= 0.05;
   const isEmpty = cooldown >= 90;
-  const pct = ready ? 100 : isEmpty ? 0 : Math.max(0, Math.min(100, (1 - cooldown / Math.max(0.1, maxCooldown)) * 100));
+  const ratio = ready ? 1 : isEmpty ? 0 : Math.max(0, Math.min(1, 1 - cooldown / Math.max(0.1, maxCooldown)));
+  const pct = ratio * 100;
+  const r = 19;
+  const circ = 2 * Math.PI * r;
+  const dashOffset = circ * (1 - ratio);
 
   return (
     <button
@@ -2367,6 +2643,34 @@ const WeaponButton: React.FC<WeaponButtonProps> = ({
           style={{ height: `${pct}%` }}
         />
       )}
+      {/* Circular SVG Cooldown Ring */}
+      <svg
+        className="pointer-events-none absolute inset-0.5 h-[calc(100%-4px)] w-[calc(100%-4px)] -rotate-90 opacity-80"
+        viewBox="0 0 44 44"
+      >
+        <circle
+          cx="22"
+          cy="22"
+          r={r}
+          fill="none"
+          stroke="rgba(255,255,255,0.10)"
+          strokeWidth="2.2"
+        />
+        {!isEmpty && (
+          <circle
+            cx="22"
+            cy="22"
+            r={r}
+            fill="none"
+            stroke={ready ? ringColor : 'rgba(226,232,240,0.72)'}
+            strokeWidth="2.4"
+            strokeDasharray={circ}
+            strokeDashoffset={dashOffset}
+            strokeLinecap="round"
+            style={{ transition: 'stroke-dashoffset 80ms linear' }}
+          />
+        )}
+      </svg>
       {badge && (
         <span className="hud-weapon-badge absolute top-0.5 right-0.5 z-10 rounded bg-black/70 px-1 font-mono-num text-[7px] sm:text-[8.5px] font-bold text-amber-200 leading-none">
           {badge}

@@ -376,17 +376,16 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud, onOpenMap }) =>
         }
       }
 
-      // 7b. Corner Legendary Ship compass badges
+      // 7b. Corner Legendary Ship compass badges (always visible)
       if (snap.legendaryMarkers && snap.legendaryMarkers.length > 0) {
         for (let i = 0; i < snap.legendaryMarkers.length; i++) {
           const leg = snap.legendaryMarkers[i];
-          if (leg.defeated) continue;
           const [rx, ry] = toRadar(leg.x, leg.z);
           const dist = Math.hypot(rx, ry);
           const clampR = innerR - 1;
           const px = dist > clampR ? (rx / dist) * clampR : rx;
           const py = dist > clampR ? (ry / dist) * clampR : ry;
-          const pulse = 0.85 + 0.18 * Math.sin(nowSec * 6.0 + i);
+          const pulse = leg.defeated ? 0.85 : 0.85 + 0.18 * Math.sin(nowSec * 6.0 + i);
           ctx.save();
           ctx.translate(cx + px, cy + py);
           ctx.scale(pulse, pulse);
@@ -396,9 +395,9 @@ export const MinimapRadar: React.FC<MinimapRadarProps> = ({ hud, onOpenMap }) =>
           ctx.lineTo(0, 5);
           ctx.lineTo(-4.2, 0);
           ctx.closePath();
-          ctx.fillStyle = '#9f1239';
+          ctx.fillStyle = leg.defeated ? '#4c0519' : '#9f1239';
           ctx.fill();
-          ctx.strokeStyle = '#fde047';
+          ctx.strokeStyle = leg.defeated ? '#fbbf24' : '#fde047';
           ctx.lineWidth = 1.2;
           ctx.stroke();
           ctx.restore();

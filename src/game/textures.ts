@@ -13,6 +13,8 @@ export interface ProceduralTextureSet {
   hullAoMap: THREE.CanvasTexture;
   plainSailMap: THREE.CanvasTexture;
   sailWeaveBump: THREE.CanvasTexture;
+  sailWeaveNormal: THREE.CanvasTexture;
+  sailWeaveRoughness: THREE.CanvasTexture;
   sternWindowMap: THREE.CanvasTexture;
   terrainDetailMap: THREE.CanvasTexture;
   terrainBumpMap: THREE.CanvasTexture;
@@ -128,14 +130,14 @@ function drawCanvasWeaveAndSeams(ctx: CanvasRenderingContext2D, baseHex: string,
   ctx.fillRect(0, 0, w, h);
 
   // Authentic hemp/linen warp & weft cross-weave grain
-  for (let i = 0; i < 3400; i++) {
+  for (let i = 0; i < 4200; i++) {
     const x = Math.random() * w;
     const y = Math.random() * h;
-    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,244,218,0.045)' : 'rgba(18,12,6,0.055)';
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(255,244,218,0.055)' : 'rgba(18,12,6,0.068)';
     if (i % 4 === 0) {
-      ctx.fillRect(x, y, 1.5, 4 + Math.random() * 14);
+      ctx.fillRect(x, y, 1.4, 4 + Math.random() * 14);
     } else {
-      ctx.fillRect(x, y, 3 + Math.random() * 16, 1.5);
+      ctx.fillRect(x, y, 3 + Math.random() * 16, 1.4);
     }
   }
 
@@ -144,7 +146,7 @@ function drawCanvasWeaveAndSeams(ctx: CanvasRenderingContext2D, baseHex: string,
     const cx = (c + 0.5) * (w / 14);
     const g = ctx.createLinearGradient(cx - 18, 0, cx + 18, 0);
     g.addColorStop(0, 'rgba(0,0,0,0)');
-    g.addColorStop(0.5, c % 2 === 0 ? 'rgba(255,245,222,0.065)' : 'rgba(22,14,8,0.085)');
+    g.addColorStop(0.5, c % 2 === 0 ? 'rgba(255,245,222,0.075)' : 'rgba(22,14,8,0.095)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.fillRect(cx - 18, 0, 36, h);
@@ -156,29 +158,30 @@ function drawCanvasWeaveAndSeams(ctx: CanvasRenderingContext2D, baseHex: string,
     const my = Math.random() * h;
     const mr = 36 + Math.random() * 84;
     const mg = ctx.createRadialGradient(mx, my, 4, mx, my, mr);
-    mg.addColorStop(0, m % 2 === 0 ? 'rgba(42,30,18,0.11)' : 'rgba(224,214,192,0.07)');
+    mg.addColorStop(0, m % 2 === 0 ? 'rgba(42,30,18,0.12)' : 'rgba(224,214,192,0.08)');
     mg.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = mg;
     ctx.fillRect(mx - mr, my - mr, mr * 2, mr * 2);
   }
 
-  // Vertical stitched sailcloth panels with subtle per-bolt tone variance
+  // Vertical stitched sailcloth panels with subtle per-bolt tone variance & felled seam overlap
   const panels = 8;
   const pw = w / panels;
   for (let p = 0; p < panels; p++) {
     const x = p * pw;
     const shade = ((p * 23) % 16) - 8;
-    ctx.fillStyle = shade > 0 ? 'rgba(255,242,210,0.048)' : 'rgba(38,24,12,0.068)';
+    ctx.fillStyle = shade > 0 ? 'rgba(255,242,210,0.055)' : 'rgba(38,24,12,0.075)';
     ctx.fillRect(x, 0, pw, h);
 
-    ctx.fillStyle = 'rgba(28,18,9,0.34)';
-    ctx.fillRect(x, 0, 2.4, h);
-    ctx.fillStyle = 'rgba(255,248,230,0.14)';
-    ctx.fillRect(x + 2.4, 0, 1.5, h);
-    // Double-needle stitch dashes along panel seam
     ctx.fillStyle = 'rgba(24,15,8,0.42)';
-    for (let sy = 6; sy < h; sy += 12) {
-      ctx.fillRect(x + 4, sy, 1.2, 5);
+    ctx.fillRect(x, 0, 2.8, h);
+    ctx.fillStyle = 'rgba(255,248,230,0.18)';
+    ctx.fillRect(x + 2.8, 0, 1.8, h);
+    // Double-needle stitch dashes along felled panel seam
+    ctx.fillStyle = 'rgba(22,13,6,0.48)';
+    for (let sy = 5; sy < h; sy += 10) {
+      ctx.fillRect(x + 4.8, sy, 1.4, 4.5);
+      ctx.fillRect(x - 2.4, sy + 5, 1.2, 4.5);
     }
   }
 
@@ -271,22 +274,25 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
         const buttDist = Math.min(localV, buttPeriod - localV);
         const boardId = pIdx * 17 + Math.floor((v + buttOffset) / buttPeriod) * 31;
 
-        const isSeam = seamDist < 2.6 || buttDist < 2.3;
-        const bevel = Math.min(1, Math.min(seamDist, buttDist) / 7.2);
+        const isSeam = seamDist < 2.9 || buttDist < 2.5;
+        const bevel = Math.min(1, Math.min(seamDist, buttDist) / 7.8);
 
-        // Unique per-board tone + warped wood cathedral rings + natural oak knots + porous fiber streaks
-        const boardTone = (hash2(boardId, 3.1) - 0.5) * 32;
+        // Unique per-board tone + warped wood cathedral rings + natural oak knots + porous fiber streaks + weathered checks
+        const boardTone = (hash2(boardId, 3.1) - 0.5) * 34;
         const grainShift = hash2(boardId, 9.7) * 40;
         const knotV = (hash2(boardId, 14.3) * 0.72 + 0.14) * buttPeriod;
         const knotU = (hash2(boardId, 21.9) * 0.5 + 0.25) * plankSpan;
         const knotDist = Math.hypot((localU - knotU) * 1.4, (localV - knotV) * 0.35);
         const knotWarp = Math.exp(-knotDist * 0.16) * 4.5;
-        const knotDark = Math.exp(-knotDist * 0.28) * 28;
-        const warp = vnoise2(u * 0.055 + grainShift, v * 0.008 + grainShift) * 3.6 + knotWarp;
+        const knotDark = Math.exp(-knotDist * 0.28) * 30;
+        const warp = vnoise2(u * 0.055 + grainShift, v * 0.008 + grainShift) * 3.8 + knotWarp;
         const ringPos = (localU * 0.25 + warp + Math.sin(v * 0.015 + boardId) * 1.4);
         const ring = Math.sin(ringPos * Math.PI) * 0.5 + 0.5;
-        const fineFiber = vnoise2(u * 0.68 + boardId, v * 0.045) * 0.65 + vnoise2(u * 1.45, v * 0.14) * 0.35;
-        const woodPattern = ring * 0.52 + fineFiber * 0.48;
+        const fineFiber = vnoise2(u * 0.72 + boardId, v * 0.045) * 0.62 + vnoise2(u * 1.55, v * 0.14) * 0.38;
+        const checkNoise = vnoise2(u * 1.35 + boardId * 2.1, v * 0.025);
+        const woodCheck = checkNoise > 0.79 ? (checkNoise - 0.79) * 4.2 : 0;
+        const weatherPatch = vnoise2(u * 0.04 + 7.2, v * 0.018 + 3.5);
+        const woodPattern = ring * 0.50 + fineFiber * 0.50;
 
         // Treenail pegs & subtle iron-oxide bleed near butt joints
         let pegMask = 0;
@@ -298,21 +304,28 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
 
         const idx = (y * res + x) * 4;
         if (isSeam) {
-          albedoData[idx] = 16;
-          albedoData[idx + 1] = 10;
-          albedoData[idx + 2] = 6;
+          albedoData[idx] = 14;
+          albedoData[idx + 1] = 9;
+          albedoData[idx + 2] = 5;
           albedoData[idx + 3] = 255;
 
-          heightData[idx] = heightData[idx + 1] = heightData[idx + 2] = 16;
+          heightData[idx] = heightData[idx + 1] = heightData[idx + 2] = 14;
           heightData[idx + 3] = 255;
 
-          roughData[idx] = roughData[idx + 1] = roughData[idx + 2] = 246;
+          roughData[idx] = roughData[idx + 1] = roughData[idx + 2] = 248;
           roughData[idx + 3] = 255;
 
-          aoData[idx] = aoData[idx + 1] = aoData[idx + 2] = 52;
+          aoData[idx] = aoData[idx + 1] = aoData[idx + 2] = 48;
           aoData[idx + 3] = 255;
         } else {
-          const shade = (woodPattern - 0.5) * 52 + boardTone + (bevel - 0.5) * 18 - pegMask * 38 - knotDark;
+          const shade =
+            (woodPattern - 0.5) * 56 +
+            boardTone +
+            (bevel - 0.5) * 20 -
+            pegMask * 40 -
+            knotDark -
+            woodCheck * 28 +
+            (weatherPatch - 0.5) * 18;
           const wetFactor = wetBottom ? Math.min(1, y / (res * 0.52)) : 1.0;
           const wetMul = wetBottom ? 0.70 + 0.30 * wetFactor : 1.0;
 
@@ -321,16 +334,16 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
           albedoData[idx + 2] = Math.max(4, Math.min(255, Math.round((baseB + shade * 0.52) * wetMul)));
           albedoData[idx + 3] = 255;
 
-          const hVal = Math.max(36, Math.min(248, Math.round(112 + bevel * 62 + woodPattern * 50 - pegMask * 40 - knotDark * 0.5)));
+          const hVal = Math.max(30, Math.min(248, Math.round(110 + bevel * 64 + woodPattern * 52 - pegMask * 42 - knotDark * 0.5 - woodCheck * 36)));
           heightData[idx] = heightData[idx + 1] = heightData[idx + 2] = hVal;
           heightData[idx + 3] = 255;
 
-          const rBase = wetBottom ? 96 + wetFactor * 94 : 178;
-          const rVal = Math.max(45, Math.min(248, Math.round(rBase + (1 - woodPattern) * 44)));
+          const rBase = wetBottom ? 90 + wetFactor * 98 : 176;
+          const rVal = Math.max(42, Math.min(250, Math.round(rBase + (1 - woodPattern) * 46 + weatherPatch * 22 + woodCheck * 28)));
           roughData[idx] = roughData[idx + 1] = roughData[idx + 2] = rVal;
           roughData[idx + 3] = 255;
 
-          const aoVal = Math.max(98, Math.min(255, Math.round(158 + bevel * 84 + woodPattern * 14 - pegMask * 48)));
+          const aoVal = Math.max(92, Math.min(255, Math.round(154 + bevel * 88 + woodPattern * 14 - pegMask * 50 - woodCheck * 24)));
           aoData[idx] = aoData[idx + 1] = aoData[idx + 2] = aoVal;
           aoData[idx + 3] = 255;
         }
@@ -474,50 +487,101 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
   hullAoMap.repeat.set(3, 2);
   hullAoMap.anisotropy = aniso;
 
-  // 3. Weathered Dirty-Linen Canvas Sail Map + Detailed 512px Criss-Cross Woven Bump
+  // 3. Weathered Dirty-Linen Canvas Sail Map + Pixel-Synthesized Linen Cross-Weave Normal & Roughness Maps
   const [plainSailC, plainSailCtx] = makeCanvas(512, 512);
   drawCanvasWeaveAndSeams(plainSailCtx, '#c4b396', 512, 512);
   const plainSailMap = new THREE.CanvasTexture(plainSailC);
   plainSailMap.colorSpace = THREE.SRGBColorSpace;
   plainSailMap.anisotropy = aniso;
 
-  const [sailBC, sailBCtx] = makeCanvas(512, 512);
-  sailBCtx.fillStyle = '#808080';
-  sailBCtx.fillRect(0, 0, 512, 512);
-  // Fine linen cross-weave micro-fibers
-  sailBCtx.strokeStyle = 'rgba(200,200,200,0.22)';
-  sailBCtx.lineWidth = 1;
-  for (let i = 0; i < 512; i += 6) {
-    sailBCtx.beginPath();
-    sailBCtx.moveTo(i, 0);
-    sailBCtx.lineTo(i, 512);
-    sailBCtx.stroke();
-    sailBCtx.beginPath();
-    sailBCtx.moveTo(0, i);
-    sailBCtx.lineTo(512, i);
-    sailBCtx.stroke();
+  const sailRes = 512;
+  const [sailBC, sailBCtx] = makeCanvas(sailRes, sailRes);
+  const [sailRC, sailRCtx] = makeCanvas(sailRes, sailRes);
+  const sailHImg = sailBCtx.createImageData(sailRes, sailRes);
+  const sailRImg = sailRCtx.createImageData(sailRes, sailRes);
+  const sHData = sailHImg.data;
+  const sRData = sailRImg.data;
+  const panelSpan = sailRes / 8;
+
+  for (let y = 0; y < sailRes; y++) {
+    for (let x = 0; x < sailRes; x++) {
+      // Basket-weave linen warp/weft thread intersection pattern (period 4px)
+      const cellX = Math.floor(x * 0.5);
+      const cellY = Math.floor(y * 0.5);
+      const warpOver = ((cellX + cellY) & 1) === 0;
+      const fx = (x % 4) / 4;
+      const fy = (y % 4) / 4;
+      const threadProfile = warpOver
+        ? Math.sin(fx * Math.PI) * 0.72 + Math.sin(fy * Math.PI) * 0.28
+        : Math.sin(fy * Math.PI) * 0.72 + Math.sin(fx * Math.PI) * 0.28;
+
+      // Subtle organic flax slub & salt-wear roughness variance
+      const slub = vnoise2(x * 0.28, y * 0.08) * 0.5 + vnoise2(x * 0.06, y * 0.24) * 0.5;
+      const weatherSpot = vnoise2(x * 0.025 + 11.3, y * 0.025 + 5.7);
+
+      // Vertical double-stitched panel seams (every 64px)
+      const localPanelX = x % panelSpan;
+      const seamDist = Math.min(localPanelX, panelSpan - localPanelX);
+      const isFelledSeam = seamDist < 3.5;
+      const stitchHole =
+        Math.abs(localPanelX - 5.0) < 1.2 && (y % 10 < 4)
+          ? 1
+          : Math.abs(localPanelX - (panelSpan - 4.0)) < 1.2 && ((y + 5) % 10 < 4)
+          ? 1
+          : 0;
+
+      // Horizontal reefing bands (every 128px) & outer bolt-rope border
+      const reefDist = Math.min(y % 128, 128 - (y % 128));
+      const isReefBand = y > 32 && y < sailRes - 32 && reefDist < 3.8;
+      const edgeDist = Math.min(x, sailRes - 1 - x, y, sailRes - 1 - y);
+      const isBoltRope = edgeDist < 6;
+
+      let hVal = 112 + threadProfile * 54 + (slub - 0.5) * 18;
+      let rVal = 204 + (1 - threadProfile) * 26 + (weatherSpot - 0.5) * 22;
+
+      if (isFelledSeam) {
+        // Raised overlapping cloth ridge + recessed seam crease
+        hVal = seamDist < 1.4 ? 68 : 176 + threadProfile * 22;
+        rVal = 236;
+      } else if (stitchHole) {
+        hVal = 64;
+        rVal = 244;
+      }
+
+      if (isReefBand) {
+        hVal = reefDist < 1.6 ? 78 : 186;
+        rVal = 238;
+      }
+
+      if (isBoltRope) {
+        const ropeTwist = Math.sin((x + y) * 0.65) * 24;
+        hVal = 192 + ropeTwist;
+        rVal = 245;
+      }
+
+      const hClamped = Math.max(24, Math.min(250, Math.round(hVal)));
+      const rClamped = Math.max(150, Math.min(252, Math.round(rVal)));
+      const idx = (y * sailRes + x) * 4;
+      sHData[idx] = sHData[idx + 1] = sHData[idx + 2] = hClamped;
+      sHData[idx + 3] = 255;
+
+      sRData[idx] = sRData[idx + 1] = sRData[idx + 2] = rClamped;
+      sRData[idx + 3] = 255;
+    }
   }
-  // Vertical stitched panel seams
-  sailBCtx.strokeStyle = 'rgba(24,24,24,0.62)';
-  sailBCtx.lineWidth = 3.5;
-  for (let x = 0; x < 512; x += 64) {
-    sailBCtx.beginPath();
-    sailBCtx.moveTo(x, 0);
-    sailBCtx.lineTo(x, 512);
-    sailBCtx.stroke();
-  }
-  // Horizontal reefing band ridges
-  for (let y = 0; y < 512; y += 128) {
-    sailBCtx.strokeStyle = 'rgba(22,22,22,0.58)';
-    sailBCtx.lineWidth = 5;
-    sailBCtx.beginPath();
-    sailBCtx.moveTo(0, y);
-    sailBCtx.lineTo(512, y);
-    sailBCtx.stroke();
-  }
+
+  sailBCtx.putImageData(sailHImg, 0, 0);
+  sailRCtx.putImageData(sailRImg, 0, 0);
+
   const sailWeaveBump = new THREE.CanvasTexture(sailBC);
   sailWeaveBump.wrapS = sailWeaveBump.wrapT = THREE.RepeatWrapping;
   sailWeaveBump.anisotropy = aniso;
+
+  const sailWeaveNormal = heightCanvasToNormalTexture(sailBC, 3.1, 1, 1, aniso);
+
+  const sailWeaveRoughness = new THREE.CanvasTexture(sailRC);
+  sailWeaveRoughness.wrapS = sailWeaveRoughness.wrapT = THREE.RepeatWrapping;
+  sailWeaveRoughness.anisotropy = aniso;
 
   // 4. Organic Island Terrain Soil, Sand Grain, Grass Tufts & Crag Detail Map + Bump
   const [terC, terCtx] = makeCanvas(512, 512);
@@ -1448,6 +1512,8 @@ export function createProceduralTextureSet(maxAnisotropy: number): ProceduralTex
     hullAoMap,
     plainSailMap,
     sailWeaveBump,
+    sailWeaveNormal,
+    sailWeaveRoughness,
     sternWindowMap,
     terrainDetailMap,
     terrainBumpMap,
