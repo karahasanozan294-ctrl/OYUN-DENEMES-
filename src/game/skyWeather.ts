@@ -35,31 +35,48 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     return fract((p3.xx + p3.yz) * p3.zy);
   }
 
+  // Branchless 2D Simplex noise for isotropic, grid-free organic volumetric clouds
+  vec3 mod289_3(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+  vec2 mod289_2(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+  vec3 permute3(vec3 x) { return mod289_3(((x * 34.0) + 1.0) * x); }
+
+  float snoise(vec2 v) {
+    const vec4 C = vec4(0.211324865405187, 0.366025403784439, -0.577350269189626, 0.024390243902439);
+    vec2 i = floor(v + dot(v, C.yy));
+    vec2 x0 = v - i + dot(i, C.xx);
+    vec2 i1 = (x0.x > x0.y) ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    vec4 x12 = x0.xyxy + C.xxzz;
+    x12.xy -= i1;
+    i = mod289_2(i);
+    vec3 p = permute3(permute3(i.y + vec3(0.0, i1.y, 1.0)) + i.x + vec3(0.0, i1.x, 1.0));
+    vec3 m = max(0.5 - vec3(dot(x0, x0), dot(x12.xy, x12.xy), dot(x12.zw, x12.zw)), 0.0);
+    m = m * m;
+    m = m * m;
+    vec3 x = 2.0 * fract(p * C.www) - 1.0;
+    vec3 h = abs(x) - 0.5;
+    vec3 ox = floor(x + 0.5);
+    vec3 a0 = x - ox;
+    m *= 1.79284291400159 - 0.85373472095314 * (a0 * a0 + h * h);
+    vec3 g;
+    g.x = a0.x * x0.x + h.x * x0.y;
+    g.yz = a0.yz * x12.xz + h.yz * x12.yw;
+    return 130.0 * dot(m, g);
+  }
+
   float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
     p += dot(p, p + 45.32);
     return fract(p.x * p.y);
   }
 
-  float noise2D(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    float a = hash21(i);
-    float b = hash21(i + vec2(1.0, 0.0));
-    float c = hash21(i + vec2(0.0, 1.0));
-    float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-  }
-
-  // Mobile-optimized 3-octave FBM with domain rotation for volumetric-feel billowing clouds
+  // Domain-warped 4-octave Simplex FBM for billowing volumetric cumulus formations
   float fbmClouds(vec2 p) {
     float v = 0.0;
-    float a = 0.52;
+    float a = 0.50;
     mat2 m = mat2(0.80, 0.60, -0.60, 0.80);
-    for (int i = 0; i < 3; i++) {
-      v += a * noise2D(p);
-      p = m * p * 2.06;
+    for (int i = 0; i < 4; i++) {
+      v += a * (snoise(p) * 0.5 + 0.5);
+      p = m * p * 2.04 + vec2(1.7, 9.2);
       a *= 0.48;
     }
     return v;
@@ -89,13 +106,13 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
     float rayleighCurve = pow(y, mix(0.46, 0.62, uSunsetFactor));
     vec3 col = mix(uHorizonColor, uZenithColor, rayleighCurve);
 
-    // Solar azimuth golden-hour horizon scatter band (tapered at exact horizon lip to match FogExp2 seamlessly)
+    // Solar azimuth golden-hour horizon scatter band
     float sunDot = max(dot(dir, sunN), 0.0);
     float horizonMask = pow(1.0 - y, 3.2) * smoothstep(0.0, 0.08, y);
     vec2 dirXZ = normalize(dir.xz + vec2(1e-4));
     vec2 sunXZ = normalize(sunN.xz + vec2(1e-4));
     float solarAzimuth = pow(max(dot(dirXZ, sunXZ), 0.0), 2.5);
-    col += uSunGlowColor * (horizonMask * solarAzimuth * (0.20 + uSunsetFactor * 0.52) * (1.0 - uNightFactor * 0.90) * (1.0 - uStormFactor * 0.72));
+    col += uSunGlowColor * (horizonMask * solarAzimuth * (0.22 + uSunsetFactor * 0.56) * (1.0 - uNightFactor * 0.90) * (1.0 - uStormFactor * 0.72));
 
     // Henyey-Greenstein Mie forward phase aureole + crisp solar disc
     float g = 0.76;
@@ -121,60 +138,101 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       col += vec3(0.82, 0.90, 1.0) * (moonDisc * 1.55 + moonHalo) * uNightFactor * (1.0 - uStormFactor * 0.82);
     }
 
-    // 3. Multi-Layered FBM Clouds with Sun-Lit Gold/White Rim & Soft Self-Shadowing Underside
+    // 3. Volumetric 3D Multi-Slice FBM Clouds (5 parallax slices + Beer-Lambert self-shadowing + Silver Lining)
     float cloudOcclude = 0.0;
-    if (dir.y > 0.01) {
-      float cloudDrift = uTime * mix(0.009, 0.032, uStormFactor);
-      float persp = 1.0 / (dir.y + 0.16);
-      vec2 cloudUv = dir.xz * persp * 1.32 + vec2(cloudDrift, cloudDrift * 0.42);
+    if (dir.y > 0.012) {
+      float cloudDrift = uTime * mix(0.011, 0.036, uStormFactor);
+      float cloudMorph = uTime * 0.014;
+      // Curved-earth atmospheric perspective prevents horizon pinching
+      float perspBase = 1.0 / (dir.y + 0.13);
 
-      // High-altitude wispy cirrus layer (fast 2-sample FBM)
-      vec2 cirrusUv = dir.xz * persp * 0.68 - vec2(cloudDrift * 0.45, -cloudDrift * 0.28);
-      float cirrus = noise2D(cirrusUv) * 0.65 + noise2D(cirrusUv * 2.4 + 3.1) * 0.35;
-      float cirrusMask = smoothstep(0.56, 0.82, cirrus) * smoothstep(0.02, 0.22, dir.y) * (1.0 - uStormFactor * 0.65);
-      vec3 cirrusCol = mix(vec3(0.94, 0.96, 1.0), uSunGlowColor * 1.15, 0.28 + uSunsetFactor * 0.45);
-      cirrusCol = mix(cirrusCol, vec3(0.18, 0.24, 0.34), uNightFactor * 0.85);
-      col = mix(col, cirrusCol, cirrusMask * 0.32);
-
-      // Lower billowing cumulus / nimbus deck with directional sun self-shadowing
-      float cBase = fbmClouds(cloudUv);
-      float cFine = noise2D(cloudUv * 3.1 - vec2(cloudDrift * 0.65, -cloudDrift * 0.25));
-      float cloudShape = cBase * 0.82 + cFine * 0.18;
-
-      float threshold = mix(0.58, 0.25, uCloudCover);
-      float cloudDensity = smoothstep(threshold, threshold + 0.24, cloudShape) * smoothstep(0.01, 0.18, dir.y);
-      cloudOcclude = cloudDensity;
-
-      // 1-tap directional shadow probe toward sun azimuth for 3D self-shadowed undersides
-      vec2 sunProj = normalize(vec2(sunN.x, sunN.z) + vec2(0.001, 0.001));
-      float shadowProbe = fbmClouds(cloudUv + sunProj * 0.15);
-      float sunFacing = clamp((cloudShape - shadowProbe) * 3.2 + 0.45, 0.0, 1.0);
-      float thickness = smoothstep(threshold, threshold + 0.36, cloudShape);
-
-      vec3 cloudShadowCol = mix(vec3(0.56, 0.62, 0.70), vec3(0.14, 0.18, 0.24), uStormFactor);
-      cloudShadowCol = mix(cloudShadowCol, vec3(0.32, 0.22, 0.26), uSunsetFactor * (1.0 - uStormFactor * 0.6) * 0.55);
-      cloudShadowCol = mix(cloudShadowCol, vec3(0.07, 0.10, 0.16), uNightFactor * 0.86);
-
-      vec3 cloudLitCol = mix(vec3(0.98, 0.97, 0.95), vec3(0.34, 0.40, 0.48), uStormFactor);
-      cloudLitCol = mix(cloudLitCol, uSunGlowColor * 1.08, uSunsetFactor * 0.72 * (1.0 - uStormFactor * 0.65));
-      cloudLitCol = mix(cloudLitCol, vec3(0.16, 0.22, 0.32), uNightFactor * 0.85);
-
-      float edgeSilver = (1.0 - thickness) * pow(sunDot, 3.5) * sunVis;
-      vec3 cloudFinal = mix(cloudShadowCol, cloudLitCol, sunFacing * (1.0 - thickness * 0.35));
-      cloudFinal += uSunGlowColor * (edgeSilver * 0.65 + pow(sunDot, 8.0) * 0.22 * sunVis);
-
-      if (uLightningFlash > 0.005) {
-        float boltGlow = pow(max(dot(dir, normalize(uLightningDir)), 0.0), 4.5);
-        vec3 flashCol = vec3(0.72, 0.84, 1.0) * uLightningFlash * (0.35 + boltGlow * 1.75);
-        cloudFinal += flashCol * (0.45 + (1.0 - sunFacing) * 0.65);
+      // High-altitude wispy cirrus veil above the volumetric deck
+      if (uStormFactor < 0.85) {
+        vec2 cirrusUv = dir.xz * (perspBase * 0.62) - vec2(cloudDrift * 0.42, -cloudDrift * 0.24);
+        float cirrus = snoise(cirrusUv) * 0.32 + snoise(cirrusUv * 2.3 + vec2(3.1, -1.7)) * 0.18 + 0.5;
+        float cirrusMask = smoothstep(0.58, 0.84, cirrus) * smoothstep(0.02, 0.22, dir.y) * (1.0 - uStormFactor * 0.72);
+        vec3 cirrusCol = mix(vec3(0.95, 0.97, 1.0), uSunGlowColor * 1.15, 0.26 + uSunsetFactor * 0.52);
+        cirrusCol = mix(cirrusCol, vec3(0.16, 0.23, 0.34), uNightFactor * 0.86);
+        col = mix(col, cirrusCol, cirrusMask * 0.28);
       }
 
-      col = mix(col, cloudFinal, cloudDensity * mix(0.72, 0.97, max(uStormFactor, uCloudCover * 0.72)));
+      // 3D volumetric cloud slab palette (dark moody undersides, sunlit gold/crimson tops & silver rims)
+      vec3 cloudBaseCol = mix(vec3(0.44, 0.53, 0.66), vec3(0.10, 0.14, 0.21), uStormFactor);
+      cloudBaseCol = mix(cloudBaseCol, vec3(0.32, 0.15, 0.20), uSunsetFactor * (1.0 - uStormFactor * 0.55) * 0.65);
+      cloudBaseCol = mix(cloudBaseCol, vec3(0.05, 0.08, 0.14), uNightFactor * 0.88);
+
+      vec3 cloudTopCol = mix(vec3(1.0, 0.985, 0.96), vec3(0.33, 0.39, 0.48), uStormFactor);
+      vec3 sunsetTop = mix(vec3(1.0, 0.46, 0.22), uSunGlowColor * 1.18, 0.55);
+      cloudTopCol = mix(cloudTopCol, sunsetTop, uSunsetFactor * 0.82 * (1.0 - uStormFactor * 0.62));
+      cloudTopCol = mix(cloudTopCol, vec3(0.17, 0.24, 0.35), uNightFactor * 0.86);
+
+      // Henyey-Greenstein forward scattering phase for silver-lining rims near the sun
+      float hgG = 0.64;
+      float silverPhase = (1.0 - hgG * hgG) / pow(max(0.12, 1.0 + hgG * hgG - 2.0 * hgG * sunDot), 1.5);
+      float silverStrength = clamp(silverPhase * 0.28, 0.0, 2.1) * sunVis;
+
+      vec2 windVec = vec2(cloudDrift, cloudDrift * 0.38);
+      vec2 sunProj = normalize(vec2(sunN.x, sunN.z) + vec2(0.001, 0.001));
+      float coverageThreshold = mix(0.60, 0.24, uCloudCover);
+      float horizonFade = smoothstep(0.012, 0.15, dir.y);
+
+      vec3 accumCloud = vec3(0.0);
+      float transmittance = 1.0;
+
+      // 5 volumetric altitude slices (front-to-back from bottom base h=0.10 to cumulus dome h=0.90)
+      for (int i = 0; i < 5; i++) {
+        if (transmittance < 0.03) break;
+        float h = (float(i) + 0.5) * 0.2; // 0.1, 0.3, 0.5, 0.7, 0.9
+        float slabScale = mix(0.95, 1.72, h);
+        vec2 sampleUV = dir.xz * (perspBase * slabScale) + windVec * (1.0 + h * 0.22);
+
+        // Domain-warped FBM for evolving organic cloud billows
+        vec2 warp = vec2(
+          snoise(sampleUV * 0.45 + vec2(cloudMorph, -cloudMorph * 0.6)),
+          snoise(sampleUV * 0.45 + vec2(4.2 - cloudMorph * 0.5, cloudMorph))
+        ) * 0.24;
+
+        float macro = fbmClouds(sampleUV + warp);
+        // Flat base + cauliflower puffy upper lobes
+        float verticalEnv = smoothstep(0.0, 0.24, h) * (1.0 - smoothstep(0.45, 1.02, h * (0.76 + 0.42 * macro)));
+        float detailErode = (snoise(sampleUV * 3.1 - vec2(cloudMorph * 1.4, 0.0)) * 0.5 + 0.5) * 0.16;
+        float rawDens = macro * (0.62 + 0.58 * verticalEnv) - detailErode * (1.0 - h * 0.35);
+        float sliceDens = smoothstep(coverageThreshold, coverageThreshold + 0.26, rawDens) * horizonFade;
+
+        if (sliceDens > 0.008) {
+          // 1-tap directional optical depth toward sun for 3D self-shadowing
+          float sunProbe = fbmClouds(sampleUV + warp + sunProj * (0.14 + 0.08 * h));
+          float selfShadow = clamp((rawDens - sunProbe) * 2.8 + 0.46, 0.0, 1.0);
+          float verticalLight = mix(0.22, 1.0, h * 0.75 + selfShadow * 0.38);
+          float powder = 1.0 - exp(-sliceDens * 2.4);
+          float lightMix = clamp(verticalLight * (0.58 + 0.42 * powder), 0.0, 1.0);
+
+          vec3 sliceCol = mix(cloudBaseCol, cloudTopCol, lightMix);
+
+          // Silver lining along translucent cloud fringes facing the sun
+          float rimMask = (1.0 - sliceDens * 0.78) * smoothstep(0.15, 0.95, h + 0.25);
+          sliceCol += uSunGlowColor * (silverStrength * rimMask * (0.45 + 0.55 * (1.0 - uSunsetFactor * 0.25)));
+
+          if (uLightningFlash > 0.005) {
+            float boltGlow = pow(max(dot(dir, normalize(uLightningDir)), 0.0), 4.5);
+            vec3 flashCol = vec3(0.74, 0.86, 1.0) * uLightningFlash * (0.35 + boltGlow * 1.75);
+            sliceCol += flashCol * (0.65 - h * 0.32);
+          }
+
+          float stepAlpha = clamp(sliceDens * mix(0.46, 0.68, max(uStormFactor, uCloudCover * 0.72)), 0.0, 0.92);
+          accumCloud += transmittance * sliceCol * stepAlpha;
+          transmittance *= (1.0 - stepAlpha);
+        }
+      }
+
+      float cloudAlpha = 1.0 - transmittance;
+      cloudOcclude = cloudAlpha;
+      col = col * transmittance + accumCloud;
     }
 
     // 4. Subtle Optical Lens Flare when camera looks toward the sun (zero extra render passes)
     float camAlign = smoothstep(0.62, 0.98, dot(camN, sunN));
-    float flareVis = camAlign * sunVis * (1.0 - cloudOcclude * 0.75) * (1.0 - uNightFactor);
+    float flareVis = camAlign * sunVis * (1.0 - cloudOcclude * 0.78) * (1.0 - uNightFactor);
     if (flareVis > 0.005) {
       vec3 ghost1Dir = normalize(2.0 * camN - sunN);
       vec3 ghost2Dir = normalize(mix(sunN, camN, 1.55));
@@ -185,10 +243,12 @@ const SKY_FRAGMENT_SHADER = /* glsl */ `
       col += (uSunGlowColor * (g1 + gRing) + vec3(0.55, 0.82, 1.0) * g2) * flareVis;
     }
 
-    // 5. Seamless Horizon Fog Seam (matches THREE.FogExp2 & ocean GLSL uFogColor exactly at y = 0)
-    float mistBand = (1.0 - smoothstep(0.0, 0.24 + uFogFactor * 0.20, y)) * clamp(uFogFactor * 0.78 + uStormFactor * 0.34, 0.0, 0.92);
-    col = mix(col, uFogColor, mistBand);
-    float horizonLip = 1.0 - smoothstep(0.0, 0.055 + uFogFactor * 0.04, y);
+    // 5. Seamless Atmospheric Horizon Haze Seam (matches ocean atmospheric haze & FogExp2 at y = 0)
+    float atmosHaze = pow(1.0 - smoothstep(0.0, 0.18 + uFogFactor * 0.16, y), 1.65);
+    vec3 hazeTarget = mix(uFogColor, uHorizonColor, 0.22 * (1.0 - uFogFactor));
+    hazeTarget += uSunGlowColor * (solarAzimuth * 0.14 * (1.0 - uNightFactor * 0.9) * (1.0 - uStormFactor * 0.7));
+    col = mix(col, hazeTarget, atmosHaze * clamp(0.62 + uFogFactor * 0.35 + uStormFactor * 0.22, 0.0, 0.96));
+    float horizonLip = 1.0 - smoothstep(0.0, 0.045 + uFogFactor * 0.035, y);
     col = mix(col, uFogColor, horizonLip);
 
     gl_FragColor = vec4(col, 1.0);
@@ -204,6 +264,7 @@ export interface AtmosphereState {
   fogColor: THREE.Color;
   fogDensity: number;
   nightFactor: number;
+  sunsetFactor: number;
   stormWaveScale: number;
   stormFactor: number;
   rainFactor: number;
@@ -214,18 +275,19 @@ export interface AtmosphereState {
   wetness: number;
   coldFactor: number;
   lightningFlash: number;
+  lightningDir: THREE.Vector3;
 }
 
 // Reusable scratch objects (zero per-frame heap allocations inside update loop)
 const _dayZenith = new THREE.Color(0x114c8c);
 const _dayHorizon = new THREE.Color(0x8dc9e6);
-const _sunsetZenith = new THREE.Color(0x272a57);
-const _sunsetHorizon = new THREE.Color(0xf27d3f);
+const _sunsetZenith = new THREE.Color(0x0e2c4a);
+const _sunsetHorizon = new THREE.Color(0xe89a4a);
 const _nightZenith = new THREE.Color(0x040914);
 const _nightHorizon = new THREE.Color(0x0f243d);
 const _stormColor = new THREE.Color(0x1b2430);
 const _stormHorizon = new THREE.Color(0x243040);
-const _fogDayTint = new THREE.Color(0x8da4b2);
+const _fogDayTint = new THREE.Color(0x85a9bd);
 const _fogNightTint = new THREE.Color(0x192534);
 const _arcticDayZ = new THREE.Color(0x527ea3);
 const _arcticNightZ = new THREE.Color(0x091628);
@@ -355,6 +417,7 @@ export class SkyWeatherSystem {
     fogColor: new THREE.Color(0x8dc9e6),
     fogDensity: 0.00048,
     nightFactor: 0,
+    sunsetFactor: 0,
     stormWaveScale: 1.0,
     stormFactor: 0,
     rainFactor: 0,
@@ -365,6 +428,7 @@ export class SkyWeatherSystem {
     wetness: 0,
     coldFactor: 0,
     lightningFlash: 0,
+    lightningDir: new THREE.Vector3(0.4, 0.25, -0.85).normalize(),
   };
 
   constructor(scene: THREE.Scene, isLowSpec: boolean) {
@@ -656,6 +720,7 @@ export class SkyWeatherSystem {
     const sunsetAmount = Math.exp(-Math.pow((sunY - 0.09) / 0.20, 2));
     const nightFactor = 1.0 - dayAmount;
     this.state.nightFactor = nightFactor;
+    this.state.sunsetFactor = sunsetAmount;
 
     // Smooth atmospheric weather front transitions
     const targetStorm = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.56 : weather === 'fog' ? 0.24 : 0.0;
@@ -696,6 +761,7 @@ export class SkyWeatherSystem {
         this.lightningFlash = 1.0;
         this.lightningTimer = 4.0 + Math.random() * 6.5;
         const pan = this.generateLightningBolt(playerPos);
+        this.state.lightningDir.copy(this.lightningDir);
         onThunder?.(pan);
       }
     }

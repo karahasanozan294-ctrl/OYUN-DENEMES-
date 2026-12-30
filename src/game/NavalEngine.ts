@@ -17,7 +17,7 @@ import {
   getCaptainById,
   getShipAbility,
 } from './crewData';
-import { OceanSystem, sampleGerstnerWave } from './ocean';
+import { OceanEnvironmentParams, OceanSystem, SecondaryWakeShip, sampleGerstnerWave } from './ocean';
 import { CombatVfxSystem } from './combatVfx';
 import { RegionConfig, WorldRegionId, getRegionById } from './regions';
 import { BuiltShipModel, buildCompositeShip } from './shipBuilder';
@@ -324,6 +324,7 @@ interface ActiveShip {
   burnTimer?: number;
   burnTickTimer?: number;
   burnDps?: number;
+  bowSplashCd?: number;
 }
 
 interface Projectile {
@@ -592,6 +593,29 @@ export class NavalEngine {
   private volleyResetCd = 0;
   private readonly volleyResetMaxCd = 24;
   private wakeFoamTimer = 0;
+  private secondaryWakePool: SecondaryWakeShip[] = [
+    { x: 0, z: 0, fwdX: 0, fwdZ: -1, halfWidth: 2.5, halfLength: 9, speedRatio: 0 },
+    { x: 0, z: 0, fwdX: 0, fwdZ: -1, halfWidth: 2.5, halfLength: 9, speedRatio: 0 },
+    { x: 0, z: 0, fwdX: 0, fwdZ: -1, halfWidth: 2.5, halfLength: 9, speedRatio: 0 },
+  ];
+  private oceanEnvParams: OceanEnvironmentParams = {
+    stormScale: 1.0,
+    sunDir: new THREE.Vector3(0.5, 0.6, 0.4).normalize(),
+    moonDir: new THREE.Vector3(-0.4, 0.5, -0.5).normalize(),
+    sunColor: new THREE.Color(0xfff1d6),
+    skyHorizon: new THREE.Color(0x8ecae6),
+    skyZenith: new THREE.Color(0x1d5b8c),
+    fogColor: new THREE.Color(0x8dc9e6),
+    fogDensity: 0.00048,
+    nightFactor: 0,
+    sunsetFactor: 0,
+    stormFactor: 0,
+    rainIntensity: 0,
+    cloudCover: 0.24,
+    fogFactor: 0,
+    lightningFlash: 0,
+    lightningDir: new THREE.Vector3(0.4, 0.25, -0.85).normalize(),
+  };
   private warDrumTimer = 0;
   private foghornCooldown = 0;
   private foghornWasNearBoss = false;
@@ -1346,7 +1370,9 @@ export class NavalEngine {
     this.ocean.setRegionColors(
       this.currentRegion.oceanDeepHex,
       this.currentRegion.oceanShallowHex,
-      this.currentRegion.oceanCrestHex
+      this.currentRegion.oceanCrestHex,
+      this.currentRegion.oceanClarity,
+      this.currentRegion.oceanColdReflect
     );
     this.scene.add(this.ocean.seabedMesh);
     this.scene.add(this.ocean.mesh);
@@ -2615,7 +2641,9 @@ export class NavalEngine {
     this.ocean.setRegionColors(
       nextRegion.oceanDeepHex,
       nextRegion.oceanShallowHex,
-      nextRegion.oceanCrestHex
+      nextRegion.oceanCrestHex,
+      nextRegion.oceanClarity,
+      nextRegion.oceanColdReflect
     );
     this.ocean.setIslands(this.world.islands, nextRegion.spawnX, nextRegion.spawnZ);
     this.weather = nextRegion.defaultWeather;
@@ -3170,7 +3198,9 @@ export class NavalEngine {
     this.abilityCd = this.getShipAbilityMaxCd();
     this.audio.playAbilityActivate(ability.icon);
 
-    const stormScale = this.weather === 'storm' ? 1.85 : this.weather === 'rain' ? 1.25 : 1.0;
+    const stormScale =
+      (this.weather === 'storm' ? 1.85 : this.weather === 'rain' ? 1.25 : 1.0) *
+      this.currentRegion.oceanWaveBoost;
     const wy = sampleGerstnerWave(ship.x, ship.z, this.clock.elapsedTime, stormScale).height;
 
     if (ability.instantHealPct > 0) {
@@ -3820,6 +3850,24 @@ export class NavalEngine {
       this.inHostilePortRange = this.portCities.isNearAnyHostilePort(this.playerShip.x, this.playerShip.z);
     }
 
+    const regionWaveScale = atm.stormWaveScale * this.currentRegion.oceanWaveBoost;
+    const env = this.oceanEnvParams;
+    env.sunDir.copy(atm.sunDir);
+    env.moonDir.copy(atm.moonDir);
+    env.sunColor.copy(atm.sunColor);
+    env.skyHorizon.copy(atm.skyHorizon);
+    env.skyZenith.copy(atm.skyZenith);
+    env.fogColor.copy(atm.fogColor);
+    env.fogDensity = atm.fogDensity;
+    env.nightFactor = atm.nightFactor;
+    env.sunsetFactor = atm.sunsetFactor;
+    env.stormFactor = atm.stormFactor;
+    env.rainIntensity = atm.rainFactor;
+    env.cloudCover = atm.cloudCover;
+    env.fogFactor = atm.fogFactor;
+    env.lightningFlash = atm.lightningFlash;
+    env.lightningDir.copy(atm.lightningDir);
+
     if (this.shipyardMode || this.portModalOpen) {
       // Ensure legendary battle music stops cleanly when entering Shipyard or Port menu
       if (this.bossMusic.isPlaying) {
@@ -3834,11 +3882,14 @@ export class NavalEngine {
       } else {
         this.playerShip.sailDeploy = THREE.MathUtils.damp(this.playerShip.sailDeploy, 0.0, 4.5, dt);
       }
-      this.applyShipWavePhysics(this.playerShip, dt, elapsed, atm.stormWaveScale * 0.55, atm.nightFactor, 0);
+      const dockedWaveScale = regionWaveScale * 0.55;
+      env.stormScale = dockedWaveScale;
+      this.applyShipWavePhysics(this.playerShip, dt, elapsed, dockedWaveScale, atm.nightFactor, 0);
       this.world.updateWind(elapsed, Math.min(1.0, atm.stormFactor * atm.windGust), atm.nightFactor);
 
       const playerFwdX = -Math.sin(this.playerShip.heading);
       const playerFwdZ = -Math.cos(this.playerShip.heading);
+      this.ocean.setOtherShipWakes(this.secondaryWakePool, 0);
       this.ocean.update(
         elapsed,
         this.playerShip.x,
@@ -3848,24 +3899,14 @@ export class NavalEngine {
         0,
         this.playerShip.spec.hullWidth * 0.5,
         this.playerShip.spec.hullLength * 0.5,
-        atm.stormWaveScale * 0.55,
-        atm.sunDir,
-        atm.moonDir,
-        atm.sunColor,
-        atm.skyHorizon,
-        atm.skyZenith,
-        atm.fogColor,
-        atm.fogDensity,
-        atm.nightFactor,
-        atm.stormFactor,
-        atm.rainFactor
+        env
       );
 
       const windSpeed = (3.6 + atm.stormFactor * 11.5) * atm.windGust;
       this.vfx.update(
         dt,
         elapsed,
-        atm.stormWaveScale * 0.55,
+        dockedWaveScale,
         Math.sin(this.windDirAngle) * windSpeed,
         -Math.cos(this.windDirAngle) * windSpeed,
         atm.fogColor,
@@ -3875,7 +3916,8 @@ export class NavalEngine {
       );
       this.updateCamera(dt);
     } else {
-      this.updatePlayerShip(dt, elapsed, atm.stormWaveScale, atm.nightFactor);
+      env.stormScale = regionWaveScale;
+      this.updatePlayerShip(dt, elapsed, regionWaveScale, atm.nightFactor);
 
       // Stream infinite ocean island sectors around the player & keep nearest shores synced
       if (this.world.update(this.playerShip.x, this.playerShip.z)) {
@@ -3886,6 +3928,46 @@ export class NavalEngine {
       const playerFwdX = -Math.sin(this.playerShip.heading);
       const playerFwdZ = -Math.cos(this.playerShip.heading);
       const playerSpeedRatio = this.playerShip.speed / Math.max(1, this.playerShip.stats.maxSpeed);
+
+      let wakeCount = 0;
+      for (let ei = 0; ei < this.enemies.length && wakeCount < 3; ei++) {
+        const e = this.enemies[ei];
+        if (e.sinking) continue;
+        const sr = e.speed / Math.max(1, e.stats.maxSpeed);
+        if (sr < 0.08) continue;
+        const dSq =
+          (e.x - this.playerShip.x) * (e.x - this.playerShip.x) +
+          (e.z - this.playerShip.z) * (e.z - this.playerShip.z);
+        if (dSq > 380 * 380) continue;
+        const slot = this.secondaryWakePool[wakeCount++];
+        slot.x = e.x;
+        slot.z = e.z;
+        slot.fwdX = -Math.sin(e.heading);
+        slot.fwdZ = -Math.cos(e.heading);
+        slot.halfWidth = e.spec.hullWidth * 0.5;
+        slot.halfLength = e.spec.hullLength * 0.5;
+        slot.speedRatio = sr;
+      }
+      for (let ai = 0; ai < this.allies.length && wakeCount < 3; ai++) {
+        const a = this.allies[ai];
+        if (a.sinking) continue;
+        const sr = a.speed / Math.max(1, a.stats.maxSpeed);
+        if (sr < 0.08) continue;
+        const dSq =
+          (a.x - this.playerShip.x) * (a.x - this.playerShip.x) +
+          (a.z - this.playerShip.z) * (a.z - this.playerShip.z);
+        if (dSq > 340 * 340) continue;
+        const slot = this.secondaryWakePool[wakeCount++];
+        slot.x = a.x;
+        slot.z = a.z;
+        slot.fwdX = -Math.sin(a.heading);
+        slot.fwdZ = -Math.cos(a.heading);
+        slot.halfWidth = a.spec.hullWidth * 0.5;
+        slot.halfLength = a.spec.hullLength * 0.5;
+        slot.speedRatio = sr;
+      }
+      this.ocean.setOtherShipWakes(this.secondaryWakePool, wakeCount);
+
       this.ocean.update(
         elapsed,
         this.playerShip.x,
@@ -3895,17 +3977,7 @@ export class NavalEngine {
         playerSpeedRatio,
         this.playerShip.spec.hullWidth * 0.5,
         this.playerShip.spec.hullLength * 0.5,
-        atm.stormWaveScale,
-        atm.sunDir,
-        atm.moonDir,
-        atm.sunColor,
-        atm.skyHorizon,
-        atm.skyZenith,
-        atm.fogColor,
-        atm.fogDensity,
-        atm.nightFactor,
-        atm.stormFactor,
-        atm.rainFactor
+        env
       );
 
       this.sailChangeAnimTimer = Math.max(0, this.sailChangeAnimTimer - dt);
@@ -3923,8 +3995,8 @@ export class NavalEngine {
         atm.fogColor
       );
 
-      this.updateAllies(dt, elapsed, atm.stormWaveScale, atm.nightFactor);
-      this.updateEnemies(dt, elapsed, atm.stormWaveScale, atm.nightFactor);
+      this.updateAllies(dt, elapsed, regionWaveScale, atm.nightFactor);
+      this.updateEnemies(dt, elapsed, regionWaveScale, atm.nightFactor);
 
       this.volleyResetCd = Math.max(0, this.volleyResetCd - dt);
       this.foghornCooldown = Math.max(0, this.foghornCooldown - dt);
@@ -4046,7 +4118,7 @@ export class NavalEngine {
         this.wakeFoamTimer = this.isLowSpec ? 0.16 : 0.105;
         const pSpdR = this.playerShip.speed / Math.max(1, this.playerShip.stats.maxSpeed);
         if (!this.playerShip.sinking && pSpdR > 0.14) {
-          const wy = sampleGerstnerWave(this.playerShip.x, this.playerShip.z, elapsed, atm.stormWaveScale).height;
+          const wy = sampleGerstnerWave(this.playerShip.x, this.playerShip.z, elapsed, regionWaveScale).height;
           this.vfx.spawnShipWakeFoam(
             this.playerShip.x,
             wy,
@@ -4065,7 +4137,7 @@ export class NavalEngine {
           if (sr < 0.18) continue;
           const d = Math.hypot(a.x - this.playerShip.x, a.z - this.playerShip.z);
           if (d > 260) continue;
-          const wy = sampleGerstnerWave(a.x, a.z, elapsed, atm.stormWaveScale).height;
+          const wy = sampleGerstnerWave(a.x, a.z, elapsed, regionWaveScale).height;
           this.vfx.spawnShipWakeFoam(
             a.x,
             wy,
@@ -4084,7 +4156,7 @@ export class NavalEngine {
           if (sr < 0.16) continue;
           const d = Math.hypot(e.x - this.playerShip.x, e.z - this.playerShip.z);
           if (d > 290) continue;
-          const wy = sampleGerstnerWave(e.x, e.z, elapsed, atm.stormWaveScale).height;
+          const wy = sampleGerstnerWave(e.x, e.z, elapsed, regionWaveScale).height;
           this.vfx.spawnShipWakeFoam(
             e.x,
             wy,
@@ -4167,7 +4239,7 @@ export class NavalEngine {
       }
 
       this.updateQueuedShots(dt);
-      this.updateProjectiles(dt, elapsed, atm.stormWaveScale);
+      this.updateProjectiles(dt, elapsed, regionWaveScale);
 
       const windSpeed = (3.6 + atm.stormFactor * 11.5) * atm.windGust;
       const vfxWindX = Math.sin(this.windDirAngle) * windSpeed;
@@ -4175,7 +4247,7 @@ export class NavalEngine {
       this.vfx.update(
         dt,
         elapsed,
-        atm.stormWaveScale,
+        regionWaveScale,
         vfxWindX,
         vfxWindZ,
         atm.fogColor,
@@ -4184,8 +4256,8 @@ export class NavalEngine {
         atm.nightFactor
       );
 
-      this.updateLoots(dt, elapsed, atm.stormWaveScale);
-      this.updateAimIndicators(elapsed, atm.stormWaveScale);
+      this.updateLoots(dt, elapsed, regionWaveScale);
+      this.updateAimIndicators(elapsed, regionWaveScale);
       this.updateCamera(dt);
     }
 
@@ -4785,18 +4857,24 @@ export class NavalEngine {
     const halfL = ship.spec.hullLength * 0.4;
     const halfW = ship.spec.hullWidth * 0.4;
 
+    const centerS = sampleGerstnerWave(ship.x, ship.z, elapsed, stormScale);
     const bowS = sampleGerstnerWave(ship.x + fwdX * halfL, ship.z + fwdZ * halfL, elapsed, stormScale);
     const sternS = sampleGerstnerWave(ship.x - fwdX * halfL, ship.z - fwdZ * halfL, elapsed, stormScale);
     const portS = sampleGerstnerWave(ship.x - rightX * halfW, ship.z - rightZ * halfW, elapsed, stormScale);
     const starS = sampleGerstnerWave(ship.x + rightX * halfW, ship.z + rightZ * halfW, elapsed, stormScale);
 
-    const avgY = (bowS.height + sternS.height + portS.height + starS.height) * 0.25;
+    const avgY = (bowS.height + sternS.height + portS.height + starS.height + centerS.height) * 0.2;
     const speedRatio = THREE.MathUtils.clamp(ship.speed / Math.max(1, ship.stats.maxSpeed), 0, 1);
     const gentlePitchSway = Math.sin(elapsed * 1.15 + ship.id * 1.7) * 0.012;
     const gentleRollSway = Math.cos(elapsed * 0.92 + ship.id * 2.3) * 0.018;
     const bowPlaningLift = speedRatio * 0.024;
-    const targetPitch = Math.atan2(bowS.height - sternS.height, halfL * 2) * 0.85 + gentlePitchSway + bowPlaningLift;
-    const targetRoll = Math.atan2(portS.height - starS.height, halfW * 2) * 0.85 + gentleRollSway;
+    // Blend 4-point hull slope with analytical Gerstner wave normal for crisp colliding-swell pitch & roll
+    const hullPitchSlope = Math.atan2(bowS.height - sternS.height, halfL * 2);
+    const normalPitchSlope = Math.asin(THREE.MathUtils.clamp(-(centerS.normalX * fwdX + centerS.normalZ * fwdZ), -0.45, 0.45));
+    const hullRollSlope = Math.atan2(portS.height - starS.height, halfW * 2);
+    const normalRollSlope = Math.asin(THREE.MathUtils.clamp(centerS.normalX * rightX + centerS.normalZ * rightZ, -0.45, 0.45));
+    const targetPitch = (hullPitchSlope * 0.72 + normalPitchSlope * 0.28) * 0.92 + gentlePitchSway + bowPlaningLift;
+    const targetRoll = (hullRollSlope * 0.68 + normalRollSlope * 0.32) * 0.92 + gentleRollSway;
 
     const atmState = this.skyWeather.state;
     const windVecX = Math.sin(this.windDirAngle);
@@ -4839,9 +4917,56 @@ export class NavalEngine {
     // Negative Z-rotation heels starboard (+X) down into the waves
     const damageListRoll = -listDir * heavyDmgFrac * 0.19;
 
-    // Seat hull authentically along its copper waterline + flooding draft when <40% HP
+    // Seat hull authentically along its copper waterline + horizontal Gerstner wave surge + flooding draft when <40% HP
     const waterlineSeat = Math.max(0.10, ship.spec.hullHeight * 0.042) + floodDraft;
-    ship.model.root.position.set(ship.x, avgY - waterlineSeat + speedRatio * 0.05, ship.z);
+    ship.model.root.position.set(
+      ship.x + centerS.dispX * 0.14,
+      avgY - waterlineSeat + speedRatio * 0.05,
+      ship.z + centerS.dispZ * 0.14
+    );
+
+    // Bow wave slam spray & white water droplets when prow slices through a steep crest
+    ship.bowSplashCd = Math.max(0, (ship.bowSplashCd || 0) - dt);
+    if (
+      !ship.sinking &&
+      !this.shipyardMode &&
+      !this.portModalOpen &&
+      speedRatio > 0.22 &&
+      ship.bowSplashCd <= 0
+    ) {
+      const bowCrestDelta = bowS.height - centerS.height;
+      if (bowS.height > 0.28 || bowCrestDelta > 0.14) {
+        const distSqToPlayer = ship.isPlayer
+          ? 0
+          : (ship.x - this.playerShip.x) * (ship.x - this.playerShip.x) +
+            (ship.z - this.playerShip.z) * (ship.z - this.playerShip.z);
+        if (distSqToPlayer < 250 * 250) {
+          const shipScale = ship.legendaryScale || 1.0;
+          const impactStrength = Math.min(
+            1.6,
+            0.35 +
+              Math.max(0, bowCrestDelta) * 1.9 +
+              Math.max(0, bowS.height - 0.22) * 0.95 +
+              bowS.crest * 0.65 +
+              speedRatio * 0.32
+          );
+          const prowScale = halfL * 1.18 * shipScale;
+          this.vfx.spawnBowWaveSplash(
+            ship.x + fwdX * prowScale,
+            bowS.height,
+            ship.z + fwdZ * prowScale,
+            fwdX,
+            fwdZ,
+            rightX,
+            rightZ,
+            impactStrength,
+            shipScale,
+            atmState.coldFactor
+          );
+          ship.bowSplashCd = (this.isLowSpec ? 0.56 : 0.38) + Math.random() * 0.28;
+        }
+      }
+    }
     ship.model.root.rotation.order = 'YXZ';
     ship.model.root.rotation.y = ship.heading;
     ship.model.root.rotation.x = THREE.MathUtils.damp(

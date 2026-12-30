@@ -1262,6 +1262,118 @@ export class CombatVfxSystem {
   }
 
   /**
+   * High-energy bow wave slam droplets & aerated sea spray mist when a ship's prow
+   * slices through or crashes down onto a large Gerstner wave crest.
+   */
+  public spawnBowWaveSplash(
+    x: number,
+    waterY: number,
+    z: number,
+    fwdX: number,
+    fwdZ: number,
+    rightX: number,
+    rightZ: number,
+    impactStrength: number,
+    shipScale = 1.0,
+    coldFactor = 0
+  ): void {
+    const strength = Math.min(1.6, Math.max(0.35, impactStrength));
+    const sc = Math.min(1.9, Math.max(0.75, shipScale));
+    const rTint = 0.90 + coldFactor * 0.06;
+    const gTint = 0.96 + coldFactor * 0.02;
+
+    // 1. Central vertical aerated prow plume (vAspect > 1.7 uses tapering column shader)
+    const plume = this.acquireParticle();
+    plume.x = x + fwdX * 0.45 * sc;
+    plume.y = waterY + 0.35;
+    plume.z = z + fwdZ * 0.45 * sc;
+    plume.vx = fwdX * (1.2 + strength * 1.4);
+    plume.vy = (4.2 + strength * 3.8) * Math.min(1.35, sc * 0.65 + 0.35);
+    plume.vz = fwdZ * (1.2 + strength * 1.4);
+    plume.age = 0;
+    plume.maxAge = 0.44 + strength * 0.16;
+    const plumeW = (1.15 + strength * 0.45) * sc;
+    const plumeH = (2.6 + strength * 1.2) * sc;
+    plume.startScaleX = plumeW * 0.72;
+    plume.endScaleX = plumeW * 1.45;
+    plume.startScaleY = plumeH * 0.65;
+    plume.endScaleY = plumeH * 1.55;
+    plume.rot = (Math.random() - 0.5) * 0.22;
+    plume.rotVel = (Math.random() - 0.5) * 0.4;
+    plume.startOpacity = Math.min(0.82, 0.42 + strength * 0.28);
+    plume.r = rTint;
+    plume.g = gTint;
+    plume.b = 1.0;
+    plume.gravity = 10.5;
+    plume.drag = 1.5;
+    plume.windFollow = 0.22;
+    plume.kind = KIND_WATER;
+
+    // 2. Arcing white water droplets bursting port & starboard off the cutwater
+    const dropCount = this.maxParticles <= 540 ? 5 : 8;
+    for (let i = 0; i < dropCount; i++) {
+      const p = this.acquireParticle();
+      const side = i % 2 === 0 ? 1 : -1;
+      const spread = (0.35 + Math.random() * 1.15) * sc;
+      p.x = x + rightX * side * spread + fwdX * (Math.random() * 0.9 * sc);
+      p.y = waterY + 0.25 + Math.random() * 0.4;
+      p.z = z + rightZ * side * spread + fwdZ * (Math.random() * 0.9 * sc);
+      const outVel = (2.4 + Math.random() * 3.8 + strength * 1.8) * Math.min(1.4, sc * 0.6 + 0.4);
+      const fwdVel = (1.5 + Math.random() * 2.4) * strength;
+      p.vx = rightX * side * outVel + fwdX * fwdVel;
+      p.vy = (3.8 + Math.random() * 4.4 + strength * 2.2) * Math.min(1.3, sc * 0.5 + 0.5);
+      p.vz = rightZ * side * outVel + fwdZ * fwdVel;
+      p.age = 0;
+      p.maxAge = 0.48 + Math.random() * 0.34;
+      const dSize = (0.42 + Math.random() * 0.48) * sc;
+      p.startScaleX = dSize;
+      p.endScaleX = dSize * 1.75;
+      p.startScaleY = dSize * 1.1;
+      p.endScaleY = dSize * 1.65;
+      p.rot = Math.random() * Math.PI * 2;
+      p.rotVel = (Math.random() - 0.5) * 2.8;
+      p.startOpacity = Math.min(0.88, 0.55 + Math.random() * 0.3);
+      p.r = rTint;
+      p.g = gTint;
+      p.b = 1.0;
+      p.gravity = 13.5;
+      p.drag = 0.9;
+      p.windFollow = 0.35;
+      p.kind = KIND_WATER;
+    }
+
+    // 3. Soft sea-spray mist clouds lingering briefly over the prow
+    const mistCount = this.maxParticles <= 540 ? 1 : 2;
+    for (let i = 0; i < mistCount; i++) {
+      const m = this.acquireParticle();
+      const side = i === 0 ? -1 : 1;
+      m.x = x + rightX * side * 0.8 * sc;
+      m.y = waterY + 0.85;
+      m.z = z + rightZ * side * 0.8 * sc;
+      m.vx = rightX * side * (1.8 + strength) + (Math.random() - 0.5) * 1.2;
+      m.vy = 1.8 + strength * 1.4;
+      m.vz = rightZ * side * (1.8 + strength) + (Math.random() - 0.5) * 1.2;
+      m.age = 0;
+      m.maxAge = 0.65 + strength * 0.25;
+      const mSc = (1.35 + strength * 0.55) * sc;
+      m.startScaleX = mSc * 0.8;
+      m.endScaleX = mSc * 2.6;
+      m.startScaleY = mSc * 0.7;
+      m.endScaleY = mSc * 2.1;
+      m.rot = Math.random() * Math.PI * 2;
+      m.rotVel = (Math.random() - 0.5) * 0.8;
+      m.startOpacity = 0.32 + strength * 0.14;
+      m.r = rTint;
+      m.g = gTint;
+      m.b = 1.0;
+      m.gravity = 2.4;
+      m.drag = 2.4;
+      m.windFollow = 0.75;
+      m.kind = KIND_WATER;
+    }
+  }
+
+  /**
    * Pooled hull/deck damage smoke:
    * - <70% HP (!heavy): thin rising grey smoke wisps
    * - <40% HP (heavy): thick dense dark charcoal smoke plumes

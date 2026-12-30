@@ -776,16 +776,24 @@ export const GameHUD: React.FC<GameHUDProps> = ({
 
       {/* Atmosphere / Weather / Graphics Drawer */}
       {showAtmosphere && !hideHud && (
-        <div className="hud-safe-drawer pointer-events-auto absolute z-30 w-72 sm:w-80 overflow-y-auto rounded-2xl border border-amber-500/30 bg-[#081523]/95 p-4 shadow-2xl space-y-3.5">
-          <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onWheel={(e) => e.stopPropagation()}
+          className="hud-safe-drawer pointer-events-auto absolute z-30 flex w-72 sm:w-80 flex-col overflow-hidden rounded-2xl border border-amber-500/30 bg-[#081523]/95 shadow-2xl"
+        >
+          <div className="flex shrink-0 items-center justify-between border-b border-slate-800 bg-[#081523] px-3.5 py-2.5">
             <span className="font-display text-sm font-bold text-amber-100">Atmosfer & Grafik</span>
-            <button onClick={() => setShowAtmosphere(false)} className="text-xs text-slate-400 hover:text-white">
+            <button
+              onClick={() => setShowAtmosphere(false)}
+              className="min-h-[28px] rounded px-2 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+            >
               Kapat
             </button>
           </div>
 
+          <div className="hud-drawer-scroll custom-scroll flex-1 min-h-0 overflow-y-auto px-3.5 py-3 pb-5 space-y-3">
           <div>
-            <div className="flex items-center justify-between text-xs mb-1.5">
+            <div className="flex items-center justify-between text-xs mb-1">
               <span className="font-medium text-slate-300">
                 Hava: {getWeatherLabel(hud.weather, hud.inIceZone)}
               </span>
@@ -808,14 +816,14 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   key={id}
                   onClick={() => onChangeWeather(id, false)}
-                  className={`flex min-h-[40px] items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`flex min-h-[36px] items-center gap-2 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
                     hud.weather === id
                       ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                       : 'border-slate-800 bg-slate-900/70 text-slate-300 hover:border-slate-700'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5 shrink-0" />
-                  <span>{label}</span>
+                  <span className="truncate">{label}</span>
                 </button>
               ))}
             </div>
@@ -842,7 +850,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               onChange={(e) => onChangeTime(parseFloat(e.target.value), false)}
               className="w-full accent-amber-400"
             />
-            <div className="mt-1.5 grid grid-cols-4 gap-1">
+            <div className="mt-1 grid grid-cols-4 gap-1">
               {[
                 { label: 'Şafak', t: 0.27 },
                 { label: 'Öğle', t: 0.5 },
@@ -852,7 +860,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 <button
                   key={p.label}
                   onClick={() => onChangeTime(p.t, false)}
-                  className="min-h-[32px] rounded bg-slate-800/90 text-[11px] text-slate-200 hover:bg-slate-700"
+                  className="min-h-[30px] rounded bg-slate-800/90 text-[10.5px] text-slate-200 hover:bg-slate-700 whitespace-nowrap"
                 >
                   {p.label}
                 </button>
@@ -878,7 +886,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                 QUALITY_TIERS.findIndex((t) => t.id === activeProfile.id)
               );
               return (
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-medium text-slate-300">
                       Grafik Kalitesi:{' '}
@@ -927,7 +935,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                         <button
                           key={tier.id}
                           onClick={() => onChangeQuality(tier.id)}
-                          className={`min-h-[32px] rounded-lg border px-1.5 text-[11px] font-semibold transition-colors ${
+                          className={`min-h-[32px] rounded-lg border px-1.5 py-1 text-[10.5px] font-semibold transition-colors whitespace-nowrap truncate ${
                             selected
                               ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                               : activeAuto
@@ -1710,6 +1718,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               </button>
             )}
             <PWAInstallButton />
+          </div>
           </div>
         </div>
       )}

@@ -64,7 +64,7 @@ export const COLOR_GRADE_PRESETS: ColorGradePresetSpec[] = [
     saturation: 1.04,
     filmicCurve: 0.42,
     defaultTemp: 0.14,
-    defaultTint: 0.02,
+    defaultTint: -0.01,
     defaultShadowLift: -0.03,
   },
   {
@@ -222,7 +222,7 @@ export const ENHANCEMENT_PRESETS: Record<GraphicsEnhancementMode, GraphicsEnhanc
     colorGradePreset: 'black_flag',
     gradeIntensity: 1.0,
     temperature: 0.14,
-    tint: 0.02,
+    tint: -0.01,
     shadowLift: -0.03,
   },
   resynced: {
