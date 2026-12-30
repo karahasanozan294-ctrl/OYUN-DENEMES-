@@ -289,6 +289,13 @@ interface PooledDebris {
   isBarrel: boolean;
 }
 
+interface PooledFlashLight {
+  light: THREE.PointLight;
+  age: number;
+  maxAge: number;
+  peakIntensity: number;
+}
+
 const VORTEX_VERTEX_SHADER = /* glsl */ `
   attribute vec3 aPos;
   attribute float aScale;
@@ -444,6 +451,9 @@ export class CombatVfxSystem {
   private wreckWoodMat: THREE.MeshStandardMaterial;
   private barrelMesh: THREE.InstancedMesh;
   private plankMesh: THREE.InstancedMesh;
+
+  private flashLights: PooledFlashLight[];
+  private flashLightCursor = 0;
 
   constructor(scene: THREE.Scene, isLowSpec: boolean) {
     // 1. Pre-allocate Pooled Billboard Particle System (single draw call)
@@ -724,6 +734,20 @@ export class CombatVfxSystem {
     this.plankMesh.count = 0;
     this.plankMesh.frustumCulled = false;
     scene.add(this.plankMesh);
+
+    // 5. Pre-allocate Pooled PointLights for Muzzle Blasts & Heavy Hull Impacts (zero mid-battle light creation)
+    const flashLightCount = isLowSpec ? 2 : 3;
+    this.flashLights = new Array<PooledFlashLight>(flashLightCount);
+    for (let i = 0; i < flashLightCount; i++) {
+      const light = new THREE.PointLight(0xffa438, 0, 56, 1.45);
+      scene.add(light);
+      this.flashLights[i] = {
+        light,
+        age: 0,
+        maxAge: 0,
+        peakIntensity: 0,
+      };
+    }
   }
 
   private acquireParticle(): PooledParticle {
@@ -788,7 +812,38 @@ export class CombatVfxSystem {
   }
 
   /**
-   * Muzzle ignition orange flash + wind-drifted volumetric grey gunpowder smoke clouds.
+   * Triggers a pooled transient PointLight flash at muzzle or impact point (zero allocations).
+   */
+  public triggerFlashLight(
+    x: number,
+    y: number,
+    z: number,
+    peakIntensity = 12,
+    duration = 0.14,
+    colorHex = 0xffa438
+  ): void {
+    if (this.flashLights.length === 0) return;
+    let slot: PooledFlashLight | null = null;
+    for (let i = 0; i < this.flashLights.length; i++) {
+      if (this.flashLights[i].maxAge <= 0) {
+        slot = this.flashLights[i];
+        break;
+      }
+    }
+    if (!slot) {
+      slot = this.flashLights[this.flashLightCursor];
+      this.flashLightCursor = (this.flashLightCursor + 1) % this.flashLights.length;
+    }
+    slot.light.position.set(x, y, z);
+    slot.light.color.setHex(colorHex);
+    slot.light.intensity = peakIntensity;
+    slot.peakIntensity = peakIntensity;
+    slot.age = 0;
+    slot.maxAge = duration;
+  }
+
+  /**
+   * Muzzle ignition bright yellow-orange flash + layered dark/white wind-drifted gunpowder smoke clouds.
    */
   public spawnMuzzleBlast(
     x: number,
@@ -802,54 +857,79 @@ export class CombatVfxSystem {
     shipVelZ = 0,
     heavy = false
   ): void {
-    // 1. Bright orange/amber muzzle flash core + directional burst
+    const lowBudget = this.maxParticles <= 540;
+
+    // 1. Bright yellow-white inner core + orange outer muzzle flash flare
+    const core = this.acquireParticle();
+    core.x = x + dirX * 0.24;
+    core.y = y + dirY * 0.12;
+    core.z = z + dirZ * 0.24;
+    core.vx = shipVelX * 0.45 + dirX * 3.6;
+    core.vy = dirY * 2.0 + 0.6;
+    core.vz = shipVelZ * 0.45 + dirZ * 3.6;
+    core.age = 0;
+    core.maxAge = heavy ? 0.11 : 0.085;
+    core.startScaleX = scale * 1.15;
+    core.endScaleX = scale * 1.75;
+    core.startScaleY = scale * 1.15;
+    core.endScaleY = scale * 1.75;
+    core.rot = Math.random() * Math.PI * 2;
+    core.rotVel = (Math.random() - 0.5) * 5.0;
+    core.startOpacity = 1.0;
+    core.r = 3.1;
+    core.g = 2.35;
+    core.b = 0.92;
+    core.gravity = 0;
+    core.drag = 4.0;
+    core.windFollow = 0.04;
+    core.kind = KIND_FIRE_SPARK;
+
     const flash = this.acquireParticle();
-    flash.x = x + dirX * 0.28;
-    flash.y = y + dirY * 0.15;
-    flash.z = z + dirZ * 0.28;
-    flash.vx = shipVelX * 0.45 + dirX * 4.2;
-    flash.vy = dirY * 2.5 + 0.8;
-    flash.vz = shipVelZ * 0.45 + dirZ * 4.2;
+    flash.x = x + dirX * 0.48;
+    flash.y = y + dirY * 0.18;
+    flash.z = z + dirZ * 0.48;
+    flash.vx = shipVelX * 0.45 + dirX * 5.2;
+    flash.vy = dirY * 2.6 + 0.8;
+    flash.vz = shipVelZ * 0.45 + dirZ * 5.2;
     flash.age = 0;
-    flash.maxAge = heavy ? 0.15 : 0.115;
-    flash.startScaleX = scale * 1.45;
-    flash.endScaleX = scale * 2.25;
-    flash.startScaleY = scale * 1.45;
-    flash.endScaleY = scale * 2.25;
+    flash.maxAge = heavy ? 0.16 : 0.12;
+    flash.startScaleX = scale * 1.55;
+    flash.endScaleX = scale * 2.45;
+    flash.startScaleY = scale * 1.55;
+    flash.endScaleY = scale * 2.45;
     flash.rot = Math.random() * Math.PI * 2;
     flash.rotVel = (Math.random() - 0.5) * 4.0;
-    flash.startOpacity = 0.98;
-    // HDR > 1.26 triggers natural UnrealBloomPass halo on muzzle flash
+    flash.startOpacity = 0.94;
     flash.r = 2.65;
-    flash.g = 1.22;
-    flash.b = 0.24;
+    flash.g = 1.12;
+    flash.b = 0.22;
     flash.gravity = 0;
-    flash.drag = 3.5;
-    flash.windFollow = 0.05;
+    flash.drag = 3.4;
+    flash.windFollow = 0.06;
     flash.kind = KIND_FIRE_SPARK;
 
     // 2. Forward ember sparks spraying from cannon mouth
-    const sparkCount = heavy ? 4 : 2;
+    const sparkCount = lowBudget ? 1 : heavy ? 3 : 2;
     for (let i = 0; i < sparkCount; i++) {
       const sp = this.acquireParticle();
-      sp.x = x + dirX * 0.35;
+      sp.x = x + dirX * 0.38;
       sp.y = y;
-      sp.z = z + dirZ * 0.35;
-      const spd = (14 + Math.random() * 14) * (heavy ? 1.25 : 1.0);
+      sp.z = z + dirZ * 0.38;
+      const spd = (15 + Math.random() * 14) * (heavy ? 1.25 : 1.0);
       sp.vx = shipVelX * 0.3 + dirX * spd + (Math.random() - 0.5) * 6.5;
       sp.vy = dirY * spd * 0.4 + 1.8 + Math.random() * 4.5;
       sp.vz = shipVelZ * 0.3 + dirZ * spd + (Math.random() - 0.5) * 6.5;
       sp.age = 0;
       sp.maxAge = 0.16 + Math.random() * 0.12;
-      sp.startScaleX = 0.32 * scale;
+      sp.startScaleX = 0.34 * scale;
       sp.endScaleX = 0.08;
-      sp.startScaleY = 0.65 * scale;
+      sp.startScaleY = 0.68 * scale;
       sp.endScaleY = 0.15;
       sp.rot = Math.random() * Math.PI * 2;
       sp.rotVel = (Math.random() - 0.5) * 14;
-      sp.startOpacity = 0.95;
-      sp.r = 2.4;
-      sp.g = 1.05 + Math.random() * 0.35;
+      sp.startOpacity = 0.96;
+      sp.r = 2.5;
+      sp.g = 1.08 + Math.random() * 0.35;
       sp.b = 0.22;
       sp.gravity = 14;
       sp.drag = 2.5;
@@ -857,35 +937,39 @@ export class CombatVfxSystem {
       sp.kind = KIND_FIRE_SPARK;
     }
 
-    // 3. Billowing volumetric grey gunpowder smoke clouds rising & drifting with wind
-    const smokeCount = heavy ? 4 : 3;
+    // 3. Layered dark-grey ignition smoke + pale white/grey billowing gunpowder clouds drifting in wind
+    const smokeCount = lowBudget ? (heavy ? 3 : 2) : heavy ? 4 : 3;
     for (let i = 0; i < smokeCount; i++) {
       const sm = this.acquireParticle();
-      const pushDist = 0.4 + i * 0.65;
+      const isDarkCore = i === 0;
+      const pushDist = 0.45 + i * 0.68;
       sm.x = x + dirX * pushDist + (Math.random() - 0.5) * 0.65;
-      sm.y = y + (Math.random() - 0.3) * 0.45;
+      sm.y = y + (Math.random() - 0.25) * 0.45;
       sm.z = z + dirZ * pushDist + (Math.random() - 0.5) * 0.65;
-      const ejectSpd = (6.8 - i * 1.4) + Math.random() * 2.4;
-      sm.vx = shipVelX * 0.35 + dirX * ejectSpd + (Math.random() - 0.5) * 2.6;
-      sm.vy = 1.3 + Math.random() * 1.5;
-      sm.vz = shipVelZ * 0.35 + dirZ * ejectSpd + (Math.random() - 0.5) * 2.6;
+      const ejectSpd = (7.2 - i * 1.4) + Math.random() * 2.2;
+      sm.vx = shipVelX * 0.35 + dirX * ejectSpd + (Math.random() - 0.5) * 2.4;
+      sm.vy = (isDarkCore ? 1.0 : 1.55) + Math.random() * 1.45;
+      sm.vz = shipVelZ * 0.35 + dirZ * ejectSpd + (Math.random() - 0.5) * 2.4;
       sm.age = 0;
-      sm.maxAge = (heavy ? 1.85 : 1.35) + Math.random() * 0.65;
-      const baseSc = scale * (0.95 + i * 0.28);
+      sm.maxAge = (isDarkCore ? 1.25 : heavy ? 2.1 : 1.65) + Math.random() * 0.55;
+      const baseSc = scale * (isDarkCore ? 0.92 : 1.08 + i * 0.26);
       sm.startScaleX = baseSc;
-      sm.endScaleX = baseSc * (3.2 + Math.random() * 1.1);
+      sm.endScaleX = baseSc * (isDarkCore ? 2.75 : 3.55 + Math.random() * 1.05);
       sm.startScaleY = baseSc;
-      sm.endScaleY = baseSc * (3.0 + Math.random() * 1.0);
+      sm.endScaleY = baseSc * (isDarkCore ? 2.65 : 3.35 + Math.random() * 0.95);
       sm.rot = Math.random() * Math.PI * 2;
       sm.rotVel = (Math.random() - 0.5) * 0.75;
-      sm.startOpacity = i === 0 ? 0.68 : 0.52;
-      const shade = 0.68 + Math.random() * 0.18;
+      sm.startOpacity = isDarkCore ? 0.68 : i === 1 ? 0.56 : 0.44;
+      // Layer 0: dark charcoal-grey powder blast; upper layers: billowing pale grey/white gunpowder smoke
+      const shade = isDarkCore
+        ? 0.28 + Math.random() * 0.10
+        : 0.76 + Math.random() * 0.16;
       sm.r = shade;
       sm.g = shade * 0.99;
       sm.b = shade * 0.96;
-      sm.gravity = -1.05; // Buoyant rise
-      sm.drag = 2.25;
-      sm.windFollow = 1.0; // Drifts steadily in scene wind direction
+      sm.gravity = isDarkCore ? -0.85 : -1.22;
+      sm.drag = 2.15;
+      sm.windFollow = 1.05; // Drifts steadily in scene wind direction
       sm.kind = KIND_SMOKE;
     }
   }
@@ -942,60 +1026,60 @@ export class CombatVfxSystem {
 
   /**
    * Realistic ocean impact splash:
-   * - Tall white water geyser column shooting skyward from the surface
-   * - Arcing radial water droplets falling under gravity
-   * - Expanding & fading sea-surface white foam ripple ring
+   * - Towering white water geyser column shooting skyward from the surface
+   * - Arcing radial water droplets falling under gravity + frothy sea mist base
+   * - Expanding & fading sea-surface white foam ripple rings
    */
   public spawnWaterSplash(x: number, y: number, z: number, intensity = 1.0): void {
-    // 1. Expanding horizontal foam ripple ring on ocean surface
+    const lowBudget = this.maxParticles <= 540;
+
+    // 1. Expanding horizontal foam ripple rings on ocean surface
     const ring = this.acquireRing();
     ring.x = x;
-    ring.y = y + 0.16;
+    ring.y = y + 0.18;
     ring.z = z;
     ring.age = 0;
-    ring.maxAge = 0.95 + intensity * 0.28;
-    ring.startScale = 1.8 * intensity;
-    ring.endScale = 9.5 * intensity;
-    ring.startOpacity = Math.min(0.92, 0.68 + intensity * 0.12);
+    ring.maxAge = 1.05 + intensity * 0.30;
+    ring.startScale = 1.9 * intensity;
+    ring.endScale = 10.6 * intensity;
+    ring.startOpacity = Math.min(0.95, 0.74 + intensity * 0.12);
 
-    // Secondary trailing ring for heavy/mortar impacts
-    if (intensity >= 1.35) {
-      const outerRing = this.acquireRing();
-      outerRing.x = x;
-      outerRing.y = y + 0.18;
-      outerRing.z = z;
-      outerRing.age = 0;
-      outerRing.maxAge = 1.35 + intensity * 0.25;
-      outerRing.startScale = 2.6 * intensity;
-      outerRing.endScale = 13.5 * intensity;
-      outerRing.startOpacity = 0.62;
-    }
+    // Secondary concentric inner/trailing ripple ring for realistic wave disturbance
+    const innerRing = this.acquireRing();
+    innerRing.x = x;
+    innerRing.y = y + 0.19;
+    innerRing.z = z;
+    innerRing.age = 0;
+    innerRing.maxAge = intensity >= 1.35 ? 1.45 + intensity * 0.25 : 0.88 + intensity * 0.22;
+    innerRing.startScale = (intensity >= 1.35 ? 2.8 : 1.2) * intensity;
+    innerRing.endScale = (intensity >= 1.35 ? 14.5 : 7.4) * intensity;
+    innerRing.startOpacity = intensity >= 1.35 ? 0.68 : 0.58;
 
-    // 2. Towering upward white water column plumes
+    // 2. Towering upward white water geyser columns
     const colCount = intensity >= 1.8 ? 3 : 2;
     for (let c = 0; c < colCount; c++) {
       const col = this.acquireParticle();
-      const spreadX = (Math.random() - 0.5) * 0.8 * intensity;
-      const spreadZ = (Math.random() - 0.5) * 0.8 * intensity;
-      const startH = 2.8 * intensity;
-      const endH = (8.8 + c * 2.2) * intensity;
+      const spreadX = (Math.random() - 0.5) * 0.75 * intensity;
+      const spreadZ = (Math.random() - 0.5) * 0.75 * intensity;
+      const startH = 3.2 * intensity;
+      const endH = (10.8 + c * 2.6) * intensity;
       col.x = x + spreadX;
-      col.y = y + startH * 0.35;
+      col.y = y + startH * 0.38;
       col.z = z + spreadZ;
-      col.vx = spreadX * 1.4;
-      col.vy = (5.2 + c * 1.6) * intensity;
-      col.vz = spreadZ * 1.4;
+      col.vx = spreadX * 1.2;
+      col.vy = (6.4 + c * 1.8) * intensity;
+      col.vz = spreadZ * 1.2;
       col.age = 0;
-      col.maxAge = 0.58 + intensity * 0.16;
-      col.startScaleX = 1.35 * intensity;
-      col.endScaleX = 3.1 * intensity;
+      col.maxAge = 0.64 + intensity * 0.18;
+      col.startScaleX = 1.45 * intensity;
+      col.endScaleX = 3.35 * intensity;
       col.startScaleY = startH;
       col.endScaleY = endH;
       col.rot = (Math.random() - 0.5) * 0.14;
       col.rotVel = 0;
-      col.startOpacity = 0.90;
-      col.r = 0.94;
-      col.g = 0.98;
+      col.startOpacity = 0.92;
+      col.r = 0.95;
+      col.g = 0.985;
       col.b = 1.0;
       col.gravity = 16.5;
       col.drag = 1.2;
@@ -1004,39 +1088,72 @@ export class CombatVfxSystem {
     }
 
     // 3. Ballistic outward & upward water droplets spraying around impact crown
-    const dropCount = intensity >= 1.8 ? 14 : intensity >= 1.3 ? 10 : 7;
+    const dropCount = lowBudget
+      ? intensity >= 1.6
+        ? 9
+        : 6
+      : intensity >= 1.8
+      ? 14
+      : intensity >= 1.3
+      ? 11
+      : 8;
     for (let i = 0; i < dropCount; i++) {
       const dr = this.acquireParticle();
       const ang = (i / dropCount) * Math.PI * 2 + Math.random() * 0.45;
-      const radialSpd = (3.2 + Math.random() * 5.2) * intensity;
+      const radialSpd = (3.4 + Math.random() * 5.6) * intensity;
       dr.x = x + Math.cos(ang) * 0.45 * intensity;
-      dr.y = y + 0.45;
+      dr.y = y + 0.48;
       dr.z = z + Math.sin(ang) * 0.45 * intensity;
       dr.vx = Math.cos(ang) * radialSpd;
-      dr.vy = (9.5 + Math.random() * 8.5) * Math.sqrt(intensity);
+      dr.vy = (10.5 + Math.random() * 9.0) * Math.sqrt(intensity);
       dr.vz = Math.sin(ang) * radialSpd;
       dr.age = 0;
-      dr.maxAge = 0.55 + Math.random() * 0.38;
-      const sz = (0.65 + Math.random() * 0.75) * Math.sqrt(intensity);
+      dr.maxAge = 0.58 + Math.random() * 0.38;
+      const sz = (0.68 + Math.random() * 0.72) * Math.sqrt(intensity);
       dr.startScaleX = sz;
-      dr.endScaleX = sz * 2.1;
-      dr.startScaleY = sz * 1.2;
-      dr.endScaleY = sz * 1.9;
+      dr.endScaleX = sz * 2.15;
+      dr.startScaleY = sz * 1.22;
+      dr.endScaleY = sz * 1.95;
       dr.rot = Math.random() * Math.PI * 2;
       dr.rotVel = (Math.random() - 0.5) * 3.5;
-      dr.startOpacity = 0.85;
-      dr.r = 0.90 + Math.random() * 0.08;
-      dr.g = 0.97;
+      dr.startOpacity = 0.88;
+      dr.r = 0.91 + Math.random() * 0.08;
+      dr.g = 0.975;
       dr.b = 1.0;
       dr.gravity = 23.0;
       dr.drag = 0.8;
       dr.windFollow = 0.35;
       dr.kind = KIND_WATER;
     }
+
+    // 4. Frothy base spray mist puff lingering briefly on impact surface
+    const mist = this.acquireParticle();
+    mist.x = x;
+    mist.y = y + 0.85 * intensity;
+    mist.z = z;
+    mist.vx = (Math.random() - 0.5) * 1.2;
+    mist.vy = 1.6 * intensity;
+    mist.vz = (Math.random() - 0.5) * 1.2;
+    mist.age = 0;
+    mist.maxAge = 0.65 + intensity * 0.15;
+    mist.startScaleX = 2.0 * intensity;
+    mist.endScaleX = 5.4 * intensity;
+    mist.startScaleY = 1.5 * intensity;
+    mist.endScaleY = 3.6 * intensity;
+    mist.rot = Math.random() * Math.PI * 2;
+    mist.rotVel = (Math.random() - 0.5) * 0.9;
+    mist.startOpacity = 0.46;
+    mist.r = 0.94;
+    mist.g = 0.98;
+    mist.b = 1.0;
+    mist.gravity = 1.8;
+    mist.drag = 2.2;
+    mist.windFollow = 0.6;
+    mist.kind = KIND_WATER;
   }
 
   /**
-   * Ship hull hit impact: bright sparks, flying dark oak wood splinters, and brief impact smoke.
+   * Ship hull hit impact: bright orange sparks, flying oak/timber wood splinters, and short-lived black burn smoke.
    */
   public spawnShipHitEffect(
     x: number,
@@ -1045,96 +1162,145 @@ export class CombatVfxSystem {
     big: boolean,
     isExplosion = false
   ): void {
-    // 1. Bright hot impact sparks / fireball core
-    const sparkCount = isExplosion ? (big ? 10 : 6) : big ? 7 : 4;
+    const lowBudget = this.maxParticles <= 540;
+
+    // 1. Bright hot orange impact flash + flying ember sparks
+    const sparkCount = lowBudget
+      ? isExplosion
+        ? big
+          ? 7
+          : 5
+        : big
+        ? 5
+        : 3
+      : isExplosion
+      ? big
+        ? 10
+        : 7
+      : big
+      ? 8
+      : 5;
     for (let i = 0; i < sparkCount; i++) {
       const sp = this.acquireParticle();
-      sp.x = x + (Math.random() - 0.5) * 1.4;
-      sp.y = y + (Math.random() - 0.2) * 1.1;
-      sp.z = z + (Math.random() - 0.5) * 1.4;
+      const isCore = i === 0;
+      sp.x = x + (Math.random() - 0.5) * (isCore ? 0.3 : 1.4);
+      sp.y = y + (Math.random() - 0.2) * (isCore ? 0.3 : 1.1);
+      sp.z = z + (Math.random() - 0.5) * (isCore ? 0.3 : 1.4);
       const ang = Math.random() * Math.PI * 2;
-      const spd = (7.5 + Math.random() * 11.5) * (big ? 1.25 : 1.0);
+      const spd = isCore ? 1.5 : (8.0 + Math.random() * 12.5) * (big ? 1.25 : 1.0);
       sp.vx = Math.cos(ang) * spd;
-      sp.vy = 4.0 + Math.random() * 8.5;
+      sp.vy = isCore ? 1.2 : 4.2 + Math.random() * 8.8;
       sp.vz = Math.sin(ang) * spd;
       sp.age = 0;
-      sp.maxAge = isExplosion ? 0.42 + Math.random() * 0.25 : 0.24 + Math.random() * 0.16;
-      const sz = isExplosion ? (big ? 2.4 : 1.5) : big ? 0.72 : 0.48;
+      sp.maxAge = isCore
+        ? big
+          ? 0.16
+          : 0.12
+        : isExplosion
+        ? 0.42 + Math.random() * 0.25
+        : 0.26 + Math.random() * 0.18;
+      const sz = isCore
+        ? big
+          ? 2.6
+          : 1.85
+        : isExplosion
+        ? big
+          ? 2.2
+          : 1.4
+        : big
+        ? 0.78
+        : 0.52;
       sp.startScaleX = sz;
-      sp.endScaleX = isExplosion ? sz * 1.8 : 0.12;
-      sp.startScaleY = isExplosion ? sz : sz * 1.4;
-      sp.endScaleY = isExplosion ? sz * 1.8 : 0.18;
+      sp.endScaleX = isCore ? sz * 1.9 : isExplosion ? sz * 1.8 : 0.12;
+      sp.startScaleY = isCore ? sz : isExplosion ? sz : sz * 1.45;
+      sp.endScaleY = isCore ? sz * 1.9 : isExplosion ? sz * 1.8 : 0.18;
       sp.rot = Math.random() * Math.PI * 2;
-      sp.rotVel = (Math.random() - 0.5) * 12;
-      sp.startOpacity = 0.96;
-      sp.r = 2.55;
-      sp.g = 1.08 + Math.random() * 0.35;
-      sp.b = 0.22;
-      sp.gravity = isExplosion ? 4.5 : 19.0;
-      sp.drag = 1.8;
+      sp.rotVel = (Math.random() - 0.5) * 13;
+      sp.startOpacity = 0.98;
+      sp.r = 2.7;
+      sp.g = isCore ? 1.65 : 0.98 + Math.random() * 0.38;
+      sp.b = isCore ? 0.45 : 0.18;
+      sp.gravity = isCore ? 0 : isExplosion ? 4.5 : 19.0;
+      sp.drag = isCore ? 3.2 : 1.7;
       sp.windFollow = 0.15;
       sp.kind = KIND_FIRE_SPARK;
     }
 
-    // 2. Dark flying oak/mahogany wood splinters
-    const splinterCount = big ? 11 : 6;
+    // 2. Flying oak/mahogany & torn inner-timber wood splinters
+    const splinterCount = lowBudget ? (big ? 7 : 4) : big ? 12 : 7;
     for (let i = 0; i < splinterCount; i++) {
       const wd = this.acquireParticle();
       wd.x = x + (Math.random() - 0.5) * 1.5;
       wd.y = y + Math.random() * 1.2;
       wd.z = z + (Math.random() - 0.5) * 1.5;
       const ang = Math.random() * Math.PI * 2;
-      const spd = (5.0 + Math.random() * 9.5) * (big ? 1.2 : 1.0);
+      const spd = (5.5 + Math.random() * 10.5) * (big ? 1.25 : 1.0);
       wd.vx = Math.cos(ang) * spd;
-      wd.vy = 5.5 + Math.random() * 8.0;
+      wd.vy = 6.0 + Math.random() * 8.5;
       wd.vz = Math.sin(ang) * spd;
       wd.age = 0;
-      wd.maxAge = 0.55 + Math.random() * 0.35;
-      const len = 0.72 + Math.random() * 0.68;
-      wd.startScaleX = 0.22 + Math.random() * 0.14;
-      wd.endScaleX = 0.20;
+      wd.maxAge = 0.58 + Math.random() * 0.36;
+      const len = 0.78 + Math.random() * 0.78;
+      wd.startScaleX = 0.24 + Math.random() * 0.16;
+      wd.endScaleX = 0.22;
       wd.startScaleY = len;
       wd.endScaleY = len;
       wd.rot = Math.random() * Math.PI * 2;
-      wd.rotVel = (Math.random() < 0.5 ? -1 : 1) * (8 + Math.random() * 10);
-      wd.startOpacity = 0.96;
-      // Rich dark charred oak/mahogany tones
-      const tone = 0.24 + Math.random() * 0.14;
-      wd.r = tone * 1.25;
-      wd.g = tone * 0.85;
-      wd.b = tone * 0.55;
+      wd.rotVel = (Math.random() < 0.5 ? -1 : 1) * (9 + Math.random() * 11);
+      wd.startOpacity = 0.98;
+      // Mix dark charred oak hull splinters with fresh pale inner-plank shards for crisp visual pop
+      if (i % 3 === 0) {
+        wd.r = 0.62;
+        wd.g = 0.44;
+        wd.b = 0.24;
+      } else {
+        const tone = 0.22 + Math.random() * 0.14;
+        wd.r = tone * 1.28;
+        wd.g = tone * 0.84;
+        wd.b = tone * 0.52;
+      }
       wd.gravity = 23.0;
-      wd.drag = 0.4;
+      wd.drag = 0.38;
       wd.windFollow = 0.1;
       wd.kind = KIND_SPLINTER;
     }
 
-    // 3. Brief impact dark/grey smoke puffs
-    const smokeCount = isExplosion ? (big ? 6 : 4) : big ? 4 : 2;
+    // 3. Short-lived black charred burn smoke puffs rising from the hit
+    const smokeCount = lowBudget
+      ? isExplosion
+        ? 4
+        : 2
+      : isExplosion
+      ? big
+        ? 6
+        : 4
+      : big
+      ? 4
+      : 3;
     for (let i = 0; i < smokeCount; i++) {
       const sm = this.acquireParticle();
-      sm.x = x + (Math.random() - 0.5) * 2.0;
-      sm.y = y + Math.random() * 1.4;
-      sm.z = z + (Math.random() - 0.5) * 2.0;
-      sm.vx = (Math.random() - 0.5) * 4.5;
-      sm.vy = 2.5 + Math.random() * 3.5;
-      sm.vz = (Math.random() - 0.5) * 4.5;
+      sm.x = x + (Math.random() - 0.5) * 1.8;
+      sm.y = y + Math.random() * 1.2;
+      sm.z = z + (Math.random() - 0.5) * 1.8;
+      sm.vx = (Math.random() - 0.5) * 4.0;
+      sm.vy = 2.6 + Math.random() * 3.4;
+      sm.vz = (Math.random() - 0.5) * 4.0;
       sm.age = 0;
-      sm.maxAge = (big ? 1.15 : 0.82) + Math.random() * 0.35;
-      const sc = big ? 2.4 : 1.5;
+      sm.maxAge = (big ? 1.05 : 0.78) + Math.random() * 0.32;
+      const sc = big ? 2.45 : 1.55;
       sm.startScaleX = sc;
-      sm.endScaleX = sc * 2.9;
+      sm.endScaleX = sc * 2.85;
       sm.startScaleY = sc;
-      sm.endScaleY = sc * 2.8;
+      sm.endScaleY = sc * 2.75;
       sm.rot = Math.random() * Math.PI * 2;
-      sm.rotVel = (Math.random() - 0.5) * 1.2;
-      sm.startOpacity = 0.72;
-      const c = isExplosion ? 0.26 : 0.42;
+      sm.rotVel = (Math.random() - 0.5) * 1.3;
+      sm.startOpacity = 0.80;
+      const c = 0.08 + Math.random() * 0.08;
       sm.r = c;
-      sm.g = c * 0.96;
-      sm.b = c * 0.92;
-      sm.gravity = -1.6;
-      sm.drag = 2.0;
+      sm.g = c * 0.94;
+      sm.b = c * 0.90;
+      sm.gravity = -1.75;
+      sm.drag = 2.1;
       sm.windFollow = 0.95;
       sm.kind = KIND_SMOKE;
     }
@@ -2113,6 +2279,20 @@ export class CombatVfxSystem {
     );
     this.plankActiveCount = pRes.activeCount;
     this.plankFreeTop = pRes.freeTop;
+
+    // 5. Update pooled muzzle / impact PointLights
+    for (let i = 0; i < this.flashLights.length; i++) {
+      const fl = this.flashLights[i];
+      if (fl.maxAge <= 0) continue;
+      fl.age += dt;
+      if (fl.age >= fl.maxAge) {
+        fl.maxAge = 0;
+        fl.light.intensity = 0;
+      } else {
+        const t = fl.age / fl.maxAge;
+        fl.light.intensity = fl.peakIntensity * Math.pow(1 - t, 2.2);
+      }
+    }
   }
 
   public dispose(): void {
@@ -2125,5 +2305,9 @@ export class CombatVfxSystem {
     this.barrelGeo.dispose();
     this.plankGeo.dispose();
     this.wreckWoodMat.dispose();
+    for (let i = 0; i < this.flashLights.length; i++) {
+      this.flashLights[i].light.removeFromParent();
+      this.flashLights[i].light.dispose();
+    }
   }
 }

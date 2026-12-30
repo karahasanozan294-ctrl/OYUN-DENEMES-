@@ -676,7 +676,7 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     out float wakeOut
   ) {
     vec2 toPixel = pxXZ - shipPos;
-    float maxRange = shipSize.y * 2.5 + 115.0 * clamp(speedRatioRaw, 0.0, 1.4);
+    float maxRange = shipSize.y * 2.8 + 142.0 * clamp(speedRatioRaw, 0.0, 1.4);
     if (dot(toPixel, toPixel) > maxRange * maxRange) {
       hullMaskOut = 0.0;
       collarOut = 0.0;
@@ -700,42 +700,42 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
     // Underwater hull visibility footprint
     hullMaskOut = 1.0 - smoothstep(0.65, 1.38, hullD);
 
-    // Soft organic Simplex FBM contact foam clinging only to the hull waterline edge
-    float hullContactMask = smoothstep(0.76, 0.96, hullD) * (1.0 - smoothstep(1.01, 1.30, hullD));
-    float hullFroth = smoothstep(0.36, 0.76, naturalFoam);
-    collarOut = hullContactMask * hullFroth * (0.46 + 0.40 * clamp(speedRatioRaw, 0.0, 1.2));
+    // Soft organic Simplex FBM contact foam clinging tightly to the hull waterline edge
+    float hullContactMask = smoothstep(0.80, 0.97, hullD) * (1.0 - smoothstep(1.01, 1.24, hullD));
+    float hullFroth = smoothstep(0.34, 0.72, naturalFoam);
+    collarOut = hullContactMask * hullFroth * (0.54 + 0.42 * clamp(speedRatioRaw, 0.0, 1.2));
 
     float wakeFoam = 0.0;
     float speedRatio = clamp(speedRatioRaw, 0.0, 1.35);
     if (speedRatio > 0.05 && signedAlong > -halfL * 1.12) {
-      float wakeLen = halfL * 1.3 + 84.0 * speedRatio;
+      float wakeLen = halfL * 1.45 + 112.0 * speedRatio;
       if (signedAlong < wakeLen) {
         float tAlong = clamp((signedAlong + halfL * 1.02) / wakeLen, 0.0, 1.0);
-        float kelvinSpread = halfW * 0.72 + (signedAlong + halfL * 0.95) * (0.25 + 0.08 * speedRatio);
-        float armWidth = 0.70 + tAlong * (2.2 + 1.35 * speedRatio);
+        float kelvinSpread = halfW * 0.74 + (signedAlong + halfL * 0.95) * (0.28 + 0.095 * speedRatio);
+        float armWidth = 0.86 + tAlong * (2.75 + 1.60 * speedRatio);
 
         float vArm = exp(-pow((across - kelvinSpread) / armWidth, 2.0));
-        float vArmInner = exp(-pow((across - kelvinSpread * 0.56) / (armWidth * 0.76), 2.0)) * 0.50;
+        float vArmInner = exp(-pow((across - kelvinSpread * 0.54) / (armWidth * 0.78), 2.0)) * 0.65;
         float bowBreak = exp(-pow((signedAlong + halfL * 0.94) / 1.95, 2.0)) * exp(-pow(across / (halfW * 0.80), 2.0));
-        float bowCurl = exp(-pow((signedAlong + halfL * 0.62) / 3.4, 2.0)) * exp(-pow((across - halfW * 0.82) / 1.45, 2.0)) * 0.90;
-        float sternWash = exp(-pow(across / (halfW * 0.62 + tAlong * (2.1 + 1.6 * speedRatio)), 2.0))
-                        * exp(-tAlong * 1.65)
-                        * smoothstep(-0.15, 0.55, alongNorm);
+        float bowCurl = exp(-pow((signedAlong + halfL * 0.62) / 3.4, 2.0)) * exp(-pow((across - halfW * 0.82) / 1.45, 2.0)) * 0.95;
+        float sternWash = exp(-pow(across / (halfW * 0.70 + tAlong * (2.55 + 1.85 * speedRatio)), 2.0))
+                        * exp(-tAlong * 1.32)
+                        * smoothstep(-0.12, 0.45, alongNorm);
 
         // Soft wispy advected wake turbulence (zero polygonal grid borders)
         float advectNoise = snoise(pxXZ * 0.72 - shipFwd * uTime * (1.6 + speedRatio)) * 0.5 + 0.5;
-        float wakeLace = smoothstep(0.38 + tAlong * 0.16, 0.82, naturalFoam * 0.68 + advectNoise * 0.36);
-        float speedVis = smoothstep(0.05, 0.32, speedRatio);
-        float dissipate = exp(-tAlong * 1.50) * (1.0 - smoothstep(0.74, 1.0, tAlong));
+        float wakeLace = smoothstep(0.28 + tAlong * 0.16, 0.74, naturalFoam * 0.70 + advectNoise * 0.38);
+        float speedVis = smoothstep(0.05, 0.28, speedRatio);
+        float dissipate = exp(-tAlong * 1.18) * (1.0 - smoothstep(0.76, 1.0, tAlong));
 
         wakeFoam = clamp(
-          (vArm * 0.86 + vArmInner + sternWash * 0.80 + (bowBreak * 1.15 + bowCurl)) *
+          (vArm * 1.05 + vArmInner + sternWash * 0.95 + (bowBreak * 1.15 + bowCurl)) *
           wakeLace *
           dissipate *
           speedVis *
-          (0.65 + 0.38 * clamp(speedRatio, 0.0, 1.0)),
+          (0.84 + 0.36 * clamp(speedRatio, 0.0, 1.0)),
           0.0,
-          0.92
+          0.96
         );
       }
     }
@@ -888,25 +888,25 @@ const OCEAN_FRAGMENT_SHADER = /* glsl */ `
         }
       }
 
-      // Breaking whitecaps strictly at the sharpest wave peaks (calm mid-water remains clean)
-      mediump float peakSignal = vCrest * 1.25 + max(0.0, vWaveHeight) * 0.26 + (uStormScale - 1.0) * 0.32;
-      mediump float crestMask = smoothstep(0.60, 0.92, peakSignal);
-      mediump float crestFoam = crestMask * smoothstep(0.46, 0.78, naturalFoam + crestMask * 0.22) * 0.90;
+      // Breaking whitecaps strictly at the thinnest highest wave crest tips (~70% less open-sea foam)
+      mediump float peakSignal = vCrest * 0.96 + max(0.0, vWaveHeight) * 0.22 + (uStormScale - 1.0) * 0.26;
+      mediump float crestMask = pow(smoothstep(0.82, 1.14, peakSignal), 1.45);
+      mediump float crestFoam = crestMask * smoothstep(0.56, 0.84, naturalFoam + crestMask * 0.12) * 0.68;
 
-      // Subtle wind-streaked spume wisps only during moderate/storm swells
+      // Sparse wind-streaked spume wisps only on heavy storm swells
       vec2 driftUV1 = vWorldPos.xz * vec2(0.08, 0.038) + vec2(uTime * 0.24, -uTime * 0.12);
-      mediump float spumePatch = smoothstep(0.66, 0.88, fbm3(driftUV1 + foamWarp * 0.18));
-      mediump float windSpume = spumePatch * smoothstep(0.44, 0.76, naturalFoam) * smoothstep(0.08, 0.75, vWaveHeight) * (0.14 + uStormFactor * 0.42);
+      mediump float spumePatch = smoothstep(0.78, 0.94, fbm3(driftUV1 + foamWarp * 0.18));
+      mediump float windSpume = spumePatch * smoothstep(0.58, 0.84, naturalFoam) * smoothstep(0.35, 1.05, vWaveHeight) * (0.03 + uStormFactor * 0.24);
 
       // Soft organic surf foam washing onto island beaches
       float warpedShoreDist = minShoreDist + (foamMacro - 0.5) * 3.8;
-      float shoreBand = 1.0 - smoothstep(-1.5, 13.5, warpedShoreDist);
-      float innerWash = 1.0 - smoothstep(-1.5, 4.6, warpedShoreDist);
+      float shoreBand = 1.0 - smoothstep(-1.5, 11.5, warpedShoreDist);
+      float innerWash = 1.0 - smoothstep(-1.5, 4.2, warpedShoreDist);
       float surfWave = pow(max(0.0, sin(warpedShoreDist * 1.10 - uTime * 2.30)), 3.0);
-      mediump float shoreSoft = smoothstep(0.32, 0.74, naturalFoam);
-      mediump float shoreFoam = shoreBand * (surfWave * 0.92 + innerWash * 0.70 + 0.14) * shoreSoft * 0.94;
+      mediump float shoreSoft = smoothstep(0.42, 0.80, naturalFoam);
+      mediump float shoreFoam = shoreBand * (surfWave * 0.88 + innerWash * 0.66 + 0.10) * shoreSoft * 0.82;
 
-      totalFoam = clamp((crestFoam + windSpume + shoreFoam) * foamFade + totalCollarFoam + totalWakeFoam, 0.0, 0.95);
+      totalFoam = clamp((crestFoam + windSpume + shoreFoam) * foamFade + totalCollarFoam + totalWakeFoam, 0.0, 0.96);
     }
 
     mediump vec3 foamLit = mix(vec3(0.95, 0.985, 1.0), vec3(0.26, 0.39, 0.52), uNightFactor);

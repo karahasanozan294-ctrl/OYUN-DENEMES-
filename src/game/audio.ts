@@ -300,26 +300,28 @@ export class NavalAudioEngine {
     rainFactor = 0,
     windGust = 1,
     coldFactor = 0,
-    windStrength = 0.85
+    windStrength = 0.85,
+    waterspoutProximity = 0
   ): void {
     if (!this.ctx || !this.oceanGain || !this.oceanFilter || !this.stormGain) return;
     const now = this.ctx.currentTime;
     const clampedSpd = Math.min(1.4, Math.max(0, shipSpeedRatio));
     const swellWave = 0.5 + 0.5 * Math.sin(elapsedTime * 0.72);
     const lapRipple = 0.5 + 0.5 * Math.sin(elapsedTime * 2.15 + Math.sin(elapsedTime * 0.9));
+    const spoutProx = Math.min(1, Math.max(0, waterspoutProximity));
     const activeStorm = Math.max(stormFactor, weather === 'storm' ? 0.82 : weather === 'rain' ? 0.42 : 0);
 
     // Ocean swell bed (-40% softer for crisp combat & horn clarity)
     const oceanFreqBias =
       this.shipAudioClass === 'schooner' ? 45 : this.shipAudioClass === 'heavy' ? -35 : 0;
-    const baseOcean = (0.115 + activeStorm * 0.115) * 0.6;
+    const baseOcean = (0.115 + activeStorm * 0.115 + spoutProx * 0.08) * 0.6;
     this.oceanGain.gain.setTargetAtTime(
       baseOcean + (clampedSpd * 0.075 + swellWave * 0.048) * 0.6,
       now,
       0.28
     );
     this.oceanFilter.frequency.setTargetAtTime(
-      Math.max(120, 195 + oceanFreqBias + clampedSpd * 290 + activeStorm * 240 + swellWave * 85),
+      Math.max(120, 195 + oceanFreqBias + clampedSpd * 290 + activeStorm * 240 + spoutProx * 260 + swellWave * 85),
       now,
       0.28
     );
@@ -338,7 +340,7 @@ export class NavalAudioEngine {
       );
     }
 
-    // Wind roar scales with ship speed, real wind strength, gusts & storm fronts
+    // Wind roar scales with ship speed, real wind strength, gusts, storm fronts & waterspout vortex proximity
     // Small/fast schooners whistle higher in the rigging; heavy galleons boom deeper
     const windFreqBias =
       this.shipAudioClass === 'schooner'
@@ -351,23 +353,24 @@ export class NavalAudioEngine {
     const windGainMult = this.shipAudioClass === 'schooner' ? 1.16 : 1.0;
     const clampedGust = Math.min(1.5, Math.max(0.6, windGust));
     const windEffort = Math.max(0.25, windStrength * 0.55 + clampedSpd * 0.55);
+    const spoutWindBoost = spoutProx * 0.24;
     const targetWind =
-      (0.022 + activeStorm * 0.18 + clampedSpd * 0.075) *
+      (0.022 + activeStorm * 0.18 + clampedSpd * 0.075 + spoutWindBoost) *
       clampedGust *
       (0.7 + 0.3 * windEffort) *
       0.6 *
       windGainMult;
-    this.stormGain.gain.setTargetAtTime(targetWind, now, 0.34);
+    this.stormGain.gain.setTargetAtTime(targetWind, now, 0.22);
     if (this.stormFilter) {
       this.stormFilter.frequency.setTargetAtTime(
-        Math.max(240, 480 + windFreqBias + clampedSpd * 420 + activeStorm * 460 + (windGust - 0.8) * 320),
+        Math.max(240, 480 + windFreqBias + clampedSpd * 420 + activeStorm * 460 + spoutProx * 620 + (windGust - 0.8) * 320),
         now,
-        0.28
+        0.20
       );
       this.stormFilter.Q.setTargetAtTime(
-        this.shipAudioClass === 'schooner' ? 1.65 : this.shipAudioClass === 'heavy' ? 0.95 : 1.25,
+        (this.shipAudioClass === 'schooner' ? 1.65 : this.shipAudioClass === 'heavy' ? 0.95 : 1.25) + spoutProx * 1.15,
         now,
-        0.3
+        0.22
       );
     }
 

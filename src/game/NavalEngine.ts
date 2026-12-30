@@ -669,6 +669,7 @@ export class NavalEngine {
   private activeQuestProgress = 0;
   private inFogBank = false;
   private nearWaterspout = false;
+  private waterspoutProximity = 0;
   private sailChangeAnimTimer = 0;
   private crewFireTimer = 0;
   private crewFireSide: 'port' | 'starboard' | 'both' | null = null;
@@ -3569,6 +3570,7 @@ export class NavalEngine {
 
       const shipVelX = -Math.sin(ship.heading) * ship.speed;
       const shipVelZ = -Math.cos(ship.heading) * ship.speed;
+      const isHeavyBlast = q.kind === 'heavy' || q.kind === 'mortar';
       this.vfx.spawnMuzzleBlast(
         _v1.x,
         _v1.y,
@@ -3579,8 +3581,27 @@ export class NavalEngine {
         q.flashScale,
         shipVelX,
         shipVelZ,
-        q.kind === 'heavy' || q.kind === 'mortar'
+        isHeavyBlast
       );
+
+      const distSqToCam = _v1.distanceToSquared(this.camera.position);
+      if (distSqToCam < 240 * 240) {
+        this.vfx.triggerFlashLight(
+          _v1.x + q.dirX * 0.4,
+          _v1.y + 0.25,
+          _v1.z + q.dirZ * 0.4,
+          isHeavyBlast ? 18 : 12,
+          isHeavyBlast ? 0.16 : 0.12,
+          0xffa438
+        );
+      }
+
+      if (ship.isPlayer) {
+        this.camShake = Math.max(this.camShake, isHeavyBlast ? 0.26 : 0.16);
+      } else if (distSqToCam < 95 * 95) {
+        const prox = 1 - Math.sqrt(distSqToCam) / 95;
+        this.camShake = Math.max(this.camShake, (isHeavyBlast ? 0.22 : 0.13) * prox);
+      }
 
       // Apply authentic ship recoil sway impulse per fired gun
       if (q.recoilSide !== 0) {
@@ -3992,7 +4013,12 @@ export class NavalEngine {
         this.playerShip.z,
         atm.stormFactor,
         atm.nightFactor,
-        atm.fogColor
+        atm.fogColor,
+        atm.fogDensity,
+        atm.lightningFlash,
+        regionWaveScale,
+        this.camera.position.x,
+        this.camera.position.z
       );
 
       this.updateAllies(dt, elapsed, regionWaveScale, atm.nightFactor);
@@ -4057,6 +4083,9 @@ export class NavalEngine {
             const distToCam = Math.hypot(req.x - this.camera.position.x, req.z - this.camera.position.z);
             const atten = Math.max(0.18, 1 - distToCam / 260);
             this.vfx.spawnMuzzleBlast(req.x, req.y, req.z, vx / hLen, 0.72, vz / hLen, 1.8, 0, 0, true);
+            if (distToCam < 240) {
+              this.vfx.triggerFlashLight(req.x, req.y + 0.5, req.z, 18, 0.16, 0xffa438);
+            }
             this.audio.playMortarFire(flightTime, atten);
             this.spawnProjectilePooled(
               'mortar',
@@ -4208,6 +4237,9 @@ export class NavalEngine {
         for (let fi = 0; fi < fortShots.length; fi++) {
           const fs = fortShots[fi];
           this.vfx.spawnMuzzleBlast(fs.x, fs.y, fs.z, fs.dirX, fs.dirY, fs.dirZ, 1.35, 0, 0, true);
+          if (Math.hypot(fs.x - this.camera.position.x, fs.z - this.camera.position.z) < 240) {
+            this.vfx.triggerFlashLight(fs.x, fs.y + 0.4, fs.z, 14, 0.14, 0xffa438);
+          }
           this.audio.playCannonFire(1, 0.72, 0.04, false);
           this.spawnProjectilePooled(
             'heavy',
@@ -4359,7 +4391,8 @@ export class NavalEngine {
       atm.rainFactor,
       atm.windGust,
       atm.coldFactor,
-      this.windStrength
+      this.windStrength,
+      this.waterspoutProximity
     );
 
     if (this.enhancePass) {
@@ -4679,12 +4712,24 @@ export class NavalEngine {
       }
     }
 
-    // Dynamic Sea Hazards: Ghostly Fog Bank stealth & Waterspout vortex force
+    // Dynamic Sea Hazards: Ghostly Fog Bank stealth & Waterspout vortex suction, wind & tremor
     this.inFogBank = this.seaHazards ? this.seaHazards.isPointInFog(ship.x, ship.z) : false;
     const spoutFx = this.seaHazards
       ? this.seaHazards.evaluateWaterspoutEffect(ship.x, ship.z)
-      : { pullX: 0, pullZ: 0, steerJitter: 0, damagePerSec: 0, active: false };
+      : {
+          pullX: 0,
+          pullZ: 0,
+          steerJitter: 0,
+          damagePerSec: 0,
+          active: false,
+          proximityStrength: 0,
+          cameraTremor: 0,
+        };
     this.nearWaterspout = spoutFx.active;
+    this.waterspoutProximity = spoutFx.proximityStrength;
+    if (spoutFx.cameraTremor > 0.01) {
+      this.camShake = Math.max(this.camShake, spoutFx.cameraTremor);
+    }
     if (spoutFx.active) {
       ship.x += spoutFx.pullX * dt;
       ship.z += spoutFx.pullZ * dt;
@@ -4695,7 +4740,7 @@ export class NavalEngine {
           const dmgInt = Math.floor(this.waterspoutDmgAccum);
           this.waterspoutDmgAccum -= dmgInt;
           this.damageShip(ship, dmgInt, false, 'broadside');
-          this.camShake = Math.max(this.camShake, 0.25);
+          this.camShake = Math.max(this.camShake, 0.28);
         }
       }
     }
@@ -5755,6 +5800,16 @@ export class NavalEngine {
             p.kind === 'mortar'
           );
           const distToCam = p.pos.distanceTo(this.camera.position);
+          if (distToCam < 220 && p.kind !== 'broadside') {
+            this.vfx.triggerFlashLight(
+              p.pos.x,
+              p.pos.y + 0.4,
+              p.pos.z,
+              p.kind === 'mortar' ? 20 : 14,
+              0.15,
+              0xff8a2b
+            );
+          }
           const atten = Math.max(0.18, 1 - distToCam / 260);
           if (p.kind === 'mortar') {
             this.audio.playMortarExplosion(atten);
@@ -6026,8 +6081,12 @@ export class NavalEngine {
       1
     );
 
-    if (ship.isPlayer && heavyHit) {
-      this.camShake = Math.max(this.camShake, 0.5);
+    if (ship.isPlayer && finalDmg > 0) {
+      if (heavyHit || finalDmg >= ship.maxHp * 0.08) {
+        this.camShake = Math.max(this.camShake, 0.46);
+      } else {
+        this.camShake = Math.max(this.camShake, 0.17);
+      }
     }
 
     // One-shot upper mast snap event when dropping below 15% HP
@@ -6467,13 +6526,22 @@ export class NavalEngine {
     this.currentLookAt.z = THREE.MathUtils.damp(this.currentLookAt.z, _v3.z, 7.5, dt);
 
     this.camera.position.copy(this.currentCamPos);
-    if (this.camShake > 0.01) {
-      this.camera.position.x += (Math.random() - 0.5) * this.camShake;
-      this.camera.position.y += (Math.random() - 0.5) * this.camShake * 0.7;
-      this.camShake = Math.max(0, this.camShake - dt * 2.1);
+    if (this.camShake > 0.005) {
+      const t = this.clock.elapsedTime;
+      const sx = (Math.sin(t * 58.0) * 0.65 + (Math.random() - 0.5) * 0.7) * this.camShake * 0.65;
+      const sy = (Math.cos(t * 47.0) * 0.65 + (Math.random() - 0.5) * 0.7) * this.camShake * 0.45;
+      this.camera.position.x += sx;
+      this.camera.position.y += sy;
+      this.camera.lookAt(
+        this.currentLookAt.x + sx * 0.28,
+        this.currentLookAt.y + sy * 0.28,
+        this.currentLookAt.z
+      );
+      this.camShake = THREE.MathUtils.damp(this.camShake, 0, 12.5, dt);
+      if (this.camShake < 0.005) this.camShake = 0;
+    } else {
+      this.camera.lookAt(this.currentLookAt);
     }
-
-    this.camera.lookAt(this.currentLookAt);
   }
 
   private emitHudSnapshot(): void {
