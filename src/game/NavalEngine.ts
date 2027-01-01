@@ -2638,13 +2638,15 @@ export class NavalEngine {
     });
   }
 
-  private ensureEnemyFleet(): void {
-    // Wave system manages regular enemy counts; ignore corner legendary bosses
-    const regularEnemies = this.enemies.filter((e) => !e.legendaryId);
-    if (regularEnemies.length === 0 && this.waveIntermissionTimer <= 0 && !this.playerShip.sinking) {
-      this.waveIntermissionTimer = 15.0;
-      this.showBanner(`Dalga ${this.currentWave} temizlendi! 15 sn hazırlık ve ganimet süresi`);
+  private countActiveWaveEnemies(): number {
+    let count = 0;
+    for (let i = 0; i < this.enemies.length; i++) {
+      const e = this.enemies[i];
+      if (!e.sinking && !e.legendaryId) {
+        count++;
+      }
     }
+    return count;
   }
 
   public syncAlliedFleet(ownedIds: string[], order?: FleetOrderMode): void {
@@ -5116,15 +5118,20 @@ export class NavalEngine {
       }
 
       // Wave intermission timer (15s breathing room to gather loot or upgrade at Shipyard)
-      if (this.enemies.length === 0 && !this.playerShip.sinking) {
-        if (this.waveIntermissionTimer <= 0) {
-          this.waveIntermissionTimer = 15.0;
-          this.showBanner(`Dalga ${this.currentWave} temizlendi! 15 sn hazırlık süresi`);
-        } else {
-          this.waveIntermissionTimer -= dt;
+      if (!this.playerShip.sinking) {
+        const activeWaveEnemies = this.countActiveWaveEnemies();
+        if (activeWaveEnemies === 0) {
           if (this.waveIntermissionTimer <= 0) {
-            this.spawnWave(this.currentWave + 1);
+            this.waveIntermissionTimer = 15.0;
+            this.showBanner(`Dalga ${this.currentWave} temizlendi! 15 sn hazırlık süresi`);
+          } else {
+            this.waveIntermissionTimer -= dt;
+            if (this.waveIntermissionTimer <= 0) {
+              this.spawnWave(this.currentWave + 1);
+            }
           }
+        } else if (this.waveIntermissionTimer > 0) {
+          this.waveIntermissionTimer = 0;
         }
       }
 
