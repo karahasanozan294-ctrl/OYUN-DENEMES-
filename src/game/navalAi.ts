@@ -560,11 +560,14 @@ export type LegendaryBossPhase =
   | 'prince_stalk_blindspot'
   | 'prince_ambush_emerge'
   | 'twins_pincer'
-  | 'twins_enraged';
+  | 'twins_enraged'
+  | 'fortress_broadside'
+  | 'devils_orbit'
+  | 'emperor_broadside';
 
 export interface BossAiQuery {
   id: number;
-  archetype: 'impoluto' | 'dama_negra' | 'hms_prince' | 'twins';
+  archetype: 'impoluto' | 'dama_negra' | 'hms_prince' | 'twins' | 'storm_fortress' | 'devils_due' | 'emperor';
   x: number;
   z: number;
   heading: number;
@@ -617,7 +620,7 @@ const _bossDecision: BossAiDecision = {
 };
 
 /**
- * Dedicated Boss State Machine for AC Black Flag Legendary Ships.
+ * Dedicated Boss State Machine for AC Black Flag, AC Rogue & AC Pirates Legendary Ships.
  * Replaces standard patrol/chase AI completely while sharing island/ship feeler avoidance.
  */
 export function evaluateLegendaryBossAi(
@@ -839,8 +842,76 @@ export function evaluateLegendaryBossAi(
         phaseTimer = 3.8;
       }
     }
+  } else if (boss.archetype === 'devils_due') {
+    // THE DEVIL'S DUE: Alternates heavy broadside circling with lethal Crescent Scythe Ram runs!
+    if (
+      phase !== 'devils_orbit' &&
+      phase !== 'impoluto_lineup' &&
+      phase !== 'impoluto_ram_charge'
+    ) {
+      phase = 'devils_orbit';
+      phaseTimer = 7.5;
+    }
+
+    if (phase === 'devils_orbit') {
+      const baseParallel = normalizeAngle(angleToPlayer - preferredSide * (Math.PI * 0.5));
+      const radialErr = THREE.MathUtils.clamp((dist - 120) / 38, -1, 1);
+      tacticalHeading = normalizeAngle(baseParallel + radialErr * 0.45 * preferredSide);
+      speedFactor = dist > 155 ? 1.05 : 0.88;
+      desiredSailDeploy = 0.94;
+      turnScale = 1.28;
+      if (phaseTimer <= 0 && dist >= 75) {
+        phase = 'impoluto_lineup';
+        phaseTimer = 2.6;
+        preferredSide *= -1;
+      }
+    } else if (phase === 'impoluto_lineup') {
+      const leadT = THREE.MathUtils.clamp(dist / Math.max(18, boss.maxSpeed * 1.4), 0.2, 1.15);
+      const aimX = safePlayerX + safePlayerVx * leadT * 0.68 - safeBossX;
+      const aimZ = safePlayerZ + safePlayerVz * leadT * 0.68 - safeBossZ;
+      tacticalHeading = Math.atan2(-aimX, -aimZ);
+      speedFactor = 0.95;
+      desiredSailDeploy = 0.96;
+      turnScale = 1.4;
+      if ((bowDot > 0.8 && dist >= 80) || (phaseTimer <= 0 && bowDot > 0.45)) {
+        phase = 'impoluto_ram_charge';
+        phaseTimer = 3.8;
+        requestRamCharge = true;
+      } else if (phaseTimer <= 0) {
+        phase = 'devils_orbit';
+        phaseTimer = 7.0;
+      }
+    } else {
+      const leadT = THREE.MathUtils.clamp(dist / Math.max(20, boss.speed + 12), 0.08, 1.1);
+      const predX = safePlayerX + safePlayerVx * leadT * 0.72 - safeBossX;
+      const predZ = safePlayerZ + safePlayerVz * leadT * 0.72 - safeBossZ;
+      tacticalHeading = Math.atan2(-predX, -predZ);
+      speedFactor = 1.78;
+      desiredSailDeploy = 1.0;
+      turnScale = 1.42;
+      const overshot = bowDot < -0.22 && dist > 38;
+      if (overshot || phaseTimer <= 0 || (!boss.chargingKind && phaseTimer < 3.2)) {
+        endRamCharge = true;
+        phase = 'devils_orbit';
+        phaseTimer = 7.5 + Math.random() * 2.0;
+      }
+    }
+  } else if (boss.archetype === 'storm_fortress' || boss.archetype === 'emperor') {
+    // STORM FORTRESS & THE EMPEROR OF THE SEAS: Commanding Ship of the Line broadside & mortar circling
+    phase = boss.archetype === 'storm_fortress' ? 'fortress_broadside' : 'emperor_broadside';
+    if (phaseTimer <= 0) {
+      phaseTimer = 6.0 + Math.random() * 2.5;
+      if (Math.random() < 0.4) preferredSide *= -1;
+    }
+    const idealOrbit = boss.archetype === 'storm_fortress' ? 148 : 118;
+    const baseParallel = normalizeAngle(angleToPlayer - preferredSide * (Math.PI * 0.5));
+    const radialErr = THREE.MathUtils.clamp((dist - idealOrbit) / 42, -1, 1);
+    tacticalHeading = normalizeAngle(baseParallel + radialErr * 0.48 * preferredSide);
+    speedFactor = boss.archetype === 'emperor' ? (dist > 150 ? 1.12 : 0.94) : (dist > 180 ? 0.96 : 0.78);
+    desiredSailDeploy = 0.94;
+    turnScale = boss.archetype === 'emperor' ? 1.38 : 1.18;
   } else {
-    // HMS FEARLESS & ROYAL SOVEREIGN (Twins): Coordinated Pincer Crossfire + Solo Enrage Mode!
+    // HMS FEARLESS & ROYAL SOVEREIGN / COURONNE & FORMIDABLE (Twins): Coordinated Pincer Crossfire + Solo Enrage Mode!
     if (boss.enraged || !boss.partnerAlive) {
       phase = 'twins_enraged';
       if (phaseTimer <= 0) {

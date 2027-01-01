@@ -952,23 +952,23 @@ export class CombatVfxSystem {
       sm.vz = shipVelZ * 0.35 + dirZ * ejectSpd + (Math.random() - 0.5) * 2.4;
       sm.age = 0;
       sm.maxAge = (isDarkCore ? 1.25 : heavy ? 2.1 : 1.65) + Math.random() * 0.55;
-      const baseSc = scale * (isDarkCore ? 0.92 : 1.08 + i * 0.26);
+      const baseSc = scale * (isDarkCore ? 0.96 : 1.15 + i * 0.28);
       sm.startScaleX = baseSc;
-      sm.endScaleX = baseSc * (isDarkCore ? 2.75 : 3.55 + Math.random() * 1.05);
+      sm.endScaleX = baseSc * (isDarkCore ? 2.9 : 3.85 + Math.random() * 1.15);
       sm.startScaleY = baseSc;
-      sm.endScaleY = baseSc * (isDarkCore ? 2.65 : 3.35 + Math.random() * 0.95);
+      sm.endScaleY = baseSc * (isDarkCore ? 2.8 : 3.65 + Math.random() * 1.05);
       sm.rot = Math.random() * Math.PI * 2;
       sm.rotVel = (Math.random() - 0.5) * 0.75;
-      sm.startOpacity = isDarkCore ? 0.68 : i === 1 ? 0.56 : 0.44;
-      // Layer 0: dark charcoal-grey powder blast; upper layers: billowing pale grey/white gunpowder smoke
+      sm.startOpacity = isDarkCore ? 0.72 : i === 1 ? 0.64 : 0.52;
+      // Crisp bright white billowing gunpowder smoke clouds drifting across the sea
       const shade = isDarkCore
-        ? 0.28 + Math.random() * 0.10
-        : 0.76 + Math.random() * 0.16;
+        ? 0.74 + Math.random() * 0.12
+        : 0.90 + Math.random() * 0.10;
       sm.r = shade;
       sm.g = shade * 0.99;
-      sm.b = shade * 0.96;
-      sm.gravity = isDarkCore ? -0.85 : -1.22;
-      sm.drag = 2.15;
+      sm.b = shade * 0.98;
+      sm.gravity = isDarkCore ? -0.95 : -1.32;
+      sm.drag = 2.1;
       sm.windFollow = 1.05; // Drifts steadily in scene wind direction
       sm.kind = KIND_SMOKE;
     }

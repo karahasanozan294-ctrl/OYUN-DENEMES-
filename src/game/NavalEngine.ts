@@ -22,6 +22,7 @@ import { OceanEnvironmentParams, OceanSystem, SecondaryWakeShip, sampleGerstnerW
 import { CombatVfxSystem } from './combatVfx';
 import { RegionConfig, WorldRegionId, getRegionById } from './regions';
 import { BuiltShipModel, buildCompositeShip } from './shipBuilder';
+import { preloadWhiteMeshGlb } from './glbShipLoader';
 import {
   DEFAULT_SHIP_CUSTOMIZATION,
   HullStyleId,
@@ -788,12 +789,12 @@ export class NavalEngine {
   private anchorStopPending = false;
   private anchorMinDelay = 0;
   private anchorSplashTimer = 0;
-  private camYawOffset = 0;
-  private camPitch = 0.34;
-  private camDistance = 36;
+  private camYawOffset = 0.44;
+  private camPitch = 0.52;
+  private camDistance = 52;
   private camShake = 0;
   private currentLookAt = new THREE.Vector3();
-  private currentCamPos = new THREE.Vector3(0, 16, 38);
+  private currentCamPos = new THREE.Vector3(24, 34, 48);
 
   private currentCustomization: ShipCustomization = { ...DEFAULT_SHIP_CUSTOMIZATION };
   private shipyardMode = false;
@@ -933,6 +934,7 @@ export class NavalEngine {
   ) {
     this.container = container;
     this.callbacks = callbacks;
+    void preloadWhiteMeshGlb().catch(() => {});
     this.currentUpgrades = { ...initialUpgrades };
     this.currentCustomization = normalizeCustomization(initialSettings.customization);
     if (initialSettings.captainId) this.captainId = initialSettings.captainId;
@@ -1068,6 +1070,7 @@ export class NavalEngine {
     this.renderer.shadowMap.enabled = !this.isLowSpec;
     // PCFSoftShadowMap was removed in Three.js r187; use PCFShadowMap
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.localClippingEnabled = true;
 
     const canvas = this.renderer.domElement;
     canvas.style.display = 'block';
@@ -1791,8 +1794,12 @@ export class NavalEngine {
     };
 
     if (resetPos) {
-      this.currentCamPos.set(prevX, 16, prevZ + 38);
-      this.currentLookAt.set(prevX, 4, prevZ);
+      this.currentCamPos.set(
+        prevX + Math.sin(this.camYawOffset) * 44,
+        30,
+        prevZ + Math.cos(this.camYawOffset) * 44
+      );
+      this.currentLookAt.set(prevX, 3.2, prevZ);
     }
     this.enemies.forEach((e) => {
       e.isHostile = false;
@@ -2170,10 +2177,14 @@ export class NavalEngine {
             lm.color.setHex(0xfde68a);
             lm.emissive.setHex(0xd97706);
             lm.emissiveIntensity = 2.6;
-          } else if (def.archetype === 'impoluto') {
+          } else if (def.archetype === 'impoluto' || def.archetype === 'devils_due') {
             lm.color.setHex(0xff7b54);
             lm.emissive.setHex(0xe11d48);
             lm.emissiveIntensity = 3.0;
+          } else if (def.archetype === 'emperor') {
+            lm.color.setHex(0x93c5fd);
+            lm.emissive.setHex(0x2563eb);
+            lm.emissiveIntensity = 3.2;
           } else {
             lm.color.setHex(0xffb703);
             lm.emissive.setHex(0xf97316);
@@ -2315,6 +2326,12 @@ export class NavalEngine {
               ? 'impoluto_widen'
               : def.archetype === 'hms_prince'
               ? 'prince_ambush_emerge'
+              : def.archetype === 'storm_fortress'
+              ? 'fortress_broadside'
+              : def.archetype === 'devils_due'
+              ? 'devils_orbit'
+              : def.archetype === 'emperor'
+              ? 'emperor_broadside'
               : 'twins_pincer',
           bossPhaseTimer: def.archetype === 'hms_prince' ? 3.8 : 2.5,
           bossStealthAlpha: 1.0,
@@ -2831,7 +2848,7 @@ export class NavalEngine {
       this.zoomShipyardCamera(delta);
       return;
     }
-    this.camDistance = THREE.MathUtils.clamp(this.camDistance + delta, 20, 68);
+    this.camDistance = THREE.MathUtils.clamp(this.camDistance + delta, 24, 90);
   }
 
   public setShipyardMode(active: boolean): void {
@@ -2844,6 +2861,7 @@ export class NavalEngine {
       this.setShipyardFocus('overview');
       if (this.playerShip) {
         this.playerShip.model.root.updateMatrixWorld();
+        this.playerShip.model.updateClipPlane?.();
       }
       this.mortarRing.visible = false;
       this.aimLine.visible = false;
@@ -3075,8 +3093,12 @@ export class NavalEngine {
       this.playerShip.sinking = false;
       this.playerShip.sinkProgress = 0;
       this.playerShip.hp = this.playerShip.maxHp;
-      this.currentCamPos.set(nextRegion.spawnX, 16, nextRegion.spawnZ + 38);
-      this.currentLookAt.set(nextRegion.spawnX, 4, nextRegion.spawnZ);
+      this.currentCamPos.set(
+        nextRegion.spawnX + Math.sin(this.camYawOffset) * 44,
+        30,
+        nextRegion.spawnZ + Math.cos(this.camYawOffset) * 44
+      );
+      this.currentLookAt.set(nextRegion.spawnX, 3.2, nextRegion.spawnZ);
     }
 
     // Apply region ocean palette, weather, time of day, and snowfall state
@@ -3767,13 +3789,13 @@ export class NavalEngine {
     this.playerShip.heading = faceHeading;
     this.playerShip.speed = 0;
     this.sailLevel = 1;
-    this.camYawOffset = 0;
+    this.camYawOffset = 0.44;
     this.currentCamPos.set(
-      arriveX + Math.sin(faceHeading) * 36,
-      16,
-      arriveZ + Math.cos(faceHeading) * 36
+      arriveX + Math.sin(faceHeading + this.camYawOffset) * 44,
+      30,
+      arriveZ + Math.cos(faceHeading + this.camYawOffset) * 44
     );
-    this.currentLookAt.set(targetX, 4, targetZ);
+    this.currentLookAt.set(targetX, 3.2, targetZ);
 
     this.world.update(arriveX, arriveZ);
     this.ocean.setIslands(this.world.islands, arriveX, arriveZ);
@@ -4341,7 +4363,7 @@ export class NavalEngine {
 
       // Apply authentic ship recoil sway impulse per fired gun
       if (q.recoilSide !== 0) {
-        ship.recoilRollVel += -q.recoilSide * 0.145;
+        ship.recoilRollVel += -q.recoilSide * 0.21;
       } else {
         ship.recoilPitchVel += q.kind === 'mortar' ? -0.18 : 0.14;
       }
@@ -5563,7 +5585,7 @@ export class NavalEngine {
         ship.x -= nx * push;
         ship.z -= nz * push;
         const impolutoRamming =
-          e.legendaryArchetype === 'impoluto' &&
+          (e.legendaryArchetype === 'impoluto' || e.legendaryArchetype === 'devils_due') &&
           (e.chargingAttack?.kind === 'ram' || e.bossPhase === 'impoluto_ram_charge');
         if (ship.speed > 14 || e.chargingAttack?.kind === 'ram' || impolutoRamming) {
           const abilityRam = this.abilityActiveTimer > 0 ? this.currentShipAbility.ramMultiplier : 1;
@@ -5576,10 +5598,15 @@ export class NavalEngine {
             this.damageShip(e, ramDmg, true, 'heavy');
           }
           if (e.chargingAttack?.kind === 'ram' || impolutoRamming) {
-            const bossRamDmg = e.legendaryArchetype === 'impoluto' ? 380 : e.isBoss ? 190 : 105;
+            const bossRamDmg =
+              e.legendaryArchetype === 'impoluto' || e.legendaryArchetype === 'devils_due'
+                ? 365
+                : e.isBoss
+                ? 190
+                : 105;
             this.damageShip(ship, bossRamDmg, true, 'heavy');
-            if (e.legendaryArchetype === 'impoluto') {
-              // Heavy physical knockback away from El Impoluto's prow
+            if (e.legendaryArchetype === 'impoluto' || e.legendaryArchetype === 'devils_due') {
+              // Heavy physical knockback away from Boss Ram prow
               const eFwdX = -Math.sin(e.heading);
               const eFwdZ = -Math.cos(e.heading);
               const kbX = -nx * 0.65 + eFwdX * 0.35;
@@ -5598,10 +5625,10 @@ export class NavalEngine {
                 true,
                 true
               );
-              this.showBanner('El Impoluto koçbaşı darbesi! Gemi savruldu!');
+              this.showBanner(`${e.spec.name} koçbaşı darbesi! Gemi savruldu!`);
               this.camShake = Math.max(this.camShake, 0.98);
-              e.bossPhase = 'impoluto_widen';
-              e.bossPhaseTimer = 4.2;
+              e.bossPhase = e.legendaryArchetype === 'devils_due' ? 'devils_orbit' : 'impoluto_widen';
+              e.bossPhaseTimer = e.legendaryArchetype === 'devils_due' ? 7.5 : 4.2;
               e.speed *= 0.55;
               e.heavyTimer = 7.5;
             }
@@ -5863,7 +5890,7 @@ export class NavalEngine {
 
     const rollAccel = -46 * ship.recoilRoll - 9.5 * ship.recoilRollVel;
     ship.recoilRollVel += rollAccel * dt;
-    ship.recoilRoll = THREE.MathUtils.clamp(ship.recoilRoll + ship.recoilRollVel * dt, -0.14, 0.14);
+    ship.recoilRoll = THREE.MathUtils.clamp(ship.recoilRoll + ship.recoilRollVel * dt, -0.19, 0.19);
 
     const pitchAccel = -42 * ship.recoilPitch - 9.0 * ship.recoilPitchVel;
     ship.recoilPitchVel += pitchAccel * dt;
@@ -5955,6 +5982,10 @@ export class NavalEngine {
       5,
       dt
     );
+    if (ship.model.updateClipPlane) {
+      ship.model.root.updateMatrixWorld();
+      ship.model.updateClipPlane();
+    }
 
     // Articulated upper mast snaps sideways below 15% HP (and straightens smoothly on repair)
     ship.mastBreakProgress = THREE.MathUtils.damp(
@@ -6315,6 +6346,15 @@ export class NavalEngine {
           } else if (e.legendaryArchetype === 'impoluto') {
             e.bossPhase = 'impoluto_widen';
             e.bossPhaseTimer = 3.2;
+          } else if (e.legendaryArchetype === 'storm_fortress') {
+            e.bossPhase = 'fortress_broadside';
+            e.bossPhaseTimer = 3.0;
+          } else if (e.legendaryArchetype === 'devils_due') {
+            e.bossPhase = 'devils_orbit';
+            e.bossPhaseTimer = 5.5;
+          } else if (e.legendaryArchetype === 'emperor') {
+            e.bossPhase = 'emperor_broadside';
+            e.bossPhaseTimer = 3.0;
           } else if (e.legendaryArchetype === 'hms_prince') {
             e.bossPhase = 'prince_ambush_emerge';
             e.bossPhaseTimer = 3.8;
@@ -6503,6 +6543,12 @@ export class NavalEngine {
             ? 'impoluto_widen'
             : e.legendaryArchetype === 'hms_prince'
             ? 'prince_vanish'
+            : e.legendaryArchetype === 'storm_fortress'
+            ? 'fortress_broadside'
+            : e.legendaryArchetype === 'devils_due'
+            ? 'devils_orbit'
+            : e.legendaryArchetype === 'emperor'
+            ? 'emperor_broadside'
             : 'twins_pincer');
         _bossAiQuery.bossPhaseTimer = e.bossPhaseTimer ?? 0;
         _bossAiQuery.preferredSide = e.aiCircleDir;
@@ -6548,8 +6594,8 @@ export class NavalEngine {
           }
         }
 
-        // El Impoluto turbo ram lock trigger & overshoot reset
-        if (e.legendaryArchetype === 'impoluto') {
+        // El Impoluto & The Devil's Due ram lock trigger & overshoot reset
+        if (e.legendaryArchetype === 'impoluto' || e.legendaryArchetype === 'devils_due') {
           if (bossDecision.requestRamCharge && !e.chargingAttack) {
             e.chargingAttack = {
               kind: 'ram',
@@ -6557,7 +6603,7 @@ export class NavalEngine {
               totalTime: 3.6,
             };
             this.audio.playWaveHorn(true);
-            this.showBanner('El Impoluto TURBO KOÇBAŞI SALDIRISI!');
+            this.showBanner(`${e.spec.name} KOÇBAŞI SALDIRISI!`);
           } else if (bossDecision.endRamCharge && e.chargingAttack?.kind === 'ram') {
             e.chargingAttack = null;
             e.heavyTimer = 4.2;
@@ -6947,15 +6993,22 @@ export class NavalEngine {
             e.isBoss &&
             e.mortarTimer <= 0 &&
             dist > (e.legendaryArchetype === 'twins' ? 125 : 48) &&
-            dist < 225 &&
+            dist < 260 &&
             (e.legendaryArchetype !== 'twins' || e.enraged)
           ) {
             const pred = computePredictiveLeadAim(e.x, e.z, p.x, p.z, pVx, pVz, 44, 0.08, 0.72);
-            const count = e.enraged ? 2 : 1;
+            const count =
+              e.legendaryArchetype === 'storm_fortress' || e.legendaryArchetype === 'emperor'
+                ? 4
+                : e.legendaryArchetype === 'devils_due'
+                ? 3
+                : e.enraged
+                ? 2
+                : 1;
             const pendingTargets: { x: number; z: number }[] = [];
             for (let s = 0; s < count; s++) {
-              const mx = pred.predX + (Math.random() - 0.5) * 11;
-              const mz = pred.predZ + (Math.random() - 0.5) * 11;
+              const mx = pred.predX + (Math.random() - 0.5) * 14;
+              const mz = pred.predZ + (Math.random() - 0.5) * 14;
               pendingTargets.push({ x: mx, z: mz });
               this.activeEnemyMortarWarnings.push({ x: mx, z: mz, timer: 2.0 + 1.65 + s * 0.22 });
             }
@@ -7876,24 +7929,24 @@ export class NavalEngine {
     const viewW = this.container.clientWidth || window.innerWidth;
     const viewH = this.container.clientHeight || window.innerHeight;
     const isLandscape = viewW > viewH;
-    // In landscape mode, pull camera 35% farther back and slightly higher for wide sea & enemy view
-    const effectiveDist = isLandscape ? this.camDistance * 1.35 : this.camDistance;
-    const extraHeight = isLandscape ? 3.2 : 0;
+    // Over-the-shoulder elevated isometric pirate camera so tall sails never block the forward horizon
+    const effectiveDist = isLandscape ? this.camDistance * 1.32 : this.camDistance * 1.16;
+    const extraHeight = isLandscape ? 5.2 : 2.6;
 
     const totalYaw = ship.heading + this.camYawOffset;
     const horizDist = Math.cos(this.camPitch) * effectiveDist;
-    const vertDist = Math.sin(this.camPitch) * effectiveDist + 3.5 + extraHeight;
+    const vertDist = Math.sin(this.camPitch) * effectiveDist + 6.0 + extraHeight;
 
     _v2.set(
       ship.x + Math.sin(totalYaw) * horizDist,
-      Math.max(3.5, ship.model.root.position.y + vertDist),
+      Math.max(5.5, ship.model.root.position.y + vertDist),
       ship.z + Math.cos(totalYaw) * horizDist
     );
 
     _v3.set(
-      ship.x - Math.sin(ship.heading) * 6,
-      ship.model.root.position.y + 4.5,
-      ship.z - Math.cos(ship.heading) * 6
+      ship.x - Math.sin(ship.heading) * 10,
+      ship.model.root.position.y + 3.2,
+      ship.z - Math.cos(ship.heading) * 10
     );
 
     this.currentCamPos.x = THREE.MathUtils.damp(this.currentCamPos.x, _v2.x, 5.5, dt);

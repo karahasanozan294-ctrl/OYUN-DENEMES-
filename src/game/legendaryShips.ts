@@ -1,6 +1,13 @@
 import { HullStyleId, SailColorId } from './customizationData';
 
-export type LegendaryArchetype = 'impoluto' | 'dama_negra' | 'hms_prince' | 'twins';
+export type LegendaryArchetype =
+  | 'impoluto'
+  | 'dama_negra'
+  | 'hms_prince'
+  | 'twins'
+  | 'storm_fortress'
+  | 'devils_due'
+  | 'emperor';
 
 export interface LegendaryShipDef {
   id: string;
@@ -92,6 +99,78 @@ export const LEGENDARY_SHIPS: LegendaryShipDef[] = [
     rewardGold: 7500,
     rewardInfamy: 1800,
     rewardHull: 'twins_inferno',
+    rewardSail: 'twins_flame',
+  },
+  {
+    id: 'leg_storm_fortress',
+    name: 'Storm Fortress',
+    archetype: 'storm_fortress',
+    cornerLabel: 'Kuzey (AC Rogue)',
+    cornerX: 0,
+    cornerZ: -8600,
+    subtitle: 'AC Rogue Efsanesi · Yüzen Savaş Kalesi',
+    mechanicHint: 'Ağır Çift Borda + 5’li Havan Fırtınası!',
+    theme: 'crimson_gold',
+    shipIds: ['legendary_storm_fortress'],
+    scale: 2.6,
+    hpMult: 2.7,
+    rewardGold: 9000,
+    rewardInfamy: 2200,
+    rewardHull: 'el_impoluto_iron',
+    rewardSail: 'impoluto_blood',
+  },
+  {
+    id: 'leg_rogue_armada',
+    name: 'Couronne & Formidable',
+    archetype: 'twins',
+    cornerLabel: 'Batı (AC Rogue)',
+    cornerX: -8600,
+    cornerZ: 0,
+    subtitle: 'AC Rogue Efsanesi · İkiz Kraliyet Armadası',
+    mechanicHint: 'Kıskaç Çapraz Ateşi — Biri Batınca Öfke Patlar!',
+    theme: 'obsidian',
+    shipIds: ['legendary_couronne', 'legendary_formidable'],
+    scale: 2.45,
+    hpMult: 1.8,
+    rewardGold: 8200,
+    rewardInfamy: 1950,
+    rewardHull: 'royal_navy',
+    rewardSail: 'twins_flame',
+  },
+  {
+    id: 'leg_devils_due',
+    name: "The Devil's Due",
+    archetype: 'devils_due',
+    cornerLabel: 'Doğu (AC Pirates)',
+    cornerX: 8600,
+    cornerZ: 0,
+    subtitle: 'AC Pirates Zirve · Ship of the Line',
+    mechanicHint: 'Çelik Hilal Orak Koçbaşı + Ağır Top Salvosu!',
+    theme: 'crimson_gold',
+    shipIds: ['legendary_devils_due'],
+    scale: 2.55,
+    hpMult: 2.65,
+    rewardGold: 9500,
+    rewardInfamy: 2300,
+    rewardHull: 'black_crimson',
+    rewardSail: 'crimson',
+  },
+  {
+    id: 'leg_emperor',
+    name: 'The Emperor of the Seas',
+    archetype: 'emperor',
+    cornerLabel: 'Güney (AC Pirates)',
+    cornerX: 0,
+    cornerZ: 8600,
+    subtitle: 'AC Pirates Zirve · Ship of the Line',
+    mechanicHint: 'İmparator Yaylımı + Yıldız Yağmuru Havanı!',
+    theme: 'leviathan',
+    shipIds: ['legendary_emperor'],
+    scale: 2.6,
+    hpMult: 2.75,
+    rewardGold: 10500,
+    rewardInfamy: 2500,
+    rewardHull: 'royal_navy',
     rewardSail: 'twins_flame',
   },
 ];

@@ -1781,6 +1781,204 @@ export function createJackdawFlagTexture(maxAnisotropy: number): THREE.CanvasTex
   return tex;
 }
 
+function drawDevilsDueStripesBackdrop(ctx: CanvasRenderingContext2D): void {
+  drawCanvasWeaveAndSeams(ctx, '#110d16', 512, 512);
+  const stripeCount = 7;
+  const stripeW = 512 / stripeCount;
+  for (let i = 0; i < stripeCount; i++) {
+    const isPurple = i % 2 === 1;
+    ctx.fillStyle = isPurple ? 'rgba(58, 20, 82, 0.92)' : 'rgba(13, 10, 18, 0.94)';
+    ctx.fillRect(i * stripeW, 0, stripeW + 0.5, 512);
+    // Vertical stitched seam shadow between alternating cloth panels
+    ctx.fillStyle = 'rgba(6, 4, 10, 0.52)';
+    ctx.fillRect(i * stripeW - 1, 0, 2.5, 512);
+  }
+  // Subtle woven linen horizontal seams + dark hem shading
+  ctx.fillStyle = 'rgba(210, 185, 240, 0.04)';
+  for (let y = 0; y < 512; y += 64) {
+    ctx.fillRect(0, y, 512, 2);
+  }
+  const hemGrad = ctx.createLinearGradient(0, 0, 0, 512);
+  hemGrad.addColorStop(0, 'rgba(8, 6, 12, 0.36)');
+  hemGrad.addColorStop(0.5, 'rgba(22, 10, 32, 0.05)');
+  hemGrad.addColorStop(1, 'rgba(6, 4, 10, 0.48)');
+  ctx.fillStyle = hemGrad;
+  ctx.fillRect(0, 0, 512, 512);
+  // Subtle antique bronze-gold border stitch
+  ctx.strokeStyle = 'rgba(146, 104, 34, 0.48)';
+  ctx.lineWidth = 6;
+  ctx.strokeRect(6, 6, 500, 500);
+}
+
+function drawEmperorStarfieldBackdrop(ctx: CanvasRenderingContext2D): void {
+  drawCanvasWeaveAndSeams(ctx, '#143f82', 512, 512);
+  const skyGrad = ctx.createLinearGradient(0, 0, 0, 512);
+  skyGrad.addColorStop(0, 'rgba(12, 42, 96, 0.72)');
+  skyGrad.addColorStop(0.5, 'rgba(24, 78, 162, 0.42)');
+  skyGrad.addColorStop(1, 'rgba(10, 34, 82, 0.74)');
+  ctx.fillStyle = skyGrad;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Crisp white & silver celestial border trim
+  ctx.strokeStyle = 'rgba(241, 245, 249, 0.78)';
+  ctx.lineWidth = 7;
+  ctx.strokeRect(7, 7, 498, 498);
+
+  // Deterministic glowing crisp ivory-white stars & silver-blue patterns across sapphire cloth
+  for (let i = 0; i < 46; i++) {
+    const h1 = Math.sin(i * 127.1 + 31.7) * 43758.5453;
+    const h2 = Math.sin(i * 269.5 + 183.3) * 43758.5453;
+    const h3 = Math.sin(i * 419.2 + 97.1) * 43758.5453;
+    const sx = 28 + (h1 - Math.floor(h1)) * 456;
+    const sy = 28 + (h2 - Math.floor(h2)) * 456;
+    const frac = h3 - Math.floor(h3);
+    const outerR = 7 + frac * 11;
+    const innerR = outerR * 0.42;
+    const pts = i % 3 === 0 ? 4 : 5;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.rotate(frac * Math.PI);
+    ctx.fillStyle = i % 5 === 0 ? 'rgba(254, 240, 178, 0.92)' : 'rgba(248, 250, 252, 0.95)';
+    ctx.beginPath();
+    for (let p = 0; p < pts * 2; p++) {
+      const r = p % 2 === 0 ? outerR : innerR;
+      const a = (p / (pts * 2)) * Math.PI * 2;
+      if (p === 0) ctx.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+      else ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+export function createLegendaryPlainSailTexture(
+  shipId: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture | null {
+  if (
+    shipId !== 'legendary_devils_due' &&
+    shipId !== 'legendary_emperor' &&
+    shipId !== 'legendary_untamed' &&
+    shipId !== 'rogue_morrigan'
+  ) {
+    return null;
+  }
+  const [canvas, ctx] = makeCanvas(512, 512);
+  if (shipId === 'legendary_devils_due') {
+    drawDevilsDueStripesBackdrop(ctx);
+  } else if (shipId === 'legendary_emperor') {
+    drawEmperorStarfieldBackdrop(ctx);
+  } else if (shipId === 'legendary_untamed') {
+    drawCanvasWeaveAndSeams(ctx, '#16161a', 512, 512);
+    ctx.fillStyle = 'rgba(153, 27, 27, 0.65)';
+    ctx.fillRect(0, 18, 512, 16);
+    ctx.fillRect(0, 478, 512, 16);
+  } else {
+    // rogue_morrigan
+    drawCanvasWeaveAndSeams(ctx, '#1f1d22', 512, 512);
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.72)';
+    ctx.fillRect(0, 22, 512, 20);
+    ctx.fillRect(0, 470, 512, 20);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
+export function createLegendaryFlagTexture(
+  shipId: string,
+  maxAnisotropy: number
+): THREE.CanvasTexture | null {
+  const supported = new Set([
+    'legendary_devils_due',
+    'legendary_emperor',
+    'legendary_untamed',
+    'rogue_morrigan',
+    'legendary_couronne',
+  ]);
+  if (!supported.has(shipId)) return null;
+
+  const [canvas, ctx] = makeCanvas(256, 128);
+  if (shipId === 'legendary_couronne') {
+    ctx.fillStyle = '#153470';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.strokeStyle = '#e5b84b';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(5, 5, 246, 118);
+    // 3 golden Fleur-de-Lis medallions
+    [68, 128, 188].forEach((fx) => {
+      ctx.fillStyle = '#f2c856';
+      ctx.beginPath();
+      ctx.moveTo(fx, 34);
+      ctx.lineTo(fx + 14, 64);
+      ctx.lineTo(fx, 94);
+      ctx.lineTo(fx - 14, 64);
+      ctx.closePath();
+      ctx.fill();
+    });
+  } else if (shipId === 'rogue_morrigan') {
+    ctx.fillStyle = '#17171c';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.fillStyle = '#b91c1c';
+    ctx.fillRect(0, 12, 256, 10);
+    ctx.fillRect(0, 106, 256, 10);
+    ctx.save();
+    ctx.translate(116, 64);
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.moveTo(0, -34);
+    ctx.lineTo(14, -14);
+    ctx.lineTo(34, 0);
+    ctx.lineTo(14, 14);
+    ctx.lineTo(0, 34);
+    ctx.lineTo(-14, 14);
+    ctx.lineTo(-34, 0);
+    ctx.lineTo(-14, -14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else {
+    // Jolly Roger skull & crossbones flag (Devil's Due / Emperor of the Seas / Untamed)
+    ctx.fillStyle = '#141519';
+    ctx.fillRect(0, 0, 256, 128);
+    ctx.save();
+    ctx.translate(116, 64);
+    ctx.strokeStyle = shipId === 'legendary_untamed' ? '#dc2626' : '#f0ebe0';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-44, 32);
+    ctx.lineTo(44, -32);
+    ctx.moveTo(44, 32);
+    ctx.lineTo(-44, -32);
+    ctx.stroke();
+
+    ctx.fillStyle = shipId === 'legendary_untamed' ? '#ef4444' : '#f5f0e4';
+    ctx.beginPath();
+    ctx.arc(0, -9, 23, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-12, 6, 24, 15);
+
+    ctx.fillStyle = '#141519';
+    ctx.beginPath();
+    ctx.arc(-8, -9, 5.5, 0, Math.PI * 2);
+    ctx.arc(8, -9, 5.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-6, 12, 3, 8);
+    ctx.fillRect(-1, 12, 3, 8);
+    ctx.fillRect(4, 12, 3, 8);
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = Math.min(16, Math.max(1, maxAnisotropy));
+  return tex;
+}
+
 export function createLegendarySailTexture(
   shipId: string,
   baseColorHex: number,
@@ -1795,6 +1993,14 @@ export function createLegendarySailTexture(
     'legendary_hms_fearless',
     'legendary_queen_anne',
     'legendary_storm_fortress',
+    'rogue_morrigan',
+    'legendary_couronne',
+    'legendary_formidable',
+    'legendary_cauldron',
+    'legendary_untamed',
+    'legendary_goliath',
+    'legendary_devils_due',
+    'legendary_emperor',
   ]);
   if (!supported.has(shipId)) return null;
 
@@ -1804,24 +2010,340 @@ export function createLegendarySailTexture(
   const baseHex = `#${baseCol.getHexString()}`;
   const embHex = `#${embCol.getHexString()}`;
 
-  drawCanvasWeaveAndSeams(ctx, baseHex, 512, 512);
+  if (shipId === 'legendary_devils_due') {
+    drawDevilsDueStripesBackdrop(ctx);
+  } else if (shipId === 'legendary_emperor') {
+    drawEmperorStarfieldBackdrop(ctx);
+  } else {
+    drawCanvasWeaveAndSeams(ctx, baseHex, 512, 512);
+  }
 
   // Authentic stitched sailcloth repair patches for battle-hardened legendary warships
-  const patches: [number, number, number, number, string][] = [
-    [54, 84, 52, 38, 'rgba(255, 240, 210, 0.08)'],
-    [392, 356, 56, 44, 'rgba(18, 12, 10, 0.24)'],
-  ];
-  patches.forEach(([x, y, pw, ph, fill]) => {
-    ctx.fillStyle = fill;
-    ctx.fillRect(x, y, pw, ph);
-    ctx.strokeStyle = 'rgba(24, 16, 10, 0.45)';
-    ctx.lineWidth = 2;
-    ctx.setLineDash([4, 4]);
-    ctx.strokeRect(x, y, pw, ph);
-    ctx.setLineDash([]);
-  });
+  if (shipId !== 'legendary_devils_due' && shipId !== 'legendary_emperor') {
+    const patches: [number, number, number, number, string][] = [
+      [54, 84, 52, 38, 'rgba(255, 240, 210, 0.08)'],
+      [392, 356, 56, 44, 'rgba(18, 12, 10, 0.24)'],
+    ];
+    patches.forEach(([x, y, pw, ph, fill]) => {
+      ctx.fillStyle = fill;
+      ctx.fillRect(x, y, pw, ph);
+      ctx.strokeStyle = 'rgba(24, 16, 10, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(x, y, pw, ph);
+      ctx.setLineDash([]);
+    });
+  }
 
-  if (shipId === 'legendary_impoluto') {
+  if (shipId === 'legendary_devils_due') {
+    // 1:1 Screenshot 1: Glowing Golden Winged Dragon-Eagle Crest centered over the black-and-burgundy striped sails
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Sweeping outstretched golden dragon/eagle wings
+    ctx.fillStyle = '#eab308';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 4;
+    [-1, 1].forEach((side) => {
+      ctx.save();
+      ctx.scale(side, 1);
+      ctx.beginPath();
+      ctx.moveTo(16, -24);
+      ctx.quadraticCurveTo(106, -96, 198, -56);
+      ctx.lineTo(174, -14);
+      ctx.lineTo(192, 12);
+      ctx.lineTo(154, 34);
+      ctx.lineTo(168, 60);
+      ctx.quadraticCurveTo(96, 56, 24, 38);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Feather vane details inside golden wing
+      ctx.strokeStyle = '#92400e';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(32, -8);
+      ctx.lineTo(158, -36);
+      ctx.moveTo(34, 12);
+      ctx.lineTo(148, 8);
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    // Central fierce dragon torso, horned head, and barbed tail
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(0, -118);
+    ctx.lineTo(24, -64);
+    ctx.lineTo(44, -92);
+    ctx.lineTo(30, -34);
+    ctx.lineTo(24, 48);
+    ctx.lineTo(46, 102);
+    ctx.lineTo(0, 146);
+    ctx.lineTo(-46, 102);
+    ctx.lineTo(-24, 48);
+    ctx.lineTo(-30, -34);
+    ctx.lineTo(-44, -92);
+    ctx.lineTo(-24, -64);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Glowing dark ruby eyes & chest medallion
+    ctx.fillStyle = '#7f1d1d';
+    ctx.beginPath();
+    ctx.arc(0, 4, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (shipId === 'legendary_emperor') {
+    // 1:1 Screenshot 2: Glowing Golden Circular Laurel Wreath & Crescent Moon Celestial Medallion
+    ctx.save();
+    ctx.translate(256, 256);
+
+    // Outer radiant golden laurel ring
+    ctx.strokeStyle = '#f5c438';
+    ctx.lineWidth = 14;
+    ctx.beginPath();
+    ctx.arc(0, 0, 118, Math.PI * 0.62, Math.PI * 2.38);
+    ctx.stroke();
+
+    // Decorative laurel leaf notches along outer arc
+    ctx.fillStyle = '#fde047';
+    for (let li = 0; li < 14; li++) {
+      const a = -Math.PI * 0.4 + (li / 13) * Math.PI * 1.8;
+      if (Math.abs(Math.sin(a) - 1) < 0.08 && Math.cos(a) > -0.25 && Math.cos(a) < 0.25) continue;
+      ctx.save();
+      ctx.rotate(a);
+      ctx.translate(0, -120);
+      ctx.rotate(0.45);
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 9, 18, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Inner bright golden celestial ring & crescent-compass core
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 88, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Radiant golden crescent moon inside ring
+    ctx.fillStyle = '#f6c945';
+    ctx.beginPath();
+    ctx.arc(-10, 0, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#143c7a';
+    ctx.beginPath();
+    ctx.arc(14, -8, 48, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sparkling 4-pt star tucked inside crescent
+    ctx.fillStyle = '#fef08a';
+    ctx.beginPath();
+    ctx.moveTo(22, -40);
+    ctx.lineTo(30, -16);
+    ctx.lineTo(54, -8);
+    ctx.lineTo(30, 0);
+    ctx.lineTo(22, 24);
+    ctx.lineTo(14, 0);
+    ctx.lineTo(-10, -8);
+    ctx.lineTo(14, -16);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  } else if (shipId === 'legendary_untamed') {
+    // 1:1 Screenshot 2 bottom-left: Pitch black sail with fierce crimson-red crossed-blade demon crest
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.72)';
+    ctx.fillRect(0, 20, 512, 18);
+    ctx.fillRect(0, 474, 512, 18);
+    ctx.save();
+    ctx.translate(256, 256);
+
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 18;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-124, 124);
+    ctx.lineTo(124, -124);
+    ctx.moveTo(124, 124);
+    ctx.lineTo(-124, -124);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.arc(0, -14, 58, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-30, 24, 60, 38);
+
+    // Swept crimson devil horns
+    ctx.beginPath();
+    ctx.moveTo(-42, -38);
+    ctx.quadraticCurveTo(-118, -110, -68, -158);
+    ctx.quadraticCurveTo(-60, -96, -18, -62);
+    ctx.moveTo(42, -38);
+    ctx.quadraticCurveTo(118, -110, 68, -158);
+    ctx.quadraticCurveTo(60, -96, 18, -62);
+    ctx.fill();
+
+    ctx.fillStyle = '#151519';
+    ctx.beginPath();
+    ctx.arc(-22, -16, 14, 0, Math.PI * 2);
+    ctx.arc(22, -16, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  } else if (shipId === 'rogue_morrigan') {
+    // Shay Patrick Cormac's The Morrigan: Templar-crimson iron compass/cross over charcoal cloth
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.72)';
+    ctx.fillRect(0, 22, 512, 22);
+    ctx.fillRect(0, 468, 512, 22);
+    ctx.save();
+    ctx.translate(256, 256);
+
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 0, 122, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#dc2626';
+    ctx.strokeStyle = '#e5b84b';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(0, -148);
+    ctx.lineTo(36, -44);
+    ctx.lineTo(148, 0);
+    ctx.lineTo(36, 44);
+    ctx.lineTo(0, 148);
+    ctx.lineTo(-36, 44);
+    ctx.lineTo(-148, 0);
+    ctx.lineTo(-36, -44);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#18181c';
+    ctx.beginPath();
+    ctx.arc(0, 0, 28, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (shipId === 'legendary_couronne') {
+    // AC Rogue French Royal Flagship The Couronne: Azure & Gold Royal Fleur-de-Lis Crest
+    ctx.fillStyle = 'rgba(29, 78, 216, 0.72)';
+    ctx.fillRect(0, 22, 512, 24);
+    ctx.fillRect(0, 466, 512, 24);
+    ctx.fillStyle = 'rgba(212, 160, 48, 0.78)';
+    ctx.fillRect(0, 46, 512, 6);
+    ctx.fillRect(0, 460, 512, 6);
+
+    ctx.save();
+    ctx.translate(256, 256);
+    ctx.fillStyle = '#1e3a8a';
+    ctx.strokeStyle = '#d4a030';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(0, 8, 96, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f2c856';
+    ctx.beginPath();
+    ctx.moveTo(0, -68);
+    ctx.quadraticCurveTo(36, -10, 16, 56);
+    ctx.lineTo(-16, 56);
+    ctx.quadraticCurveTo(-36, -10, 0, -68);
+    ctx.fill();
+    [-1, 1].forEach((s) => {
+      ctx.beginPath();
+      ctx.moveTo(s * 12, 14);
+      ctx.quadraticCurveTo(s * 72, -32, s * 56, 36);
+      ctx.quadraticCurveTo(s * 34, 48, s * 10, 32);
+      ctx.fill();
+    });
+    ctx.fillRect(-46, 20, 92, 12);
+    ctx.restore();
+  } else if (shipId === 'legendary_formidable') {
+    // AC Rogue Formidable: Crimson & Gold Sunburst Admiralty Emblem
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.68)';
+    ctx.fillRect(0, 22, 512, 24);
+    ctx.fillRect(0, 466, 512, 24);
+
+    ctx.save();
+    ctx.translate(256, 256);
+    ctx.fillStyle = '#fbbf24';
+    for (let r = 0; r < 16; r++) {
+      ctx.save();
+      ctx.rotate((r / 16) * Math.PI * 2);
+      ctx.beginPath();
+      ctx.moveTo(-10, -56);
+      ctx.lineTo(0, -148);
+      ctx.lineTo(10, -56);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#991b1b';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(0, 0, 58, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  } else if (shipId === 'legendary_cauldron') {
+    // AC Rogue The Cauldron: Ember-Orange Volcanic Flame Trident
+    ctx.fillStyle = 'rgba(234, 88, 12, 0.65)';
+    ctx.fillRect(0, 24, 512, 20);
+    ctx.fillRect(0, 468, 512, 20);
+    ctx.save();
+    ctx.translate(256, 256);
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.arc(0, 12, 114, Math.PI * 0.12, Math.PI * 0.88);
+    ctx.stroke();
+
+    ctx.fillStyle = '#fb923c';
+    ctx.beginPath();
+    ctx.moveTo(0, -144);
+    ctx.quadraticCurveTo(54, -46, 36, 42);
+    ctx.lineTo(86, -42);
+    ctx.quadraticCurveTo(92, 68, 0, 118);
+    ctx.quadraticCurveTo(-92, 68, -86, -42);
+    ctx.lineTo(-36, 42);
+    ctx.quadraticCurveTo(-54, -46, 0, -144);
+    ctx.fill();
+    ctx.restore();
+  } else if (shipId === 'legendary_goliath') {
+    // AC Pirates The Goliath: Deep Crimson Shield & Golden Crossed Hammers
+    ctx.fillStyle = 'rgba(127, 29, 29, 0.62)';
+    ctx.fillRect(0, 24, 512, 22);
+    ctx.fillRect(0, 466, 512, 22);
+    ctx.save();
+    ctx.translate(256, 256);
+    ctx.fillStyle = '#7f1d1d';
+    ctx.strokeStyle = '#d4a030';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.moveTo(-78, -88);
+    ctx.lineTo(78, -88);
+    ctx.lineTo(72, 26);
+    ctx.quadraticCurveTo(0, 118, 0, 118);
+    ctx.quadraticCurveTo(0, 118, -72, 26);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(-14, -56, 28, 128);
+    ctx.fillRect(-48, -28, 96, 26);
+    ctx.restore();
+  } else if (shipId === 'legendary_impoluto') {
     // Scorched blackened lower hem + jagged Spanish Imperial war stripes
     const scorchGrad = ctx.createLinearGradient(0, 320, 0, 512);
     scorchGrad.addColorStop(0, 'rgba(15, 10, 10, 0)');
