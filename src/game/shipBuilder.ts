@@ -445,7 +445,21 @@ function createLoftedHullGeometry(
         } else {
           c = pitchCol;
         }
-      } else if (hullTheme === 'legendary_queen_anne' || hullTheme === 'legendary_storm_fortress') {
+      } else if (hullTheme === 'legendary_storm_fortress') {
+        if (heightRatio < 0.30) {
+          c = charredIronCol;
+        } else if (heightRatio < 0.50) {
+          c = ebonyBeltCol;
+        } else if (heightRatio < 0.59 && t > 0.06 && t < 0.96) {
+          c = bloodCrimsonCol;
+        } else if (heightRatio < 0.80) {
+          c = pitchCol;
+        } else if (heightRatio < 0.89 && t > 0.06 && t < 0.97) {
+          c = bloodCrimsonCol;
+        } else {
+          c = charredIronCol;
+        }
+      } else if (hullTheme === 'legendary_queen_anne') {
         if (heightRatio < 0.32) {
           c = copperCol;
         } else if (heightRatio < 0.50) {
@@ -2814,7 +2828,61 @@ export function buildCompositeShip(
         pushTransformed(crimsonParts, new THREE.BoxGeometry(0.16, H * 0.14, L * 0.06), [side * (sec.halfW * 0.96), sec.gunwaleY - 0.18, sec.z]);
       });
     }
-  } else if (isHmsFearless || isStormFortress) {
+  } else if (isStormFortress) {
+    // STORM FORTRESS (AC Rogue): Heavy dark iron & crimson-striped 3D armor plates across port, starboard & bow;
+    // the aft stern/rudder section (t > 0.72) stays visibly unarmored to signal the rear weak spot!
+    for (let i = 0; i < 10; i++) {
+      const t = 0.14 + (i / 9) * 0.56;
+      const sec = sampleHullSection(t, L, W, H, poopStartT, poopRise);
+      const lowY = THREE.MathUtils.lerp(sec.keelY, sec.gunwaleY, 0.50);
+      const highY = THREE.MathUtils.lerp(sec.keelY, sec.gunwaleY, 0.79);
+      [-1, 1].forEach((side) => {
+        // Thick riveted dark steel/iron flank armor plates
+        pushTransformed(
+          ironParts,
+          new THREE.BoxGeometry(0.24, H * 0.34, L * 0.056),
+          [side * (sec.halfW * 1.005), lowY, sec.z],
+          [0, 0, side * 0.08]
+        );
+        pushTransformed(
+          steelParts,
+          new THREE.BoxGeometry(0.20, H * 0.18, L * 0.052),
+          [side * (sec.halfW * 0.985), highY, sec.z],
+          [0, 0, side * -0.05]
+        );
+        // Crimson-painted armor stripe bands bolted over each plate
+        pushTransformed(
+          crimsonParts,
+          new THREE.BoxGeometry(0.26, H * 0.085, L * 0.058),
+          [side * (sec.halfW * 1.015), THREE.MathUtils.lerp(sec.keelY, sec.gunwaleY, 0.64), sec.z],
+          [0, 0, side * 0.04]
+        );
+      });
+    }
+    // Reinforced Bow / Front armor shield plates protecting the prow cheeks & cutwater
+    for (let b = 0; b < 4; b++) {
+      const bt = 0.04 + b * 0.028;
+      const bSec = sampleHullSection(bt, L, W, H, poopStartT, poopRise);
+      const midY = THREE.MathUtils.lerp(bSec.keelY, bSec.gunwaleY, 0.60);
+      [-1, 1].forEach((side) => {
+        pushTransformed(
+          ironParts,
+          new THREE.BoxGeometry(0.24, H * 0.50, L * 0.036),
+          [side * (bSec.halfW * 0.98), midY, bSec.z],
+          [0.12, side * -0.34, side * 0.10]
+        );
+        pushTransformed(
+          crimsonParts,
+          new THREE.BoxGeometry(0.27, H * 0.10, L * 0.038),
+          [side * (bSec.halfW * 1.01), THREE.MathUtils.lerp(bSec.keelY, bSec.gunwaleY, 0.72), bSec.z],
+          [0.12, side * -0.34, side * 0.08]
+        );
+      });
+    }
+    // Center bow iron breastplate
+    pushTransformed(ironParts, new THREE.BoxGeometry(W * 0.16, H * 0.56, 0.42), [0, H * 0.24, -L * 0.495], [0.24, 0, 0]);
+    pushTransformed(crimsonParts, new THREE.BoxGeometry(W * 0.18, H * 0.12, 0.46), [0, H * 0.36, -L * 0.505], [0.24, 0, 0]);
+  } else if (isHmsFearless) {
     // Twin crimson-iron armored quarter-bulwark shields & heavy bronze wales
     for (let i = 0; i < 8; i++) {
       const t = 0.22 + (i / 7) * 0.48;

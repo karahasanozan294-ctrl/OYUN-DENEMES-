@@ -261,6 +261,7 @@ interface ChargingAttack {
   targetX?: number;
   targetZ?: number;
   pendingMortarTargets?: { x: number; z: number }[];
+  spawnsFireRing?: boolean;
   side?: 'port' | 'starboard';
   aimDirX?: number;
   aimDirZ?: number;
@@ -353,6 +354,15 @@ interface ActiveShip {
   knockbackVx?: number;
   knockbackVz?: number;
   yawKnockVel?: number;
+  isLegendaryEscort?: boolean;
+  escortParentBossId?: number;
+  fortressEscortsSpawned?: boolean;
+  fortressBurstRemaining?: number;
+  fortressBurstTimer?: number;
+  fortressBurstSide?: 'port' | 'starboard';
+  fortressBurstAimDirX?: number;
+  fortressBurstAimDirZ?: number;
+  fortressBurstAimAngle?: number;
 }
 
 interface Projectile {
@@ -361,6 +371,7 @@ interface Projectile {
   kind: 'broadside' | 'heavy' | 'mortar' | 'chain' | 'fire' | 'grape';
   fromPlayer: boolean;
   flaming: boolean;
+  spawnsFireRing?: boolean;
   damage: number;
   pos: THREE.Vector3;
   vel: THREE.Vector3;
@@ -379,6 +390,7 @@ interface QueuedShot {
   kind: 'broadside' | 'heavy' | 'mortar' | 'chain' | 'fire' | 'grape';
   fromPlayer: boolean;
   flaming: boolean;
+  spawnsFireRing?: boolean;
   damage: number;
   dirX: number;
   dirY: number;
@@ -754,6 +766,20 @@ export class NavalEngine {
   private enemyMortarWarnMat!: THREE.MeshBasicMaterial;
   private enemyMortarWarnPool: THREE.Mesh[] = [];
   private activeEnemyMortarWarnings: { x: number; z: number; timer: number }[] = [];
+  private burningSeaGeo!: THREE.BufferGeometry;
+  private burningSeaZones: {
+    active: boolean;
+    x: number;
+    z: number;
+    radius: number;
+    timer: number;
+    maxDuration: number;
+    vfxTimer: number;
+    dmgTimer: number;
+    mesh: THREE.Mesh;
+    mat: THREE.ShaderMaterial;
+  }[] = [];
+  private burningOilWarnCooldown = 0;
   private braceShieldMesh!: THREE.Mesh;
   private abilityAuraMesh!: THREE.Mesh;
 
@@ -1428,6 +1454,7 @@ export class NavalEngine {
         kind: 'broadside',
         fromPlayer: true,
         flaming: false,
+        spawnsFireRing: false,
         damage: 0,
         pos: new THREE.Vector3(),
         vel: new THREE.Vector3(),
@@ -1448,6 +1475,7 @@ export class NavalEngine {
         kind: 'broadside',
         fromPlayer: true,
         flaming: false,
+        spawnsFireRing: false,
         damage: 0,
         dirX: 0,
         dirY: 0,
@@ -1605,6 +1633,70 @@ export class NavalEngine {
       m.renderOrder = 3;
       this.scene.add(m);
       this.enemyMortarWarnPool.push(m);
+    }
+
+    // Pooled Burning Oil & Fire Sea Rings (Storm Fortress Fire Mortars — 10s persistent hazard)
+    this.burningSeaGeo = new THREE.PlaneGeometry(1, 1);
+    this.burningSeaGeo.rotateX(-Math.PI / 2);
+    this.burningSeaZones = [];
+    for (let i = 0; i < 14; i++) {
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uTime: { value: 0 },
+          uFade: { value: 1 },
+        },
+        vertexShader: /* glsl */ `
+          varying vec2 vUv;
+          void main() {
+            vUv = uv;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: /* glsl */ `
+          uniform float uTime;
+          uniform float uFade;
+          varying vec2 vUv;
+          void main() {
+            vec2 p = vUv * 2.0 - 1.0;
+            float r = length(p);
+            if (r > 1.0) discard;
+            float ang = atan(p.y, p.x);
+            float swirl = sin(ang * 5.0 - uTime * 3.8 + r * 6.5) * 0.14
+                        + sin(ang * 9.0 + uTime * 5.4 - r * 9.0) * 0.08;
+            float flameDist = r + swirl;
+            float fireRing = smoothstep(0.46, 0.72, flameDist) * (1.0 - smoothstep(0.84, 1.0, flameDist));
+            float innerHeat = (1.0 - smoothstep(0.0, 0.76, r)) * (0.42 + 0.25 * sin(uTime * 7.2 + r * 8.0));
+            float coreFlame = smoothstep(0.60, 0.78, flameDist) * (1.0 - smoothstep(0.78, 0.94, flameDist));
+            float intensity = clamp(fireRing * 1.15 + innerHeat * 0.65, 0.0, 1.0) * uFade;
+            vec3 oilAmber = vec3(0.82, 0.18, 0.03);
+            vec3 fireOrange = vec3(1.0, 0.45, 0.06);
+            vec3 whiteHot = vec3(1.0, 0.85, 0.34);
+            vec3 col = mix(oilAmber, fireOrange, clamp(fireRing + innerHeat * 0.5, 0.0, 1.0));
+            col = mix(col, whiteHot, clamp(coreFlame * 0.85, 0.0, 1.0));
+            gl_FragColor = vec4(col, intensity * 0.92);
+          }
+        `,
+      });
+      const mesh = new THREE.Mesh(this.burningSeaGeo, mat);
+      mesh.visible = false;
+      mesh.renderOrder = 4;
+      this.scene.add(mesh);
+      this.burningSeaZones.push({
+        active: false,
+        x: 0,
+        z: 0,
+        radius: 13.5,
+        timer: 0,
+        maxDuration: 10.0,
+        vfxTimer: 0,
+        dmgTimer: 0,
+        mesh,
+        mat,
+      });
     }
 
     // Player Brace Defensive Shield Halo
@@ -2642,11 +2734,152 @@ export class NavalEngine {
     let count = 0;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      if (!e.sinking && !e.legendaryId) {
+      if (!e.sinking && !e.legendaryId && !e.isLegendaryEscort) {
         count++;
       }
     }
     return count;
+  }
+
+  private spawnStormFortressEscorts(boss: ActiveShip): void {
+    const escortConfigs = [
+      {
+        baseId: 'legendary_royal_sovereign',
+        name: 'Argonaut',
+        hullColor: 0x101726,
+        trimColor: 0xdc2626,
+        sailColor: 0x14171f,
+        emblemColor: 0xf8fafc,
+        sideSign: -1,
+      },
+      {
+        baseId: 'legendary_hms_fearless',
+        name: 'Sceptre',
+        hullColor: 0x141218,
+        trimColor: 0xb91c1c,
+        sailColor: 0x16141a,
+        emblemColor: 0xfca5a5,
+        sideSign: 1,
+      },
+    ];
+
+    const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const rightX = Math.cos(boss.heading);
+    const rightZ = -Math.sin(boss.heading);
+    const fwdX = -Math.sin(boss.heading);
+    const fwdZ = -Math.cos(boss.heading);
+
+    for (let i = 0; i < escortConfigs.length; i++) {
+      const cfg = escortConfigs[i];
+      const baseSpec = getShipById(cfg.baseId);
+      const spec: ShipSpec = {
+        ...baseSpec,
+        id: baseSpec.id,
+        name: cfg.name,
+        className: 'AC Rogue Efsanevi · Man O’ War Muhafızı',
+        hullColor: cfg.hullColor,
+        trimColor: cfg.trimColor,
+        sailColor: cfg.sailColor,
+        emblemColor: cfg.emblemColor,
+        emblemSymbol: 'skull',
+      };
+      const baseUpgrades: UpgradeLevels = { hull: 3, broadside: 3, heavy: 3, mortar: 2, sails: 2 };
+      const stats = computeShipStats(spec, baseUpgrades);
+      const escortScale = 2.12;
+      const escortHp = Math.round(stats.maxHp * 1.15);
+      const model = buildCompositeShip(spec, this.textures, maxAniso, {
+        isPlayer: false,
+        armorLevel: 4,
+        isLowSpec: this.isLowSpec,
+      });
+      model.root.scale.setScalar(escortScale);
+      model.root.visible = true;
+      model.root.frustumCulled = false;
+      model.lanternMats.forEach((lm) => {
+        lm.color.setHex(0xff7b54);
+        lm.emissive.setHex(0xe11d48);
+        lm.emissiveIntensity = 3.0;
+      });
+
+      let sx = boss.x + rightX * cfg.sideSign * 78 - fwdX * 26;
+      let sz = boss.z + rightZ * cfg.sideSign * 78 - fwdZ * 26;
+      if (this.isInsideIsland(sx, sz, 40)) {
+        sx = boss.x + rightX * cfg.sideSign * 42 + fwdX * 36;
+        sz = boss.z + rightZ * cfg.sideSign * 42 + fwdZ * 36;
+      }
+
+      const initWaveY = sampleGerstnerWave(sx, sz, 0, this.currentRegion.oceanWaveBoost).height;
+      const safeY = Math.max(0.05, Number.isFinite(initWaveY) ? initWaveY : 0.05);
+      model.root.position.set(sx, safeY, sz);
+      model.root.rotation.order = 'YXZ';
+      model.root.rotation.y = boss.heading;
+      this.scene.add(model.root);
+      this.vfx.spawnWaterSplash(sx, safeY, sz, 2.4);
+
+      this.enemies.push({
+        id: this.nextEntityId++,
+        spec,
+        stats,
+        model,
+        x: sx,
+        z: sz,
+        heading: boss.heading,
+        speed: stats.maxSpeed * 0.55,
+        hp: escortHp,
+        maxHp: escortHp,
+        broadsideTimer: 1.8 + i * 0.6,
+        heavyTimer: 4.0,
+        mortarTimer: 7.5 + i * 1.4,
+        chainTimer: 0,
+        fireTimer: 0,
+        grapeTimer: 0,
+        weakPointTimer: 0,
+        slowTimer: 0,
+        chargingAttack: null,
+        isPlayer: false,
+        isAlly: false,
+        isBoss: true,
+        bossSubtitle: 'Storm Fortress Muhafızı · Efsanevi Man O’ War',
+        bossTheme: 'crimson_gold',
+        isHostile: true,
+        isLegendaryEscort: true,
+        escortParentBossId: boss.id,
+        legendaryScale: escortScale,
+        patrolHeading: boss.heading,
+        aiStateTimer: 3.5,
+        aiCircleDir: cfg.sideSign,
+        aiMode: 'approach',
+        aiFlankTimer: 4.0,
+        telegraphSparkTimer: 0,
+        sinking: false,
+        sinkProgress: 0,
+        sinkDuration: 5.0,
+        sinkPitchDir: 1,
+        sinkRollDir: 1,
+        sinkStartPitch: 0,
+        sinkStartRoll: 0,
+        wreckSpawned: false,
+        bankAngle: 0,
+        heelAngle: 0,
+        sailDeploy: 0.9,
+        sailDamage: 0,
+        scorchIntensity: 0,
+        scorchCursor: 0,
+        damagedSideBias: 0,
+        mastBroken: false,
+        mastBreakProgress: 0,
+        damageVfxTimer: 0,
+        recoilRoll: 0,
+        recoilRollVel: 0,
+        recoilPitch: 0,
+        recoilPitchVel: 0,
+      });
+    }
+
+    this.audio.playWaveHorn(true);
+    this.audio.playLegendaryFoghorn(1.0);
+    this.camShake = Math.max(this.camShake, 0.45);
+    this.showBanner('Storm Fortress canı %50 altına düştü! Efsanevi Man O’ War muhafızları ARGONAUT ve SCEPTRE yardıma geldi!');
   }
 
   public syncAlliedFleet(ownedIds: string[], order?: FleetOrderMode): void {
@@ -2877,6 +3110,9 @@ export class NavalEngine {
       this.abilityAuraMesh.visible = false;
       for (let i = 0; i < this.enemyBroadsideArcs.length; i++) {
         this.enemyBroadsideArcs[i].mesh.visible = false;
+      }
+      for (let i = 0; i < this.burningSeaZones.length; i++) {
+        this.burningSeaZones[i].mesh.visible = false;
       }
     } else if (this.playerShip && !this.portModalOpen) {
       // Immediately evaluate Legendary proximity audio/intro for whichever ship is now active
@@ -3648,7 +3884,7 @@ export class NavalEngine {
     let bestDist = 52;
     for (let i = 0; i < this.enemies.length; i++) {
       const e = this.enemies[i];
-      if (e.sinking || e.legendaryId) continue;
+      if (e.sinking || e.legendaryId || e.isLegendaryEscort) continue;
       if (e.hp / Math.max(1, e.maxHp) > 0.25) continue;
       const d = Math.hypot(e.x - this.playerShip.x, e.z - this.playerShip.z);
       if (d <= bestDist) {
@@ -4137,7 +4373,7 @@ export class NavalEngine {
     ship: ActiveShip,
     side: 'port' | 'starboard',
     aimDir?: { x: number; z: number },
-    ammoOverride?: 'fire' | 'broadside'
+    ammoOverride?: 'fire' | 'broadside' | 'heavy'
   ): void {
     const muzzles = side === 'port' ? ship.model.portMuzzles : ship.model.starboardMuzzles;
     const sign = side === 'port' ? -1 : 1;
@@ -4164,12 +4400,13 @@ export class NavalEngine {
     );
 
     const isFireShot = ammoOverride === 'fire';
+    const isHeavyOverride = ammoOverride === 'heavy';
     const shotKind: 'broadside' | 'heavy' | 'fire' = isFireShot
       ? 'fire'
-      : ship.flamingShots
+      : isHeavyOverride || ship.flamingShots
       ? 'heavy'
       : 'broadside';
-    const isFlaming = Boolean(ship.flamingShots) || isFireShot;
+    const isFlaming = Boolean(ship.flamingShots) || isFireShot || isHeavyOverride;
     const staggerStep = Math.min(0.042, 0.34 / Math.max(1, muzzles.length));
     muzzles.forEach((localMuzzle, idx) => {
       const jitter = (Math.random() - 0.5) * 0.12;
@@ -4252,6 +4489,7 @@ export class NavalEngine {
     kind: 'broadside' | 'heavy' | 'mortar' | 'chain' | 'fire' | 'grape';
     fromPlayer: boolean;
     flaming?: boolean;
+    spawnsFireRing?: boolean;
     damage: number;
     dirX: number;
     dirY: number;
@@ -4285,6 +4523,7 @@ export class NavalEngine {
     slot.kind = cfg.kind;
     slot.fromPlayer = cfg.fromPlayer;
     slot.flaming = Boolean(cfg.flaming);
+    slot.spawnsFireRing = Boolean(cfg.spawnsFireRing);
     slot.damage = cfg.damage;
     slot.dirX = cfg.dirX;
     slot.dirY = cfg.dirY;
@@ -4325,7 +4564,8 @@ export class NavalEngine {
         q.vz,
         q.gravity,
         q.aoeRadius,
-        q.flaming
+        q.flaming,
+        Boolean(q.spawnsFireRing)
       );
 
       const shipVelX = -Math.sin(ship.heading) * ship.speed;
@@ -4384,7 +4624,8 @@ export class NavalEngine {
     vz: number,
     gravity: number,
     aoeRadius: number,
-    flaming = false
+    flaming = false,
+    spawnsFireRing = false
   ): void {
     let slot: Projectile | null = null;
     for (let i = 0; i < this.projectilePool.length; i++) {
@@ -4435,6 +4676,7 @@ export class NavalEngine {
     slot.kind = kind;
     slot.fromPlayer = fromPlayer;
     slot.flaming = flaming || kind === 'fire' || kind === 'mortar';
+    slot.spawnsFireRing = spawnsFireRing;
     slot.damage = damage;
     slot.pos.set(ox, oy, oz);
     slot.vel.set(vx, vy, vz);
@@ -4443,6 +4685,91 @@ export class NavalEngine {
     slot.maxAge = kind === 'grape' ? 1.35 : 5.0;
     slot.aoeRadius = aoeRadius;
     slot.trailTimer = 0;
+  }
+
+  private spawnBurningSeaRing(x: number, z: number, radius = 13.5, duration = 10.0): void {
+    let slot = this.burningSeaZones.find((s) => !s.active);
+    if (!slot) {
+      // Recycle oldest expiring zone if pool is full
+      slot = this.burningSeaZones[0];
+      for (let i = 1; i < this.burningSeaZones.length; i++) {
+        if (this.burningSeaZones[i].timer < slot.timer) {
+          slot = this.burningSeaZones[i];
+        }
+      }
+    }
+    if (!slot) return;
+    slot.active = true;
+    slot.x = x;
+    slot.z = z;
+    slot.radius = radius;
+    slot.timer = duration;
+    slot.maxDuration = duration;
+    slot.vfxTimer = 0.05;
+    slot.dmgTimer = 0.15;
+    slot.mesh.scale.set(radius * 2, 1, radius * 2);
+    slot.mesh.visible = true;
+    slot.mat.uniforms.uFade.value = 1.0;
+  }
+
+  private updateBurningSeaZones(dt: number, elapsed: number, stormScale: number): void {
+    this.burningOilWarnCooldown = Math.max(0, this.burningOilWarnCooldown - dt);
+    for (let i = 0; i < this.burningSeaZones.length; i++) {
+      const z = this.burningSeaZones[i];
+      if (!z.active) continue;
+      z.timer -= dt;
+      if (z.timer <= 0) {
+        z.active = false;
+        z.mesh.visible = false;
+        continue;
+      }
+      const wy = sampleGerstnerWave(z.x, z.z, elapsed, stormScale).height;
+      z.mesh.position.set(z.x, wy + 0.34, z.z);
+      z.mat.uniforms.uTime.value = elapsed + i * 0.7;
+      z.mat.uniforms.uFade.value = THREE.MathUtils.clamp(z.timer / 1.4, 0, 1);
+
+      z.vfxTimer -= dt;
+      if (z.vfxTimer <= 0) {
+        z.vfxTimer = this.isLowSpec ? 0.24 : 0.13;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = (0.45 + Math.random() * 0.5) * z.radius;
+        const fx = z.x + Math.cos(ang) * rad;
+        const fz = z.z + Math.sin(ang) * rad;
+        const fwy = sampleGerstnerWave(fx, fz, elapsed, stormScale).height;
+        this.vfx.spawnDamageFire(fx, fwy + 0.45, fz, true, 1.35);
+      }
+
+      z.dmgTimer -= dt;
+      if (z.dmgTimer <= 0) {
+        z.dmgTimer = 0.5;
+        const rSq = z.radius * z.radius;
+        if (this.playerShip && !this.playerShip.sinking) {
+          const pdx = this.playerShip.x - z.x;
+          const pdz = this.playerShip.z - z.z;
+          if (pdx * pdx + pdz * pdz <= rSq) {
+            this.damageShip(this.playerShip, 22, false, 'fire');
+            this.playerShip.burnTimer = Math.max(this.playerShip.burnTimer || 0, 2.2);
+            this.playerShip.burnDps = 22;
+            this.vfx.spawnDamageFire(this.playerShip.x, wy + 1.8, this.playerShip.z, true, 1.25);
+            if (this.burningOilWarnCooldown <= 0) {
+              this.showBanner('Yanan ateş halkasının içindesin! Uzaklaş!');
+              this.burningOilWarnCooldown = 2.6;
+            }
+          }
+        }
+        for (let a = 0; a < this.allies.length; a++) {
+          const ally = this.allies[a];
+          if (ally.sinking) continue;
+          const adx = ally.x - z.x;
+          const adz = ally.z - z.z;
+          if (adx * adx + adz * adz <= rSq) {
+            this.damageShip(ally, 18, false, 'fire');
+            ally.burnTimer = Math.max(ally.burnTimer || 0, 2.0);
+            ally.burnDps = 18;
+          }
+        }
+      }
+    }
   }
 
   private spawnWaterSplash(x: number, y: number, z: number, big: boolean, intensityOverride?: number): void {
@@ -4661,17 +4988,40 @@ export class NavalEngine {
     }
 
     let princeFogActive = false;
+    let stormFortressActive = false;
     for (let i = 0; i < this.enemies.length; i++) {
       const en = this.enemies[i];
-      if (!en.sinking && en.legendaryArchetype === 'hms_prince' && en.legendaryState === 'combat') {
+      if (en.sinking) continue;
+      if (en.legendaryArchetype === 'hms_prince' && en.legendaryState === 'combat') {
         const pdx = en.x - this.playerShip.x;
         const pdz = en.z - this.playerShip.z;
         if (pdx * pdx + pdz * pdz <= 680 * 680) {
           princeFogActive = true;
-          break;
+        }
+      } else if (en.legendaryArchetype === 'storm_fortress') {
+        const sdx = en.x - this.playerShip.x;
+        const sdz = en.z - this.playerShip.z;
+        if (sdx * sdx + sdz * sdz <= 720 * 720) {
+          stormFortressActive = true;
         }
       }
     }
+
+    const bossWeatherOverride =
+      princeFogActive || stormFortressActive
+        ? {
+            ...(princeFogActive ? { fogFactorMin: 0.86, fogDensityMin: 0.0042 } : {}),
+            ...(stormFortressActive
+              ? {
+                  stormFactorMin: 1.0,
+                  rainFactorMin: 0.92,
+                  waveScaleMin: 1.78,
+                  windMin: 1.22,
+                  lightningFast: true,
+                }
+              : {}),
+          }
+        : undefined;
 
     _v1.set(this.playerShip.x, 0, this.playerShip.z);
     this.camera.getWorldDirection(_v2);
@@ -4690,7 +5040,7 @@ export class NavalEngine {
         fogBoost: this.currentRegion.fogBoost,
       },
       _v2,
-      princeFogActive ? { fogFactorMin: 0.86, fogDensityMin: 0.0042 } : undefined
+      bossWeatherOverride
     );
 
     const atm = this.skyWeather.state;
@@ -5137,6 +5487,7 @@ export class NavalEngine {
 
       this.updateQueuedShots(simDt);
       this.updateProjectiles(simDt, elapsed, regionWaveScale);
+      this.updateBurningSeaZones(simDt, elapsed, regionWaveScale);
 
       const windSpeed = (3.6 + atm.stormFactor * 11.5) * atm.windGust;
       const vfxWindX = Math.sin(this.windDirAngle) * windSpeed;
@@ -6320,8 +6671,8 @@ export class NavalEngine {
       const dz = p.z - e.z;
       const dist = Math.hypot(dx, dz);
 
-      // Recycle regular enemies left far behind; NEVER recycle corner legendary bosses
-      if (!e.legendaryId && dist > 460) {
+      // Recycle regular enemies left far behind; NEVER recycle corner legendary bosses or active Storm Fortress escorts
+      if (!e.legendaryId && !e.isLegendaryEscort && dist > 460) {
         this.disposeShipModel(e);
         this.enemies.splice(i, 1);
         continue;
@@ -6402,8 +6753,20 @@ export class NavalEngine {
             e.legendaryState = 'returning';
             e.isHostile = false;
             e.chargingAttack = null;
+            e.fortressBurstRemaining = 0;
             e.aiMode = 'patrol';
             e.patrolHeading = e.heading;
+            if (e.legendaryArchetype === 'storm_fortress') {
+              e.fortressEscortsSpawned = false;
+              for (let k = this.enemies.length - 1; k >= 0; k--) {
+                const esc = this.enemies[k];
+                if (esc.isLegendaryEscort && esc.escortParentBossId === e.id) {
+                  this.disposeShipModel(esc);
+                  this.enemies.splice(k, 1);
+                  if (k <= i) i--;
+                }
+              }
+            }
             if (e.bossStealthAlpha !== undefined && e.bossStealthAlpha < 0.99) {
               e.bossStealthAlpha = 1.0;
               this.applyShipStealthOpacity(e, 1.0);
@@ -6775,6 +7138,34 @@ export class NavalEngine {
         if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
       }
 
+      // Storm Fortress Phase 2: When HP drops below 50%, summon Argonaut & Sceptre Man O' War escorts
+      if (
+        e.legendaryArchetype === 'storm_fortress' &&
+        !e.fortressEscortsSpawned &&
+        e.hp <= e.maxHp * 0.5 &&
+        !p.sinking
+      ) {
+        e.fortressEscortsSpawned = true;
+        this.spawnStormFortressEscorts(e);
+      }
+
+      // Storm Fortress 3-Salvo Sequential Broadside Execution (0.6s intervals)
+      if (e.fortressBurstRemaining && e.fortressBurstRemaining > 0 && !p.sinking) {
+        e.fortressBurstTimer = (e.fortressBurstTimer ?? 0) - dt;
+        if (e.fortressBurstTimer <= 0) {
+          const burstSide = e.fortressBurstSide || 'starboard';
+          const predBurst = computePredictiveLeadAim(e.x, e.z, p.x, p.z, pVx, pVz, 74, 0.05);
+          e.fortressBurstAimDirX = predBurst.dirX;
+          e.fortressBurstAimDirZ = predBurst.dirZ;
+          e.fortressBurstAimAngle = predBurst.aimAngle;
+          this.launchBroadsideVolley(e, burstSide, { x: predBurst.dirX, z: predBurst.dirZ }, 'heavy');
+          e.fortressBurstRemaining -= 1;
+          if (e.fortressBurstRemaining > 0) {
+            e.fortressBurstTimer = 0.6;
+          }
+        }
+      }
+
       // AC Pirates Telegraph & Attack Execution
       if (e.chargingAttack) {
         e.chargingAttack.timer -= dt;
@@ -6784,14 +7175,27 @@ export class NavalEngine {
           if (e.model.portTelegraphMesh) e.model.portTelegraphMesh.visible = false;
           if (e.model.starboardTelegraphMesh) e.model.starboardTelegraphMesh.visible = false;
 
-          if (!p.sinking && dist < 340) {
-            if (atk.kind === 'broadside' && dist < 215) {
+          if (!p.sinking && dist < 380) {
+            if (atk.kind === 'broadside' && dist < 225) {
               const aimDir =
                 atk.aimDirX !== undefined && atk.aimDirZ !== undefined
                   ? { x: atk.aimDirX, z: atk.aimDirZ }
                   : undefined;
-              this.launchBroadsideVolley(e, atk.side || 'starboard', aimDir);
-              if (e.legendaryArchetype === 'hms_prince') {
+              const isStormBoss = e.legendaryArchetype === 'storm_fortress';
+              this.launchBroadsideVolley(
+                e,
+                atk.side || 'starboard',
+                aimDir,
+                isStormBoss ? 'heavy' : undefined
+              );
+              if (isStormBoss) {
+                e.fortressBurstRemaining = 2;
+                e.fortressBurstTimer = 0.6;
+                e.fortressBurstSide = atk.side || 'starboard';
+                e.fortressBurstAimDirX = atk.aimDirX;
+                e.fortressBurstAimDirZ = atk.aimDirZ;
+                e.fortressBurstAimAngle = atk.aimAngle;
+              } else if (e.legendaryArchetype === 'hms_prince') {
                 // Immediately slip back into the dense fog after ambush volley!
                 e.bossPhase = 'prince_vanish';
                 e.bossPhaseTimer = 5.4;
@@ -6819,7 +7223,8 @@ export class NavalEngine {
                   localMuzzle: e.model.mortarMuzzle,
                   kind: 'mortar',
                   fromPlayer: false,
-                  flaming: Boolean(e.flamingShots),
+                  flaming: Boolean(e.flamingShots || atk.spawnsFireRing),
+                  spawnsFireRing: Boolean(atk.spawnsFireRing),
                   damage:
                     e.legendaryArchetype === 'dama_negra'
                       ? 140
@@ -6936,8 +7341,62 @@ export class NavalEngine {
               e.broadsideTimer = 6.5;
             }
           }
+        } else if (e.legendaryArchetype === 'storm_fortress') {
+          // 4) Storm Fortress (AC Rogue Boss):
+          //    - >150m: Fire Mortar Barrage leaving 10s burning fire/oil rings on water
+          //    - <=220m: Red water aim zone -> 3 consecutive heavy broadside salvos (0.6s spacing)
+          if (!(e.fortressBurstRemaining && e.fortressBurstRemaining > 0)) {
+            if (e.mortarTimer <= 0 && dist > 150 && dist < 380) {
+              const salvoCount = 5;
+              const pred = computePredictiveLeadAim(e.x, e.z, p.x, p.z, pVx, pVz, 44, 0.05, 0.7);
+              const pendingTargets: { x: number; z: number }[] = [];
+              const telegraphSec = 1.65;
+              for (let s = 0; s < salvoCount; s++) {
+                const ang = (s / salvoCount) * Math.PI * 2 + Math.random() * 0.55;
+                const rad = s === 0 ? 4 + Math.random() * 5 : 13 + Math.random() * 14;
+                const mx = pred.predX + Math.cos(ang) * rad;
+                const mz = pred.predZ + Math.sin(ang) * rad;
+                pendingTargets.push({ x: mx, z: mz });
+                this.activeEnemyMortarWarnings.push({
+                  x: mx,
+                  z: mz,
+                  timer: telegraphSec + 1.65 + s * 0.22,
+                });
+              }
+              e.chargingAttack = {
+                kind: 'mortar',
+                timer: telegraphSec,
+                totalTime: telegraphSec,
+                targetX: pendingTargets[0].x,
+                targetZ: pendingTargets[0].z,
+                pendingMortarTargets: pendingTargets,
+                spawnsFireRing: true,
+              };
+              e.mortarTimer = 7.4 * this.getDamageReloadMult(e);
+              this.showBanner('Storm Fortress ateşli havan topları fırlattı! Yanan ateş halkalarından kaç!');
+            } else if (e.broadsideTimer <= 0 && dist < 220) {
+              const rightX = Math.cos(e.heading);
+              const rightZ = -Math.sin(e.heading);
+              const sideDot = dx * rightX + dz * rightZ;
+              if (Math.abs(sideDot) > dist * 0.30) {
+                const side: 'port' | 'starboard' = sideDot >= 0 ? 'starboard' : 'port';
+                const pred = computePredictiveLeadAim(e.x, e.z, p.x, p.z, pVx, pVz, 74, 0.055);
+                e.chargingAttack = {
+                  kind: 'broadside',
+                  timer: 1.45,
+                  totalTime: 1.45,
+                  side,
+                  aimDirX: pred.dirX,
+                  aimDirZ: pred.dirZ,
+                  aimAngle: pred.aimAngle,
+                };
+                e.broadsideTimer = 6.2 * this.getDamageReloadMult(e);
+                this.showBanner('Storm Fortress 3’lü ağır yaylım atışına hazırlanıyor!');
+              }
+            }
+          }
         } else if (dist < 245) {
-          // 4) Twins (HMS Fearless & Royal Sovereign) + standard enemies/bosses
+          // 5) Twins (HMS Fearless & Royal Sovereign) + standard enemies/bosses
           const maxBroadsideRange = e.legendaryId ? 205 : 152;
           if (e.broadsideTimer <= 0 && dist < maxBroadsideRange) {
             const rightX = Math.cos(e.heading);
@@ -7005,7 +7464,7 @@ export class NavalEngine {
           ) {
             const pred = computePredictiveLeadAim(e.x, e.z, p.x, p.z, pVx, pVz, 44, 0.08, 0.72);
             const count =
-              e.legendaryArchetype === 'storm_fortress' || e.legendaryArchetype === 'emperor'
+              e.legendaryArchetype === 'emperor'
                 ? 4
                 : e.legendaryArchetype === 'devils_due'
                 ? 3
@@ -7087,12 +7546,19 @@ export class NavalEngine {
           }
 
           let armorRicochet = false;
-          if (ship.legendaryArchetype === 'dama_negra' && p.kind !== 'mortar' && p.kind !== 'heavy') {
+          if (
+            (ship.legendaryArchetype === 'dama_negra' && p.kind !== 'mortar' && p.kind !== 'heavy') ||
+            (ship.legendaryArchetype === 'storm_fortress' && p.kind !== 'mortar')
+          ) {
             const toAttX = p.pos.x - ship.x;
             const toAttZ = p.pos.z - ship.z;
             const aLen = Math.hypot(toAttX, toAttZ) || 1;
             const sternDot = (toAttX / aLen) * Math.sin(ship.heading) + (toAttZ / aLen) * Math.cos(ship.heading);
             armorRicochet = sternDot <= 0.42;
+          }
+
+          if (p.spawnsFireRing) {
+            this.spawnBurningSeaRing(p.pos.x, p.pos.z, 13.5, 10.0);
           }
 
           this.damageShip(ship, p.damage, p.kind !== 'broadside', p.kind, p.pos);
@@ -7188,6 +7654,9 @@ export class NavalEngine {
         if (isMortar) {
           this.audio.playMortarExplosion(atten);
           this.vfx.spawnShipHitEffect(p.pos.x, waterY + 1.0, p.pos.z, true, true);
+          if (p.spawnsFireRing) {
+            this.spawnBurningSeaRing(p.pos.x, p.pos.z, 13.5, 10.0);
+          }
           for (let t = 0; t < targets.length; t++) {
             const ship = targets[t];
             if (!ship || ship.sinking) continue;
@@ -7287,9 +7756,32 @@ export class NavalEngine {
         this.showBanner('Siper alındı! Hasar %70 azaltıldı');
       }
     } else if (!ship.isPlayer) {
-      // La Dama Negra: Heavily armored bow & broadsides — heavy armor-piercing shots & mortar pierce through!
+      // Armored legendary bosses: La Dama Negra & Storm Fortress (sides & bow armored; stern weak point!)
       let sternHit = true;
-      if (ship.legendaryArchetype === 'dama_negra' && kind === 'heavy') {
+      if (ship.legendaryArchetype === 'storm_fortress' && kind !== 'mortar') {
+        const attackerX = hitWorldPos ? hitWorldPos.x : this.playerShip.x;
+        const attackerZ = hitWorldPos ? hitWorldPos.z : this.playerShip.z;
+        const toAttX = attackerX - ship.x;
+        const toAttZ = attackerZ - ship.z;
+        const len = Math.hypot(toAttX, toAttZ) || 1;
+        const sternDot = (toAttX / len) * Math.sin(ship.heading) + (toAttZ / len) * Math.cos(ship.heading);
+        sternHit = sternDot > 0.42;
+        if (!sternHit) {
+          finalDmg = Math.max(4, Math.round(dmg * 0.25));
+          if (!ship.ricochetWarnTimer || ship.ricochetWarnTimer <= 0) {
+            this.showBanner('Storm Fortress zırh plakalarından sekti (-%75 hasar)! Kıç/dümen kısmına vur!');
+            ship.ricochetWarnTimer = 2.2;
+          }
+        } else {
+          const sternCritMult = 1.65 + this.crewBonuses.critMultiplierBonus;
+          finalDmg = Math.round(dmg * sternCritMult);
+          this.audio.playCriticalHit();
+          if (!ship.ricochetWarnTimer || ship.ricochetWarnTimer <= 0) {
+            this.showBanner(`STORM FORTRESS KIÇ ZAYIF NOKTA! KRİTİK ×${sternCritMult.toFixed(1)}`);
+            ship.ricochetWarnTimer = 1.5;
+          }
+        }
+      } else if (ship.legendaryArchetype === 'dama_negra' && kind === 'heavy') {
         finalDmg = Math.round(dmg * 1.15);
         this.audio.playCriticalHit();
         if (!ship.ricochetWarnTimer || ship.ricochetWarnTimer <= 0) {
@@ -7751,15 +8243,17 @@ export class NavalEngine {
       this.weakPointMesh.visible = false;
     }
 
-    // Render Crimson Water Firing Arcs for all charging enemy broadsides (pooled, zero-alloc)
+    // Render Crimson Water Firing Arcs for all charging enemy broadsides (plus active Storm Fortress triple burst)
     let arcCursor = 0;
     let chargingEnemy: ActiveShip | null = null;
     for (let i = 0; i < this.enemies.length; i++) {
       const en = this.enemies[i];
-      if (en.sinking || !en.chargingAttack) continue;
-      if (!chargingEnemy) chargingEnemy = en;
+      if (en.sinking) continue;
+      const isBurstActive = (en.fortressBurstRemaining ?? 0) > 0 && en.fortressBurstAimAngle !== undefined;
+      if (!en.chargingAttack && !isBurstActive) continue;
+      if (!chargingEnemy && en.chargingAttack) chargingEnemy = en;
       if (
-        en.chargingAttack.kind === 'broadside' &&
+        en.chargingAttack?.kind === 'broadside' &&
         en.chargingAttack.aimAngle !== undefined &&
         arcCursor < this.enemyBroadsideArcs.length
       ) {
@@ -7776,6 +8270,15 @@ export class NavalEngine {
         arc.mat.uniforms.uTime.value = elapsed;
         arc.mat.uniforms.uProgress.value = progress;
         arc.mat.uniforms.uOpacity.value = 0.34 + progress * 0.42;
+      } else if (isBurstActive && en.fortressBurstAimAngle !== undefined && arcCursor < this.enemyBroadsideArcs.length) {
+        const arc = this.enemyBroadsideArcs[arcCursor++];
+        const ey = sampleGerstnerWave(en.x, en.z, elapsed, stormScale).height;
+        arc.mesh.position.set(en.x, ey + 0.34, en.z);
+        arc.mesh.rotation.y = en.fortressBurstAimAngle;
+        arc.mesh.visible = true;
+        arc.mat.uniforms.uTime.value = elapsed;
+        arc.mat.uniforms.uProgress.value = 0.92;
+        arc.mat.uniforms.uOpacity.value = 0.68;
       }
     }
     for (let i = arcCursor; i < this.enemyBroadsideArcs.length; i++) {
@@ -8103,7 +8606,7 @@ export class NavalEngine {
       waveTitle: this.waveTitle,
       waveBannerTimer: this.waveBannerTimer,
       waveIntermissionSec: Math.ceil(Math.max(0, this.waveIntermissionTimer)),
-      waveEnemiesLeft: this.enemies.filter((e) => !e.sinking && !e.legendaryId).length,
+      waveEnemiesLeft: this.countActiveWaveEnemies(),
       bestWave: this.bestWave,
       bossHud: (() => {
         const b = this.enemies
@@ -8346,6 +8849,8 @@ export class NavalEngine {
     this.enemyBroadsideArcs.forEach((a) => a.mat.dispose());
     this.enemyMortarWarnGeo.dispose();
     this.enemyMortarWarnMat.dispose();
+    this.burningSeaGeo.dispose();
+    this.burningSeaZones.forEach((z) => z.mat.dispose());
 
     this.mortarRing.geometry.dispose();
     this.mortarRingMat.dispose();

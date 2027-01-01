@@ -704,7 +704,15 @@ export class SkyWeatherSystem {
     coldTarget = 0,
     regionTint?: { skyHex: number; strength: number; fogBoost: number },
     cameraDir?: THREE.Vector3,
-    bossFogOverride?: { fogFactorMin: number; fogDensityMin: number }
+    bossWeatherOverride?: {
+      fogFactorMin?: number;
+      fogDensityMin?: number;
+      stormFactorMin?: number;
+      rainFactorMin?: number;
+      windMin?: number;
+      waveScaleMin?: number;
+      lightningFast?: boolean;
+    }
   ): void {
     this.skyDome.position.copy(playerPos);
     this.state.coldFactor = THREE.MathUtils.damp(this.state.coldFactor, THREE.MathUtils.clamp(coldTarget, 0, 1), 1.6, dt);
@@ -724,13 +732,31 @@ export class SkyWeatherSystem {
     this.state.sunsetFactor = sunsetAmount;
 
     // Smooth atmospheric weather front transitions
-    const targetStorm = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.56 : weather === 'fog' ? 0.24 : 0.0;
-    const targetRain = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.72 : 0.0;
+    const baseTargetStorm = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.56 : weather === 'fog' ? 0.24 : 0.0;
+    const baseTargetRain = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.72 : 0.0;
     const baseTargetFog = weather === 'fog' ? 1.0 : weather === 'storm' ? 0.48 : weather === 'rain' ? 0.28 : 0.0;
-    const targetFog = bossFogOverride ? Math.max(baseTargetFog, bossFogOverride.fogFactorMin) : baseTargetFog;
-    const targetCloud = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.84 : weather === 'fog' ? 0.62 : 0.26;
-    const targetWind = weather === 'storm' ? 1.18 : weather === 'rain' ? 0.76 : weather === 'fog' ? 0.26 : 0.34;
-    const targetWaveScale = weather === 'storm' ? 1.88 : weather === 'rain' ? 1.34 : weather === 'fog' ? 0.90 : 1.0;
+    const baseTargetCloud = weather === 'storm' ? 1.0 : weather === 'rain' ? 0.84 : weather === 'fog' ? 0.62 : 0.26;
+    const baseTargetWind = weather === 'storm' ? 1.18 : weather === 'rain' ? 0.76 : weather === 'fog' ? 0.26 : 0.34;
+    const baseTargetWaveScale = weather === 'storm' ? 1.88 : weather === 'rain' ? 1.34 : weather === 'fog' ? 0.90 : 1.0;
+
+    const targetStorm = bossWeatherOverride?.stormFactorMin
+      ? Math.max(baseTargetStorm, bossWeatherOverride.stormFactorMin)
+      : baseTargetStorm;
+    const targetRain = bossWeatherOverride?.rainFactorMin
+      ? Math.max(baseTargetRain, bossWeatherOverride.rainFactorMin)
+      : baseTargetRain;
+    const targetFog = bossWeatherOverride?.fogFactorMin
+      ? Math.max(baseTargetFog, bossWeatherOverride.fogFactorMin)
+      : baseTargetFog;
+    const targetCloud = bossWeatherOverride?.stormFactorMin
+      ? Math.max(baseTargetCloud, 0.95)
+      : baseTargetCloud;
+    const targetWind = bossWeatherOverride?.windMin
+      ? Math.max(baseTargetWind, bossWeatherOverride.windMin)
+      : baseTargetWind;
+    const targetWaveScale = bossWeatherOverride?.waveScaleMin
+      ? Math.max(baseTargetWaveScale, bossWeatherOverride.waveScaleMin)
+      : baseTargetWaveScale;
 
     this.state.stormFactor = THREE.MathUtils.damp(this.state.stormFactor, targetStorm, 0.62, dt);
     this.state.rainFactor = THREE.MathUtils.damp(this.state.rainFactor, targetRain, 0.72, dt);
@@ -757,11 +783,13 @@ export class SkyWeatherSystem {
     const rainFactor = this.state.rainFactor;
     const fogFactor = this.state.fogFactor;
 
-    if (weather === 'storm' || stormFactor > 0.72) {
+    if (weather === 'storm' || stormFactor > 0.72 || bossWeatherOverride?.lightningFast) {
       this.lightningTimer -= dt;
       if (this.lightningTimer <= 0) {
         this.lightningFlash = 1.0;
-        this.lightningTimer = 4.0 + Math.random() * 6.5;
+        this.lightningTimer = bossWeatherOverride?.lightningFast
+          ? 2.2 + Math.random() * 3.4
+          : 4.0 + Math.random() * 6.5;
         const pan = this.generateLightningBolt(playerPos);
         this.state.lightningDir.copy(this.lightningDir);
         onThunder?.(pan);
@@ -834,8 +862,8 @@ export class SkyWeatherSystem {
       baseWeatherFogDensity +
       cold * (stormFactor > 0.5 ? 0.00075 : 0.00042) +
       (regionTint?.fogBoost || 0);
-    const targetFogDensity = bossFogOverride
-      ? Math.max(baseFogDensity, bossFogOverride.fogDensityMin)
+    const targetFogDensity = bossWeatherOverride?.fogDensityMin
+      ? Math.max(baseFogDensity, bossWeatherOverride.fogDensityMin)
       : baseFogDensity;
 
     // Smooth frame-rate-independent lerp for FogExp2 color & density

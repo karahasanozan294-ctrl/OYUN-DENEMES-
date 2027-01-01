@@ -900,16 +900,16 @@ export function evaluateLegendaryBossAi(
     // STORM FORTRESS & THE EMPEROR OF THE SEAS: Commanding Ship of the Line broadside & mortar circling
     phase = boss.archetype === 'storm_fortress' ? 'fortress_broadside' : 'emperor_broadside';
     if (phaseTimer <= 0) {
-      phaseTimer = 6.0 + Math.random() * 2.5;
-      if (Math.random() < 0.4) preferredSide *= -1;
+      phaseTimer = boss.archetype === 'storm_fortress' ? 4.4 + Math.random() * 1.8 : 6.0 + Math.random() * 2.5;
+      if (Math.random() < 0.45) preferredSide *= -1;
     }
-    const idealOrbit = boss.archetype === 'storm_fortress' ? 148 : 118;
+    const idealOrbit = boss.archetype === 'storm_fortress' ? 142 : 118;
     const baseParallel = normalizeAngle(angleToPlayer - preferredSide * (Math.PI * 0.5));
     const radialErr = THREE.MathUtils.clamp((dist - idealOrbit) / 42, -1, 1);
     tacticalHeading = normalizeAngle(baseParallel + radialErr * 0.48 * preferredSide);
-    speedFactor = boss.archetype === 'emperor' ? (dist > 150 ? 1.12 : 0.94) : (dist > 180 ? 0.96 : 0.78);
-    desiredSailDeploy = 0.94;
-    turnScale = boss.archetype === 'emperor' ? 1.38 : 1.18;
+    speedFactor = boss.archetype === 'emperor' ? (dist > 150 ? 1.12 : 0.94) : (dist > 175 ? 1.05 : 0.86);
+    desiredSailDeploy = 0.96;
+    turnScale = boss.archetype === 'storm_fortress' ? 1.65 : 1.38;
   } else {
     // HMS FEARLESS & ROYAL SOVEREIGN / COURONNE & FORMIDABLE (Twins): Coordinated Pincer Crossfire + Solo Enrage Mode!
     if (boss.enraged || !boss.partnerAlive) {

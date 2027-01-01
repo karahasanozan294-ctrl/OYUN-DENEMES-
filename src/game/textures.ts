@@ -1861,7 +1861,8 @@ export function createLegendaryPlainSailTexture(
     shipId !== 'legendary_devils_due' &&
     shipId !== 'legendary_emperor' &&
     shipId !== 'legendary_untamed' &&
-    shipId !== 'rogue_morrigan'
+    shipId !== 'rogue_morrigan' &&
+    shipId !== 'legendary_storm_fortress'
   ) {
     return null;
   }
@@ -1875,6 +1876,11 @@ export function createLegendaryPlainSailTexture(
     ctx.fillStyle = 'rgba(153, 27, 27, 0.65)';
     ctx.fillRect(0, 18, 512, 16);
     ctx.fillRect(0, 478, 512, 16);
+  } else if (shipId === 'legendary_storm_fortress') {
+    drawCanvasWeaveAndSeams(ctx, '#0d0e12', 512, 512);
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.72)';
+    ctx.fillRect(0, 18, 512, 18);
+    ctx.fillRect(0, 476, 512, 18);
   } else {
     // rogue_morrigan
     drawCanvasWeaveAndSeams(ctx, '#1f1d22', 512, 512);
@@ -1898,6 +1904,7 @@ export function createLegendaryFlagTexture(
     'legendary_untamed',
     'rogue_morrigan',
     'legendary_couronne',
+    'legendary_storm_fortress',
   ]);
   if (!supported.has(shipId)) return null;
 
@@ -1941,9 +1948,14 @@ export function createLegendaryFlagTexture(
     ctx.fill();
     ctx.restore();
   } else {
-    // Jolly Roger skull & crossbones flag (Devil's Due / Emperor of the Seas / Untamed)
+    // Jolly Roger skull & crossbones flag (Devil's Due / Emperor of the Seas / Untamed / Storm Fortress)
     ctx.fillStyle = '#141519';
     ctx.fillRect(0, 0, 256, 128);
+    if (shipId === 'legendary_storm_fortress') {
+      ctx.fillStyle = '#b91c1c';
+      ctx.fillRect(0, 0, 256, 14);
+      ctx.fillRect(0, 114, 256, 14);
+    }
     ctx.save();
     ctx.translate(116, 64);
     ctx.strokeStyle = shipId === 'legendary_untamed' ? '#dc2626' : '#f0ebe0';
@@ -2643,44 +2655,72 @@ export function createLegendarySailTexture(
     ctx.fill();
     ctx.restore();
   } else {
-    // Storm Fortress: Jagged crimson lightning crown over dark iron fortress emblem
-    ctx.fillStyle = 'rgba(185, 28, 28, 0.72)';
-    ctx.fillRect(0, 22, 512, 26);
-    ctx.fillRect(0, 464, 512, 26);
+    // Storm Fortress: Deep black sail canvas with crisp white skull & crossbones + crimson war borders
+    drawCanvasWeaveAndSeams(ctx, '#0d0e12', 512, 512);
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.78)';
+    ctx.fillRect(0, 18, 512, 22);
+    ctx.fillRect(0, 472, 512, 22);
+
     ctx.save();
     ctx.translate(256, 256);
 
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 12;
+    // Crossed weathered white bones behind the skull
+    ctx.strokeStyle = '#f8fafc';
+    ctx.lineWidth = 22;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, 0, 126, 0, Math.PI * 2);
+    ctx.moveTo(-116, -98);
+    ctx.lineTo(116, 98);
+    ctx.moveTo(116, -98);
+    ctx.lineTo(-116, 98);
     ctx.stroke();
 
-    ctx.fillStyle = '#fbbf24';
+    // Bone joint knobs
+    ctx.fillStyle = '#f8fafc';
+    [
+      [-118, -104],
+      [-104, -114],
+      [118, -104],
+      [104, -114],
+      [-118, 104],
+      [-104, 114],
+      [118, 104],
+      [104, 114],
+    ].forEach(([kx, ky]) => {
+      ctx.beginPath();
+      ctx.arc(kx, ky, 13, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // Iconic white Storm Fortress skull
     ctx.beginPath();
-    ctx.moveTo(-98, 68);
-    ctx.lineTo(-116, -62);
-    ctx.lineTo(-46, 6);
-    ctx.lineTo(0, -108);
-    ctx.lineTo(46, 6);
-    ctx.lineTo(116, -62);
-    ctx.lineTo(98, 68);
+    ctx.arc(0, -18, 72, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillRect(-40, 24, 80, 48);
+
+    // Dark eye sockets, nasal cavity & teeth gaps
+    ctx.fillStyle = '#0d0e12';
+    ctx.beginPath();
+    ctx.arc(-26, -16, 18, 0, Math.PI * 2);
+    ctx.arc(26, -16, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-10, 20);
+    ctx.lineTo(10, 20);
     ctx.closePath();
     ctx.fill();
 
-    // Lightning bolts flanking fortress crown
-    ctx.fillStyle = '#ef4444';
-    [-1, 1].forEach((side) => {
-      ctx.beginPath();
-      ctx.moveTo(side * 42, -138);
-      ctx.lineTo(side * 12, -52);
-      ctx.lineTo(side * 48, -52);
-      ctx.lineTo(side * 14, 48);
-      ctx.lineTo(side * 76, -66);
-      ctx.lineTo(side * 38, -66);
-      ctx.closePath();
-      ctx.fill();
-    });
+    ctx.fillRect(-24, 42, 9, 30);
+    ctx.fillRect(-5, 42, 10, 30);
+    ctx.fillRect(15, 42, 9, 30);
+
+    // Subtle crimson eye glints for AC Rogue fortress menace
+    ctx.fillStyle = 'rgba(220, 38, 38, 0.72)';
+    ctx.beginPath();
+    ctx.arc(-26, -16, 5, 0, Math.PI * 2);
+    ctx.arc(26, -16, 5, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
 
